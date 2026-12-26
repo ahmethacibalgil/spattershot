@@ -5,7 +5,7 @@ pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: U
     ui_state.last_capture_rect = .Some(r)
     ui_state.settings = spattershot.core.AppSettings { last_capture_rect: .Some(r), ..ui_state.settings }
     if !save_persisted_settings(ui_state.settings) {
-        ui_state.show_toast("Failed to save settings")
+        ui_state.show_toast("Failed to save settings", std.perf.now_ns())
     }
 }
 
@@ -159,7 +159,7 @@ pub fn apply_settings_change(
 ) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
     ui_state.settings = ui_state.settings.sanitized()
     if !save_persisted_settings(ui_state.settings) {
-        ui_state.show_toast("Failed to save settings")
+        ui_state.show_toast("Failed to save settings", std.perf.now_ns())
     }
     if ui_state.has_image {
         doc.apply_settings(ui_state.settings)

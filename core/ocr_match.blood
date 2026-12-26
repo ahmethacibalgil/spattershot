@@ -257,6 +257,37 @@ pub fn detect_redactions_from_lines_filtered(
             }
             i += 1
         }
+
+        // Case 4: Line-wrapped secret split across end of line `li` and start of line `li + 1`
+        if li + 1u64 < lines.len() && !toks.is_empty() && !lines[li + 1u64].tokens.is_empty() {
+            let tail_tok = toks[toks.len() - 1u64]
+            let head_tok = lines[li + 1u64].tokens[0u64]
+            let tail_clean = strip_ocr_wrappers(tail_tok.text)
+            let head_clean = strip_ocr_wrappers(head_tok.text)
+            if tail_clean.len() >= 4u64 && head_clean.len() >= 4u64
+                && classify_token(tail_clean) is .None
+                && classify_token(head_clean) is .None
+            {
+                let joined_wrap = "${tail_clean}${head_clean}"
+                if classify_token(joined_wrap) is .Some(wrap_kind) {
+                    let is_wrap_target = wrap_kind == .ApiKey
+                        || wrap_kind == .Jwt
+                        || wrap_kind == .UrlSecret
+                        || wrap_kind == .Iban
+                    if is_wrap_target && filter.allows(wrap_kind) {
+                        let r_tail = vision_norm_to_px(tail_tok.x, tail_tok.y, tail_tok.w, tail_tok.h, img_w, img_h, pad)
+                        let r_head = vision_norm_to_px(head_tok.x, head_tok.y, head_tok.w, head_tok.h, img_w, img_h, pad)
+                        let prev_label = redact_preview(wrap_kind, joined_wrap)
+                        if !r_tail.is_empty() {
+                            out.push(RedactSuggestion { rect: r_tail, kind: wrap_kind, preview: prev_label.clone() })
+                        }
+                        if !r_head.is_empty() {
+                            out.push(RedactSuggestion { rect: r_head, kind: wrap_kind, preview: prev_label })
+                        }
+                    }
+                }
+            }
+        }
     }
 
     out

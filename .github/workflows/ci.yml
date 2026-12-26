@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Blood compiler availability
+        run: |
+          BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
+          if [[ ! -x "$BLOOD_BIN" ]]; then
+            echo "error: Blood compiler not found at $BLOOD_BIN" >&2
+            exit 1
+          fi
+          "$BLOOD_BIN" --version || true
+
+      - name: Run workspace tests
+        run: |
+          BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
+          cd app && "$BLOOD_BIN" test
+
+      - name: Build macOS release app bundle and verify 0-Network linkage
+        run: |
+          ./scripts/bundle_macos.sh
+          codesign --verify --deep --strict dist/SpatterShot.app

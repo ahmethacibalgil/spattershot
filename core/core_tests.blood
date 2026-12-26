@@ -38,7 +38,7 @@ test "secret detector catches API keys, JWTs, emails, IPs, URL creds, and Luhn c
     assert classify_token("sk-proj-abc123def456ghi789jkl012") == .Some(.ApiKey)
     assert classify_token("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV") == .Some(.Jwt)
     assert classify_token("alice.dev@company.io") == .Some(.Email)
-    assert classify_token("203.0.113.42:5432") == .Some(.IpAddress)
+    assert classify_token("10.0.1.42:5432") == .Some(.IpAddress)
     assert classify_token("postgres://admin:supersecret@db.internal:5432/prod") == .Some(.UrlSecret)
     assert classify_token("4532-1488-0343-6464") == .Some(.CreditCard)
     assert classify_token("DATABASE_PASSWORD=myRealSecret99") == .Some(.AuthToken)
@@ -785,4 +785,42 @@ test "phone, home path, IBAN edge cases, apply_blur 1x1 safety, apply_highlight,
     assert step_doc.clear_annotations()
     assert step_doc.next_step == 1u32
     assert step_doc.render_gen > g_before
+}
+
+test "secret detect ignores doc IPv4 and placeholder home paths and catches wrapped keys" {
+    // RFC 5737 documentation/example IPv4 ranges should not trigger false positives
+    assert classify_token("192.0.2.1") is .None
+    assert classify_token("198.51.100.42") is .None
+    assert classify_token("203.0.113.9") is .None
+    assert classify_token("10.20.30.40") is .Some(.IpAddress)
+
+    // Placeholder/empty home paths should be skipped while real usernames are caught
+    assert !is_local_home_path("/Users/username/project")
+    assert !is_local_home_path("/Users/example/.env")
+    assert !is_local_home_path("/home/user/src")
+    assert !is_local_home_path("/Users//foo")
+    assert is_local_home_path("/Users/ahmet/secrets.txt")
+
+    // Line-wrapped API key across two consecutive OCR lines should redact both fragments
+    let lines: Vec<OcrLine> = [
+        OcrLine {
+            text: "KEY=sk-proj-12345678",
+            x: 0.1, y: 0.8, w: 0.4, h: 0.05,
+            tokens: [
+                OcrToken { text: "sk-proj-1234", x: 0.2, y: 0.8, w: 0.2, h: 0.05 },
+            ],
+        },
+        OcrLine {
+            text: "567890abcdef",
+            x: 0.1, y: 0.72, w: 0.3, h: 0.05,
+            tokens: [
+                OcrToken { text: "567890abcdef", x: 0.1, y: 0.72, w: 0.25, h: 0.05 },
+            ],
+        },
+    ]
+    let f = SecretFilter { api_keys: true, ..SecretFilter {} }
+    let hits = detect_redactions_from_lines_filtered(lines, 1000u32, 1000u32, f)
+    assert hits.len() == 2u64
+    assert hits[0u64].kind == .ApiKey
+    assert hits[1u64].kind == .ApiKey
 }

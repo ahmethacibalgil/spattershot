@@ -1,6 +1,12 @@
 /// Editor action dispatcher handling toolbar, settings, export, and shortcut messages.
 namespace spattershot.app
 
+priv fn persist_settings_or_toast(mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
+    if !save_persisted_settings(ui_state.settings) {
+        ui_state.show_toast("Failed to save settings", std.perf.now_ns())
+    }
+}
+
 pub fn handle_editor_action(
     move msg: Msg,
     mut doc: spattershot.core.Document,
@@ -294,7 +300,7 @@ pub fn handle_editor_action(
             if c == ui_state.active_color_idx { return }
             ui_state.active_color_idx = c
             ui_state.settings = spattershot.core.AppSettings { annotation_color_idx: c, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             ui_state.status_msg = "Color: ${spattershot.core.annotation_color_name(c)}"
         }
         .ToggleColorPalette => {
@@ -315,7 +321,7 @@ pub fn handle_editor_action(
             if cw == ui_state.stroke_width { return }
             ui_state.stroke_width = cw
             ui_state.settings = spattershot.core.AppSettings { stroke_thickness: cw, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             ui_state.status_msg = "Stroke width: ${cw}"
         }
         .SetSpotlightDim(dim) => {
@@ -527,7 +533,7 @@ pub fn handle_editor_action(
             let next_st = ui_state.redact_style.next()
             ui_state.redact_style = next_st
             ui_state.settings = spattershot.core.AppSettings { default_redact_style: next_st, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.redact_style = next_st
                 doc.bump_gen()
@@ -546,7 +552,7 @@ pub fn handle_editor_action(
             if st == ui_state.redact_style && st == ui_state.settings.default_redact_style { return }
             ui_state.redact_style = st
             ui_state.settings = spattershot.core.AppSettings { default_redact_style: st, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.redact_style = st
                 doc.bump_gen()
@@ -564,7 +570,7 @@ pub fn handle_editor_action(
         .CycleBeautifyPreset => {
             let next_p = ui_state.settings.beautify_preset.next()
             ui_state.settings = spattershot.core.AppSettings { beautify_preset: next_p, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.set_beautify_preset(next_p, true)
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
@@ -574,7 +580,7 @@ pub fn handle_editor_action(
         .SetBeautifyPreset(p) => {
             if p == ui_state.settings.beautify_preset && p == doc.beautify.preset { return }
             ui_state.settings = spattershot.core.AppSettings { beautify_preset: p, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.set_beautify_preset(p, false)
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
@@ -584,7 +590,7 @@ pub fn handle_editor_action(
         .CycleBeautifyAspect => {
             let next_a = ui_state.settings.beautify_aspect.next()
             ui_state.settings = spattershot.core.AppSettings { beautify_aspect: next_a, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.set_beautify_aspect(next_a, true)
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
@@ -593,7 +599,7 @@ pub fn handle_editor_action(
         }
         .SetBeautifyAspect(a) => {
             ui_state.settings = spattershot.core.AppSettings { beautify_aspect: a, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 doc.set_beautify_aspect(a, true)
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
@@ -821,15 +827,15 @@ pub fn handle_editor_action(
         }
         .ToggleAutoRedactOnCapture => {
             ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: !ui_state.settings.auto_redact_on_capture, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleOcrAccurate => {
             ui_state.settings = spattershot.core.AppSettings { ocr_accurate: !ui_state.settings.ocr_accurate, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleHighQualityPreview => {
             ui_state.settings = spattershot.core.AppSettings { high_quality_preview: !ui_state.settings.high_quality_preview, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             if ui_state.has_image {
                 let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(cache, mut ui_state, mut sh, slot, true)
                 cache.tex_src_x = sx; cache.tex_src_y = sy; cache.tex_src_w = sw
@@ -838,11 +844,11 @@ pub fn handle_editor_action(
         }
         .ToggleHideAfterCopy => {
             ui_state.settings = spattershot.core.AppSettings { hide_after_copy: !ui_state.settings.hide_after_copy, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleAutoCopyOnSave => {
             ui_state.settings = spattershot.core.AppSettings { auto_copy_on_save: !ui_state.settings.auto_copy_on_save, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .TogglePrivacyShieldDefault => {
             let nv = !ui_state.settings.privacy_shield_default
@@ -851,34 +857,34 @@ pub fn handle_editor_action(
             let _ = sh.set_screen_share_private(nv)
             spattershot.macos.pins_set_privacy(nv)
             spattershot.macos.qa_set_privacy(nv)
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleExport1x => {
             ui_state.settings = spattershot.core.AppSettings { export_1x: !ui_state.settings.export_1x, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .CycleExportFormat => {
             ui_state.settings = spattershot.core.AppSettings { export_format: ui_state.settings.export_format.next(), ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleTransientClipboard => {
             ui_state.settings = spattershot.core.AppSettings { transient_clipboard: !ui_state.settings.transient_clipboard, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .ToggleQuickAccessEnabled => {
             ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !ui_state.settings.quick_access_enabled, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .CycleQuickAccessTimeout => {
             let cur = ui_state.settings.quick_access_timeout_s
             let next_t = if cur == 0u32 { 5u32 } else if cur <= 5u32 { 10u32 } else if cur <= 10u32 { 15u32 } else { 0u32 }
             ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
         }
         .CycleHotkeyPreset => {
             let next_hk = ui_state.settings.hotkey_preset.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_preset: next_hk, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             let ok = apply_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_conflict = !ok
             ui_state.show_toast(if ok { "Area hotkey: ${next_hk.label()}" } else { "Area hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
@@ -886,7 +892,7 @@ pub fn handle_editor_action(
         .CycleFullHotkey => {
             let next_hk = ui_state.settings.hotkey_fullscreen.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_fullscreen: next_hk, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             let ok = apply_full_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_full_conflict = !ok
             ui_state.show_toast(if ok { "Fullscreen hotkey: ${next_hk.label()}" } else { "Fullscreen hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
@@ -894,7 +900,7 @@ pub fn handle_editor_action(
         .CyclePrevHotkey => {
             let next_hk = ui_state.settings.hotkey_prev_area.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_prev_area: next_hk, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             let ok = apply_prev_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_prev_conflict = !ok
             ui_state.show_toast(if ok { "Prev Area hotkey: ${next_hk.label()}" } else { "Prev Area hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
@@ -902,7 +908,7 @@ pub fn handle_editor_action(
         .CycleScrollHotkey => {
             let next_hk = ui_state.settings.hotkey_scrolling.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_scrolling: next_hk, ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             let ok = apply_scroll_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_scroll_conflict = !ok
             ui_state.show_toast(if ok { "Scroll hotkey: ${next_hk.label()}" } else { "Scroll hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
@@ -985,7 +991,7 @@ pub fn handle_editor_action(
         }
         .CycleSaveDir => {
             ui_state.settings = spattershot.core.AppSettings { save_dir: ui_state.settings.save_dir.next(), ..ui_state.settings }
-            save_persisted_settings(ui_state.settings)
+            persist_settings_or_toast(mut ui_state)
             ui_state.status_msg = "Save folder: ~/${ui_state.settings.save_dir.subpath()}"
         }
         .ResetSettings => {
