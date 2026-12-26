@@ -86,7 +86,14 @@ Package {
             "spatter_format_local_timestamp",
         ]
         macos: Link {
-            c_sources: ["macos_bridge.m"]
+            c_sources: [
+                "bridge_ocr.m",
+                "bridge_image.m",
+                "bridge_tray.m",
+                "bridge_overlay.m",
+                "bridge_capture.m",
+                "bridge_pins.m",
+            ]
             include_dirs: ["."]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["Vision", "AppKit", "CoreGraphics", "CoreText", "ImageIO", "Foundation", "UniformTypeIdentifiers", "ServiceManagement"]
