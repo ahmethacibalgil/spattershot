@@ -38,8 +38,8 @@ pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys
     }
 }
 
-pub fn save_persisted_settings(s: spattershot.core.AppSettings) needs { std.sys.Fs, std.sys.Env } {
-    let .Some((cfg_root, cfg_dir, cfg_file)) = settings_paths() else { return }
+pub fn save_persisted_settings(s: spattershot.core.AppSettings) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Some((cfg_root, cfg_dir, cfg_file)) = settings_paths() else { return false }
     let _ = try std.sys.Fs.create_dir_mode(cfg_root, 448u32)
     let _ = try std.sys.Fs.create_dir_mode(cfg_dir, 448u32)
     let ts = std.perf.now_ns()
@@ -52,11 +52,17 @@ pub fn save_persisted_settings(s: spattershot.core.AppSettings) needs { std.sys.
     match try std.sys.Fs.write(tmp_file, bytes) {
         .Ok(_) => {
             match try std.sys.Fs.rename(tmp_file, cfg_file) {
-                .Ok(_) => {}
-                .Err(_) => { let _ = try std.sys.Fs.remove(tmp_file) }
+                .Ok(_) => true
+                .Err(_) => {
+                    let _ = try std.sys.Fs.remove(tmp_file)
+                    false
+                }
             }
         }
-        .Err(_) => { let _ = try std.sys.Fs.remove(tmp_file) }
+        .Err(_) => {
+            let _ = try std.sys.Fs.remove(tmp_file)
+            false
+        }
     }
 }
 
@@ -100,14 +106,11 @@ pub fn load_image_from_bytes(bytes: [u8]) -> Option<image.Image> needs { spatter
     }
 }
 
-/// Runs native macOS screencapture into a `0700` private temp directory and removes the file on every exit path.
-pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
-    let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
-    let argv: Vec<str> = if window_mode {
-        ["/usr/sbin/screencapture", "-i", "-w", "-x", tmp_path.clone()]
-    } else {
-        ["/usr/sbin/screencapture", "-i", "-x", tmp_path.clone()]
-    }
+priv fn exec_screencapture_to_temp(
+    mut argv: Vec<str>,
+    tmp_path: str,
+) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, spattershot.macos.Sys } {
+    argv.push(tmp_path.clone())
     let cmd = std.sys.argv_command(argv)
     let ran_ok = try {
         let _ = std.sys.Process.run(cmd)?
@@ -126,6 +129,17 @@ pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.s
     }
     let _ = try std.sys.Fs.remove(tmp_path)
     loaded
+}
+
+/// Runs native macOS screencapture into a `0700` private temp directory and removes the file on every exit path.
+pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
+    let argv: Vec<str> = if window_mode {
+        ["/usr/sbin/screencapture", "-i", "-w", "-x"]
+    } else {
+        ["/usr/sbin/screencapture", "-i", "-x"]
+    }
+    exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
 /// Captures an exact screen-space rectangle (`-R x,y,w,h -x`) into a `0700` private temp directory
@@ -138,26 +152,8 @@ pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Im
         "-R",
         "${r.x},${r.y},${r.w},${r.h}",
         "-x",
-        tmp_path.clone(),
     ]
-    let cmd = std.sys.argv_command(argv)
-    let ran_ok = try {
-        let _ = std.sys.Process.run(cmd)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-        std.sys.Nonzero { .. } => false
-    }
-    let loaded: Option<image.Image> = if ran_ok {
-        match try std.sys.Fs.read(tmp_path) {
-            .Ok(bytes) => load_image_from_bytes(bytes.view_of())
-            .Err(_) => .None
-        }
-    } else {
-        .None
-    }
-    let _ = try std.sys.Fs.remove(tmp_path)
-    loaded
+    exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
 /// Captures a full display (`-D idx` 1-based, or `-m` if `display_idx == 0`) into a `0700` private temp directory
@@ -165,28 +161,11 @@ pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Im
 pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
     let argv: Vec<str> = if display_idx > 0u32 {
-        ["/usr/sbin/screencapture", "-D", "${display_idx}", "-x", tmp_path.clone()]
+        ["/usr/sbin/screencapture", "-D", "${display_idx}", "-x"]
     } else {
-        ["/usr/sbin/screencapture", "-m", "-x", tmp_path.clone()]
+        ["/usr/sbin/screencapture", "-m", "-x"]
     }
-    let cmd = std.sys.argv_command(argv)
-    let ran_ok = try {
-        let _ = std.sys.Process.run(cmd)?
-        true
-    } catch {
-        std.sys.IoError { .. } => false
-        std.sys.Nonzero { .. } => false
-    }
-    let loaded: Option<image.Image> = if ran_ok {
-        match try std.sys.Fs.read(tmp_path) {
-            .Ok(bytes) => load_image_from_bytes(bytes.view_of())
-            .Err(_) => .None
-        }
-    } else {
-        .None
-    }
-    let _ = try std.sys.Fs.remove(tmp_path)
-    loaded
+    exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
 /// Applies optional `@1x` (50% Retina downscale) to a rendered export image using CoreGraphics Lanczos.
@@ -265,7 +244,7 @@ pub fn save_clean_export_to_dir(
     settings: spattershot.core.AppSettings,
 ) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
-    let ts = std.perf.now_ns() / 1000000u64
+    let ts = spattershot.macos.format_local_timestamp()
     let sub = settings.save_dir.subpath()
     let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else {
         return .None

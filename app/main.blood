@@ -200,7 +200,9 @@ priv fn execute_qa_action(
 priv fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
     ui_state.last_capture_rect = .Some(r)
     ui_state.settings = spattershot.core.AppSettings { last_capture_rect: .Some(r), ..ui_state.settings }
-    save_persisted_settings(ui_state.settings)
+    if !save_persisted_settings(ui_state.settings) {
+        ui_state.show_toast("Failed to save settings")
+    }
 }
 
 /// Opens a captured/loaded image INSTANTLY (<40ms), saves prior doc into CaptureHistory, and starts async Vision OCR.
@@ -352,7 +354,9 @@ priv fn apply_settings_change(
     re_filter_ocr: bool,
 ) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
     ui_state.settings = ui_state.settings.sanitized()
-    save_persisted_settings(ui_state.settings)
+    if !save_persisted_settings(ui_state.settings) {
+        ui_state.show_toast("Failed to save settings")
+    }
     if ui_state.has_image {
         doc.apply_settings(ui_state.settings)
         if re_filter_ocr && !doc.ocr_lines.is_empty() {
@@ -2039,7 +2043,26 @@ priv fn handle_canvas_pointer(
     (false, false)
 }
 
-priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, ui.WindowHost, spattershot.macos.Sys } {
+priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, ui.WindowHost, spattershot.macos.Sys } {
+    let out_dir = match std.sys.Env.var("SPATTERSHOT_BENCH_OUT_DIR") {
+        .Some(d) => {
+            let _ = try std.sys.Fs.create_dir_mode(d, 448u32)
+            d
+        }
+        .None => {
+            let .Some(home) = std.sys.Env.var("HOME") else {
+                write_line("bench error: HOME or SPATTERSHOT_BENCH_OUT_DIR required")
+                return 1u8
+            }
+            let c0 = "${home}/.cache"
+            let c1 = "${c0}/spattershot"
+            let c2 = "${c1}/bench"
+            let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
+            let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
+            let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
+            c2
+        }
+    }
     let w: u32 = 2880u32
     let h: u32 = 1800u32
     let px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
@@ -2195,7 +2218,7 @@ priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, ui.W
     scene.invalidate()
     let k1 = scene.step_host_with(ui_state, mut sh, draw_editor)
     let _ = sh.present(mut scene, k1, false)
-    let ok1 = sh.screenshot("/tmp/spattershot_v1_1_editor.png")
+    let ok1 = sh.screenshot("${out_dir}/spattershot_v1_1_editor.png")
 
     // Shot 2: Minimum width 860x520 with Text composer bar + Screen Recording permission banner
     let sh_min = ui.Window.open(860.0, 520.0, "SpatterShot 860", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
@@ -2213,7 +2236,7 @@ priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, ui.W
         sc_min.invalidate()
         let k2 = sc_min.step_host_with(ui_state, mut sh_min, draw_editor)
         let _ = sh_min.present(mut sc_min, k2, false)
-        let saved = sh_min.screenshot("/tmp/spattershot_v1_2_min860_text.png")
+        let saved = sh_min.screenshot("${out_dir}/spattershot_v1_2_min860_text.png")
         sh_min.close()
         saved
     } else { false }
@@ -2229,7 +2252,7 @@ priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, ui.W
     scene.invalidate()
     let k3 = scene.step_host_with(ui_state, mut sh, draw_editor)
     let _ = sh.present(mut scene, k3, false)
-    let ok3 = sh.screenshot("/tmp/spattershot_v1_3_settings.png")
+    let ok3 = sh.screenshot("${out_dir}/spattershot_v1_3_settings.png")
 
     // Shot 4: First-launch welcome / empty state (no image loaded yet, Screen Recording banner visible)
     ui_state.has_image = false
@@ -2242,10 +2265,10 @@ priv fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, ui.W
     scene.invalidate()
     let k4 = scene.step_host_with(ui_state, mut sh, draw_editor)
     let _ = sh.present(mut scene, k4, false)
-    let ok4 = sh.screenshot("/tmp/spattershot_v1_4_welcome.png")
+    let ok4 = sh.screenshot("${out_dir}/spattershot_v1_4_welcome.png")
 
     sh.close()
-    write_line("HEADLESS METAL v1.0 SHOTS: editor=${ok1} min860_text=${ok2} settings=${ok3} welcome=${ok4}")
+    write_line("HEADLESS METAL v1.0 SHOTS (${out_dir}): editor=${ok1} min860_text=${ok2} settings=${ok3} welcome=${ok4}")
     if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 1u8 }
 }
 
@@ -2259,6 +2282,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         while i < args.len() {
             let a = args[i]
             if a == "--bench" {
+                let enabled = std.sys.Env.var("SPATTERSHOT_ENABLE_BENCH") ?? "0"
+                if enabled != "1" {
+                    write_line("bench disabled in release builds (set SPATTERSHOT_ENABLE_BENCH=1 to enable)")
+                    return 2u8
+                }
                 return run_retina_bench_and_headless_verify()
             } else if a == "--version" || a == "-V" {
                 write_line("spattershot ${spattershot.core.VERSION}")

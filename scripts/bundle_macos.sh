@@ -229,6 +229,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>SpatterShot captures screen areas locally to auto-redact secrets. Zero network access.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>SpatterShot optionally posts scroll wheel events during automatic scrolling capture. Manual scrolling capture works without this permission.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -252,9 +254,18 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-echo "==> Ad-hoc code signing $APP_BUNDLE (Hardened Runtime + 0-Network entitlements)..."
-codesign --force --deep --options runtime --entitlements "$ROOT_DIR/scripts/entitlements.plist" --sign - "$APP_BUNDLE"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+echo "==> Code signing $APP_BUNDLE (identity: $SIGN_IDENTITY, Hardened Runtime + 0-Network entitlements)..."
+codesign --force --deep --options runtime --entitlements "$ROOT_DIR/scripts/entitlements.plist" --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
+
+if [[ -n "${NOTARY_PROFILE:-}" && "$SIGN_IDENTITY" != "-" ]]; then
+  echo "==> Submitting $APP_BUNDLE for Apple notarization (profile: $NOTARY_PROFILE)..."
+  NOTARY_ZIP="$TMP_ICON_DIR/SpatterShot-notary.zip"
+  ditto -c -k --keepParent "$APP_BUNDLE" "$NOTARY_ZIP"
+  xcrun notarytool submit "$NOTARY_ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP_BUNDLE"
+fi
 
 echo "==> Done: $APP_BUNDLE"
 "$MACOS_DIR/SpatterShot" --version

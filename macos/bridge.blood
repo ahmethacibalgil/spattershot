@@ -168,6 +168,7 @@ pub shareable extern service Sys {
     priv fn pins_set_privacy(privacy_shield: u32) = "spatter_pins_set_privacy";
     priv fn pin_action_bar_fits(pin_id: u64) -> u32 = "spatter_pin_action_bar_fits";
     priv fn clipboard_write_text_ex(utf8: [u8], transient: u32) -> u64 = "spatter_clipboard_write_text_ex";
+    priv fn format_local_timestamp(mut out: [u8]) -> u64 = "spatter_format_local_timestamp";
 }
 
 priv fn str_to_u8_vec(s: str) -> Vec<u8> {
@@ -564,4 +565,19 @@ pub fn pin_action_bar_fits(pin_id: u64) -> bool needs { Sys } {
 pub fn clipboard_write_text_privacy(text: str, transient: bool) -> bool needs { Sys } {
     let bytes = str_to_u8_vec(text)
     Sys.clipboard_write_text_ex(bytes.view_of(), if transient { 1u32 } else { 0u32 }) != 0u64
+}
+
+/// Returns local wall-clock timestamp formatted as `YYYY-MM-DD_HH-MM-SS` for export filenames.
+pub fn format_local_timestamp() -> str needs { Sys } {
+    let buf: Vec<u8> = Vec.filled<u8>(32u64, 0u8)
+    let slice: [u8] = buf.slice_mut(0u64, 32u64)
+    let n = Sys.format_local_timestamp(mut slice)
+    if n == 0u64 || n > 32u64 {
+        return "export"
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        out.push_byte(buf[i])
+    }
+    try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => "export" }
 }

@@ -83,6 +83,7 @@ Package {
             "spatter_pins_set_privacy",
             "spatter_pin_action_bar_fits",
             "spatter_clipboard_write_text_ex",
+            "spatter_format_local_timestamp",
         ]
         macos: Link {
             c_sources: ["macos_bridge.m"]

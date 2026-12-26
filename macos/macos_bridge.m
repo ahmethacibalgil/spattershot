@@ -2741,3 +2741,12 @@ uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_
         return ok ? 1ULL : 0ULL;
     }
 }
+
+uint64_t spatter_format_local_timestamp(uint8_t *out_ptr, uint64_t out_len) {
+    if (!out_ptr || out_len < 20ULL) return 0ULL;
+    time_t now = time(NULL);
+    struct tm tm_buf;
+    if (!localtime_r(&now, &tm_buf)) return 0ULL;
+    size_t n = strftime((char *)out_ptr, (size_t)out_len, "%Y-%m-%d_%H-%M-%S", &tm_buf);
+    return (uint64_t)n;
+}

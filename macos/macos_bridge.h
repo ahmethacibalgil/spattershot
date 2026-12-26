@@ -190,3 +190,6 @@ uint32_t spatter_pin_action_bar_fits(uint64_t pin_id);
 
 // F5: NSPasteboard UTF-8 Text Write (with optional TransientType / ConcealedType privacy flags)
 uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t transient);
+
+// Wall-clock local timestamp formatted as `YYYY-MM-DD_HH-MM-SS` (UTF-8, returns bytes written).
+uint64_t spatter_format_local_timestamp(uint8_t *out_ptr, uint64_t out_len);

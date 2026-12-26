@@ -2,7 +2,7 @@
 /// Zero network capability (`caps` omits `.Net` completely).
 Package {
     name: "spattershot.app"
-    version: "0.1.0"
+    version: "1.0.0"
     src: "."
     entry: "spattershot.app.main"
     caps: [.Fs, .Process, .Stdio, .Env]
