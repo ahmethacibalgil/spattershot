@@ -7,6 +7,17 @@ priv fn persist_settings_or_toast(mut ui_state: UiState) needs { std.sys.Fs, std
     }
 }
 
+priv fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.macos.Sys } {
+    let ok = spattershot.macos.check_screen_permission()
+    ui_state.screen_perm_ok = ok
+    if !ok {
+        ui_state.perm_banner_dismissed = false
+        ui_state.status_msg = "Screen Recording permission required"
+        let _ = spattershot.macos.prompt_screen_permission_alert()
+    }
+    ok
+}
+
 pub fn handle_editor_action(
     move msg: Msg,
     mut doc: spattershot.core.Document,
@@ -26,12 +37,7 @@ pub fn handle_editor_action(
         .CaptureArea => {
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             ui_state.pending_capture_window = false
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, true, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                ui_state.status_msg = "Screen Recording permission required (re-enable after rebuild)"
-                ui_state.show_toast("Grant Screen Recording permission in System Settings", std.perf.now_ns())
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             sh.set_visible(false)
@@ -46,17 +52,12 @@ pub fn handle_editor_action(
                     return
                 }
             }
-            // Capture cancelled or failed: never pop the previous screenshot back in the user's face.
-            if !ui_state.screen_perm_ok {
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-            }
         }
         .CaptureWindow => {
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             ui_state.pending_capture_window = true
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, true, true)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
+                return
             }
             sh.set_visible(false)
             ui_state.window_visible = false
@@ -65,21 +66,13 @@ pub fn handle_editor_action(
                 clear_resume_session()
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
             } else {
-                ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-                if !ui_state.screen_perm_ok {
-                    show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                }
+                let _ = ensure_screen_permission_or_prompt(mut ui_state)
             }
         }
         .CaptureFullscreen => {
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             ui_state.pending_capture_window = false
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, true, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                ui_state.status_msg = "Screen Recording permission required (re-enable after rebuild)"
-                ui_state.show_toast("Grant Screen Recording permission in System Settings", std.perf.now_ns())
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             let didx = spattershot.macos.display_index_at_cursor()
@@ -98,10 +91,7 @@ pub fn handle_editor_action(
                 return
             }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             sh.set_visible(false)
@@ -110,17 +100,12 @@ pub fn handle_editor_action(
             if run_screencapture_rect(r) is .Some(img) {
                 clear_resume_session()
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-            } else if ui_state.has_image {
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
             }
         }
         .CaptureTimerArea(secs) => {
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             sh.set_visible(false)
@@ -138,17 +123,12 @@ pub fn handle_editor_action(
                 }
                 spattershot.macos.countdown_show(s_clamped, ui_state.privacy_shield)
                 ui_state.status_msg = "Timer ${s_clamped}s - open your menu or tooltip..."
-            } else if ui_state.has_image {
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
             }
         }
         .CaptureTimerFullscreen(secs) => {
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             let didx = spattershot.macos.display_index_at_cursor()
@@ -172,10 +152,7 @@ pub fn handle_editor_action(
             }
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             sh.set_visible(false)
@@ -193,10 +170,7 @@ pub fn handle_editor_action(
         }
         .CaptureScrolling => {
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
-            ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, false, true)
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             sh.set_visible(false)
@@ -951,18 +925,13 @@ pub fn handle_editor_action(
             ui_state.show_toast(if ok { "Pin hotkey: ${next_hk.label()}" } else { "Pin hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
         }
         .CaptureAreaOcr => {
-            let perm = spattershot.macos.check_screen_permission()
-            ui_state.screen_perm_ok = perm
-            if !perm {
-                ui_state.perm_banner_dismissed = false
-                ui_state.status_msg = "Screen Recording permission required"
-                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             sh.set_visible(false)
             ui_state.window_visible = false
+            spattershot.macos.sleep_ms(60u32)
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {
@@ -973,18 +942,13 @@ pub fn handle_editor_action(
             }
         }
         .CaptureAreaCopy => {
-            let perm = spattershot.macos.check_screen_permission()
-            ui_state.screen_perm_ok = perm
-            if !perm {
-                ui_state.perm_banner_dismissed = false
-                ui_state.status_msg = "Screen Recording permission required"
-                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             sh.set_visible(false)
             ui_state.window_visible = false
+            spattershot.macos.sleep_ms(60u32)
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {
@@ -995,18 +959,13 @@ pub fn handle_editor_action(
             }
         }
         .CaptureAreaPin => {
-            let perm = spattershot.macos.check_screen_permission()
-            ui_state.screen_perm_ok = perm
-            if !perm {
-                ui_state.perm_banner_dismissed = false
-                ui_state.status_msg = "Screen Recording permission required"
-                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+            if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
             sh.set_visible(false)
             ui_state.window_visible = false
+            spattershot.macos.sleep_ms(60u32)
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {

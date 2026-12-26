@@ -106,6 +106,7 @@ pub shareable extern service Sys {
     priv fn encode_jpeg_free() = "spatter_encode_jpeg_free";
     priv fn check_screen_permission() -> u32 = "spatter_check_screen_permission";
     priv fn open_screen_settings() = "spatter_open_screen_settings";
+    priv fn prompt_screen_permission_alert() -> u32 = "spatter_prompt_screen_permission_alert";
     priv fn tray_init() -> i32 = "spatter_tray_init";
     priv fn tray_poll_fd() -> i32 = "spatter_tray_poll_fd";
     priv fn tray_destroy() = "spatter_tray_destroy";
@@ -332,6 +333,10 @@ pub fn check_screen_permission() -> bool needs { Sys } {
 /// Opens macOS System Settings directly to Privacy & Security -> Screen Recording.
 pub fn open_screen_settings() needs { Sys } {
     Sys.open_screen_settings()
+}
+
+pub fn prompt_screen_permission_alert() -> bool needs { Sys } {
+    Sys.prompt_screen_permission_alert() != 0u32
 }
 
 pub fn tray_init() -> i32 needs { Sys } { Sys.tray_init() }

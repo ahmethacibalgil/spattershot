@@ -32,6 +32,7 @@ Package {
             "spatter_encode_jpeg_free",
             "spatter_check_screen_permission",
             "spatter_open_screen_settings",
+            "spatter_prompt_screen_permission_alert",
             "spatter_tray_init",
             "spatter_tray_poll_fd",
             "spatter_tray_destroy",

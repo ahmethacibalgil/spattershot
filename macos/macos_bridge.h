@@ -98,6 +98,8 @@ void spatter_encode_jpeg_free(void);
 // macOS Screen Recording permission preflight & System Settings deep-link (local only).
 uint32_t spatter_check_screen_permission(void);
 void spatter_open_screen_settings(void);
+// Shows a native NSAlert explaining Screen Recording permission; returns 1 if user clicked Open System Settings.
+uint32_t spatter_prompt_screen_permission_alert(void);
 
 // NSStatusItem menu bar
 int32_t spatter_tray_init(void);

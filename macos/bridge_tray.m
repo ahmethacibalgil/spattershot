@@ -41,6 +41,26 @@ void spatter_open_screen_settings(void) {
     }
 }
 
+uint32_t spatter_prompt_screen_permission_alert(void) {
+    __block uint32_t opened = 0u;
+    spatter_run_on_main_sync(^{
+        spatter_ensure_app_initialized_on_main();
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = @"Screen Recording Permission Required";
+        alert.informativeText = @"SpatterShot needs macOS Screen Recording permission to capture screenshots. Open System Settings -> Privacy & Security -> Screen Recording and enable SpatterShot. (If you updated the app, toggle it off and back on.)";
+        [alert addButtonWithTitle:@"Open System Settings"];
+        [alert addButtonWithTitle:@"Cancel"];
+        NSModalResponse resp = [alert runModal];
+        if (resp == NSAlertFirstButtonReturn) {
+            spatter_open_screen_settings();
+            opened = 1u;
+        }
+    });
+    return opened;
+}
+
 // ---- NSStatusItem Menu Bar ----
 
 static int g_tray_pipe[2] = { -1, -1 };
