@@ -31,6 +31,7 @@ Package {
             "spatter_encode_jpeg_copy",
             "spatter_encode_jpeg_free",
             "spatter_check_screen_permission",
+            "spatter_request_screen_permission",
             "spatter_open_screen_settings",
             "spatter_prompt_screen_permission_alert",
             "spatter_relaunch_self",

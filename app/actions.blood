@@ -13,7 +13,11 @@ priv fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs 
     if !ok {
         ui_state.perm_banner_dismissed = false
         ui_state.status_msg = "Screen Recording permission required"
-        let _ = spattershot.macos.prompt_screen_permission_alert()
+        let choice = spattershot.macos.prompt_screen_permission_alert()
+        // choice == 2: user chose "Try Capture Anyway" to bypass stale CGPreflightScreenCaptureAccess cache.
+        if choice == 2u32 {
+            return true
+        }
     }
     ok
 }
@@ -761,6 +765,7 @@ pub fn handle_editor_action(
         }
         .OpenScreenSettings => {
             let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, true)
+            let _ = spattershot.macos.request_screen_permission()
             spattershot.macos.open_screen_settings()
             ui_state.show_toast("Enable SpatterShot in System Settings, then click Restart App", std.perf.now_ns())
         }

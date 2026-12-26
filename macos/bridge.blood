@@ -105,6 +105,7 @@ pub shareable extern service Sys {
     priv fn encode_jpeg_copy(mut out: [u8]) -> u64 = "spatter_encode_jpeg_copy";
     priv fn encode_jpeg_free() = "spatter_encode_jpeg_free";
     priv fn check_screen_permission() -> u32 = "spatter_check_screen_permission";
+    priv fn request_screen_permission() -> u32 = "spatter_request_screen_permission";
     priv fn open_screen_settings() = "spatter_open_screen_settings";
     priv fn prompt_screen_permission_alert() -> u32 = "spatter_prompt_screen_permission_alert";
     priv fn relaunch_self() = "spatter_relaunch_self";
@@ -332,13 +333,19 @@ pub fn check_screen_permission() -> bool needs { Sys } {
     Sys.check_screen_permission() != 0u32
 }
 
+/// Calls CGRequestScreenCaptureAccess() so macOS TCC records this exact binary.
+pub fn request_screen_permission() -> bool needs { Sys } {
+    Sys.request_screen_permission() != 0u32
+}
+
 /// Opens macOS System Settings directly to Privacy & Security -> Screen Recording.
 pub fn open_screen_settings() needs { Sys } {
     Sys.open_screen_settings()
 }
 
-pub fn prompt_screen_permission_alert() -> bool needs { Sys } {
-    Sys.prompt_screen_permission_alert() != 0u32
+/// Returns: 1 = Open System Settings, 2 = Try Capture Anyway, 0 = Cancel.
+pub fn prompt_screen_permission_alert() -> u32 needs { Sys } {
+    Sys.prompt_screen_permission_alert()
 }
 
 pub fn relaunch_self() needs { Sys } {

@@ -357,7 +357,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+  SIGN_IDENTITY="$CODESIGN_IDENTITY"
+elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"SpatterShot Local Dev"'; then
+  SIGN_IDENTITY="SpatterShot Local Dev"
+else
+  SIGN_IDENTITY="-"
+fi
 echo "==> Code signing $APP_BUNDLE (identity: $SIGN_IDENTITY, Hardened Runtime + 0-Network entitlements)..."
 codesign --force --deep --options runtime --entitlements "$ROOT_DIR/scripts/entitlements.plist" --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"

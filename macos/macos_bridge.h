@@ -97,8 +97,10 @@ void spatter_encode_jpeg_free(void);
 
 // macOS Screen Recording permission preflight & System Settings deep-link (local only).
 uint32_t spatter_check_screen_permission(void);
+// Calls CGRequestScreenCaptureAccess() so macOS TCC records this exact binary; returns 1 if granted.
+uint32_t spatter_request_screen_permission(void);
 void spatter_open_screen_settings(void);
-// Shows a native NSAlert explaining Screen Recording permission; returns 1 if user clicked Open System Settings.
+// Shows a native NSAlert: returns 1 = Open System Settings, 2 = Try Capture Anyway, 0 = Cancel.
 uint32_t spatter_prompt_screen_permission_alert(void);
 void spatter_relaunch_self(void);
 // Non-activating click-through floating HUD toast pill (visible even when editor window is hidden).

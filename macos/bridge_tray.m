@@ -29,6 +29,13 @@ uint32_t spatter_check_screen_permission(void) {
     return 1u;
 }
 
+uint32_t spatter_request_screen_permission(void) {
+    if (@available(macOS 10.15, *)) {
+        return CGRequestScreenCaptureAccess() ? 1u : 0u;
+    }
+    return 1u;
+}
+
 void spatter_open_screen_settings(void) {
     @autoreleasepool {
         NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
@@ -42,7 +49,7 @@ void spatter_open_screen_settings(void) {
 }
 
 uint32_t spatter_prompt_screen_permission_alert(void) {
-    __block uint32_t opened = 0u;
+    __block uint32_t choice = 0u;
     spatter_run_on_main_sync(^{
         spatter_ensure_app_initialized_on_main();
         [NSApp activateIgnoringOtherApps:YES];
@@ -51,17 +58,24 @@ uint32_t spatter_prompt_screen_permission_alert(void) {
         alert.messageText = @"Screen Recording Permission Required";
         NSString *bpath = [NSBundle mainBundle].bundlePath ?: @"SpatterShot.app";
         alert.informativeText = [NSString stringWithFormat:
-            @"SpatterShot needs macOS Screen Recording permission to capture screenshots.\n\nOpen System Settings -> Privacy & Security -> Screen Recording and enable:\n%@\n\n(If you recently updated/rebuilt the app, toggle it off and back on, then click Restart App.)",
+            @"macOS reported Screen Recording permission is not active for this binary:\n%@\n\nIf you already enabled SpatterShot in System Settings, you may have an older copy listed or need to toggle it off/on after rebuilding. You can also try capturing directly.",
             bpath];
         [alert addButtonWithTitle:@"Open System Settings"];
+        [alert addButtonWithTitle:@"Try Capture Anyway"];
         [alert addButtonWithTitle:@"Cancel"];
         NSModalResponse resp = [alert runModal];
         if (resp == NSAlertFirstButtonReturn) {
+            // Register this exact binary in TCC before opening Settings.
+            (void)spatter_request_screen_permission();
             spatter_open_screen_settings();
-            opened = 1u;
+            choice = 1u;
+        } else if (resp == NSAlertSecondButtonReturn) {
+            choice = 2u;
+        } else {
+            choice = 0u;
         }
     });
-    return opened;
+    return choice;
 }
 
 void spatter_relaunch_self(void) {
