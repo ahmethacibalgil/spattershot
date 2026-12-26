@@ -762,7 +762,27 @@ pub fn handle_editor_action(
         .OpenScreenSettings => {
             let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, true)
             spattershot.macos.open_screen_settings()
-            ui_state.show_toast("Opened Screen Recording settings - auto-resumes on reopen", std.perf.now_ns())
+            ui_state.show_toast("Enable SpatterShot in System Settings, then click Restart App", std.perf.now_ns())
+        }
+        .CheckScreenPermission => {
+            let ok = spattershot.macos.check_screen_permission()
+            ui_state.screen_perm_ok = ok
+            if ok {
+                clear_resume_session()
+                ui_state.perm_banner_dismissed = false
+                let m = "Screen Recording enabled - ready to capture!"
+                ui_state.status_msg = m.clone()
+                ui_state.show_toast(m, std.perf.now_ns())
+                if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
+            } else {
+                let m = "Still blocked - enable in System Settings, then click Restart App"
+                ui_state.status_msg = m.clone()
+                ui_state.show_toast(m, std.perf.now_ns())
+            }
+        }
+        .RestartApp => {
+            let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, !ui_state.screen_perm_ok)
+            spattershot.macos.relaunch_self()
         }
         .DismissPermBanner => {
             ui_state.perm_banner_dismissed = true

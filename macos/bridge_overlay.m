@@ -729,3 +729,80 @@ void spatter_qa_set_style(uint32_t style) {
     });
 }
 
+// ---- Non-activating Floating HUD Toast Pill (visible when editor window is hidden) ----
+
+static NSPanel *g_toast_panel = nil;
+static NSTextField *g_toast_label = nil;
+static uint64_t g_toast_seq = 0ULL;
+
+void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms) {
+    if (!utf8_ptr || utf8_len == 0ULL) return;
+    NSString *msg = [[NSString alloc] initWithBytes:utf8_ptr length:(NSUInteger)utf8_len encoding:NSUTF8StringEncoding];
+    if (!msg || msg.length == 0) return;
+    uint32_t dur = (duration_ms < 600u) ? 2400u : (duration_ms > 8000u ? 8000u : duration_ms);
+
+    spatter_run_on_main_sync(^{
+        spatter_ensure_app_initialized_on_main();
+        NSDictionary *attrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.95 green:0.97 blue:1.0 alpha:1.0],
+        };
+        NSSize ts = [msg sizeWithAttributes:attrs];
+        CGFloat pw = fmin(fmax(ts.width + 36.0, 160.0), 540.0);
+        CGFloat ph = 38.0;
+
+        NSScreen *scr = spatter_active_cocoa_screen();
+        NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0.0, 0.0, 1440.0, 900.0);
+        CGFloat fx = vis.origin.x + (vis.size.width - pw) * 0.5;
+        CGFloat fy = vis.origin.y + vis.size.height - ph - 26.0;
+        NSRect frame = NSMakeRect(fx, fy, pw, ph);
+
+        if (!g_toast_panel) {
+            g_toast_panel = [[NSPanel alloc]
+                initWithContentRect:frame
+                          styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            g_toast_panel.level = NSStatusWindowLevel;
+            g_toast_panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
+            g_toast_panel.opaque = NO;
+            g_toast_panel.backgroundColor = [NSColor clearColor];
+            g_toast_panel.hasShadow = YES;
+            g_toast_panel.ignoresMouseEvents = YES;
+            g_toast_panel.hidesOnDeactivate = NO;
+            g_toast_panel.releasedWhenClosed = NO;
+
+            NSView *bg = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, pw, ph)];
+            bg.wantsLayer = YES;
+            bg.layer.cornerRadius = 19.0;
+            bg.layer.backgroundColor = [NSColor colorWithSRGBRed:0.07 green:0.08 blue:0.12 alpha:0.92].CGColor;
+            bg.layer.borderWidth = 1.0;
+            bg.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.18].CGColor;
+            g_toast_panel.contentView = bg;
+
+            g_toast_label = [[NSTextField alloc] initWithFrame:NSMakeRect(18.0, 10.0, pw - 36.0, 18.0)];
+            g_toast_label.bezeled = NO;
+            g_toast_label.drawsBackground = NO;
+            g_toast_label.editable = NO;
+            g_toast_label.selectable = NO;
+            g_toast_label.alignment = NSTextAlignmentCenter;
+            g_toast_label.lineBreakMode = NSLineBreakByTruncatingTail;
+            [bg addSubview:g_toast_label];
+        } else {
+            [g_toast_panel setFrame:frame display:YES];
+            g_toast_panel.contentView.frame = NSMakeRect(0.0, 0.0, pw, ph);
+            g_toast_label.frame = NSMakeRect(18.0, 10.0, pw - 36.0, 18.0);
+        }
+
+        g_toast_label.attributedStringValue = [[NSAttributedString alloc] initWithString:msg attributes:attrs];
+        [g_toast_panel orderFrontRegardless];
+
+        uint64_t mySeq = ++g_toast_seq;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)dur * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (g_toast_seq == mySeq && g_toast_panel) {
+                [g_toast_panel orderOut:nil];
+            }
+        });
+    });
+}
+

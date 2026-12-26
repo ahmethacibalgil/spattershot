@@ -349,10 +349,12 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
 
             // Optional Screen Recording permission banner
             if !s.screen_perm_ok && !s.perm_banner_dismissed {
-                v.row("perm_bar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 10.0, align: .Center, style: permbar_bg }) { mut v =>
-                    v.text("perm_txt", "Screen Recording permission needed for screen captures.", scan_style)
+                v.row("perm_bar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 8.0, align: .Center, style: permbar_bg }) { mut v =>
+                    v.text("perm_txt", "Screen Recording permission required. Enable in Settings, then Restart.", scan_style)
                     v.space()
-                    ui.kit.button(mut v, "perm_open", "Open Privacy Settings", action_btn_style(true, false), .Dark, .OpenScreenSettings)
+                    ui.kit.button(mut v, "perm_open", "Open Settings", action_btn_style(true, false), .Dark, .OpenScreenSettings)
+                    ui.kit.button(mut v, "perm_chk", "Check Again", action_btn_style(false, false), .Dark, .CheckScreenPermission)
+                    ui.kit.button(mut v, "perm_rst", "Restart App", action_btn_style(false, false), .Dark, .RestartApp)
                     ui.kit.button(mut v, "perm_dim", "Dismiss", action_btn_style(false, false), .Dark, .DismissPermBanner)
                 }
             }

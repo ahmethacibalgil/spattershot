@@ -209,9 +209,32 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             let overlay_woke = false
             let now = std.perf.now_ns()
 
+            // Live Screen Recording permission polling (every 2s while missing) so banner clears automatically once granted.
+            if !ui_state.screen_perm_ok && now >= ui_state.next_perm_poll_ns {
+                ui_state.next_perm_poll_ns = now + 2_000_000_000u64
+                if spattershot.macos.check_screen_permission() {
+                    ui_state.screen_perm_ok = true
+                    ui_state.perm_banner_dismissed = false
+                    clear_resume_session()
+                    let m = "Screen Recording enabled - ready to capture!"
+                    ui_state.status_msg = m.clone()
+                    ui_state.show_toast(m.clone(), now)
+                    spattershot.macos.hud_toast_show(m, 2600u32)
+                    if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
+                    dirty = true
+                }
+            }
+
+            // Mirror newly triggered toasts to the native floating HUD pill whenever the editor window is hidden.
+            if !ui_state.toast_msg.is_empty() && !ui_state.window_visible && ui_state.toast_msg != ui_state.last_hud_toast_msg {
+                ui_state.last_hud_toast_msg = ui_state.toast_msg.clone()
+                spattershot.macos.hud_toast_show(ui_state.toast_msg, 2400u32)
+            }
+
             // Auto-expire floating toast notification cleanly
             if !ui_state.toast_msg.is_empty() && now >= ui_state.toast_until_ns {
                 ui_state.toast_msg = ""
+                ui_state.last_hud_toast_msg = ""
                 dirty = true
             }
 

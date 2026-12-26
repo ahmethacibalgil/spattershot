@@ -129,6 +129,8 @@ pub enum Msg {
     CopyPng
     SavePng
     OpenScreenSettings
+    CheckScreenPermission
+    RestartApp
     DismissPermBanner
     TogglePrivacyShield
     ToggleSettings
@@ -668,6 +670,8 @@ pub struct UiState {
     pub auto_boxes: Vec<AutoBoxOverlay> = []
     pub toast_msg: str = ""
     pub toast_until_ns: u64 = 0u64
+    pub last_hud_toast_msg: str = ""
+    pub next_perm_poll_ns: u64 = 0u64
     pub window_visible: bool = false
     pub pending_capture_window: bool = false
     pub last_cursor_hidden: bool = false

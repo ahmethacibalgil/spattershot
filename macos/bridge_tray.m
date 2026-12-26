@@ -61,6 +61,30 @@ uint32_t spatter_prompt_screen_permission_alert(void) {
     return opened;
 }
 
+void spatter_relaunch_self(void) {
+    @autoreleasepool {
+        NSString *bundlePath = [NSBundle mainBundle].bundlePath;
+        if (!bundlePath || bundlePath.length == 0) return;
+        // Release instance lock BEFORE spawning the replacement process so it starts cleanly.
+        spatter_single_instance_release();
+        NSString *target = [bundlePath hasSuffix:@".app"] ? bundlePath : [NSBundle mainBundle].executablePath;
+        NSTask *task = [[NSTask alloc] init];
+        if ([target hasSuffix:@".app"]) {
+            task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+            task.arguments = @[@"-n", target];
+        } else {
+            task.executableURL = [NSURL fileURLWithPath:target];
+            task.arguments = @[];
+        }
+        NSError *err = nil;
+        if ([task launchAndReturnError:&err]) {
+            spatter_run_on_main_sync(^{
+                [NSApp terminate:nil];
+            });
+        }
+    }
+}
+
 // ---- NSStatusItem Menu Bar ----
 
 static int g_tray_pipe[2] = { -1, -1 };
