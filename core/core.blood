@@ -1,0 +1,238 @@
+/// Core types shared across secret detection, OCR matching, settings, annotation state, and rasterization.
+namespace spattershot.core
+
+pub const VERSION: str = "1.0.0"
+
+/// Pixel-space rectangle (top-left origin, clamped to image dimensions).
+@derive(Copy, Eq, Show, std.Json)
+pub struct PxRect {
+    pub x: u32
+    pub y: u32
+    pub w: u32
+    pub h: u32
+}
+
+/// Screen-space rectangle in macOS global display coordinates (signed origin for multi-monitor layouts).
+@derive(Copy, Eq, Show, std.Json)
+pub struct ScreenRect {
+    pub x: i32
+    pub y: i32
+    pub w: u32
+    pub h: u32
+}
+
+pub fn PxRect.new(x: u32, y: u32, w: u32, h: u32) -> PxRect {
+    PxRect { x, y, w, h }
+}
+
+pub fn PxRect.is_empty(r: PxRect) -> bool {
+    r.w == 0u32 || r.h == 0u32
+}
+
+pub fn PxRect.contains(r: PxRect, px: u32, py: u32) -> bool {
+    px >= r.x && py >= r.y && px < r.x + r.w && py < r.y + r.h
+}
+
+pub fn PxRect.from_points(x0: i32, y0: i32, x1: i32, y1: i32, max_w: u32, max_h: u32) -> PxRect {
+    let lx = if x0 < x1 { x0 } else { x1 }
+    let rx = if x0 > x1 { x0 } else { x1 }
+    let ty = if y0 < y1 { y0 } else { y1 }
+    let by = if y0 > y1 { y0 } else { y1 }
+    let cx0 = if lx < 0 { 0u32 } else if lx.to_u32() > max_w { max_w } else { lx.to_u32() }
+    let cx1 = if rx < 0 { 0u32 } else if rx.to_u32() > max_w { max_w } else { rx.to_u32() }
+    let cy0 = if ty < 0 { 0u32 } else if ty.to_u32() > max_h { max_h } else { ty.to_u32() }
+    let cy1 = if by < 0 { 0u32 } else if by.to_u32() > max_h { max_h } else { by.to_u32() }
+    PxRect {
+        x: cx0,
+        y: cy0,
+        w: if cx1 > cx0 { cx1 - cx0 } else { 0u32 },
+        h: if cy1 > cy0 { cy1 - cy0 } else { 0u32 },
+    }
+}
+
+pub fn PxRect.expand(r: PxRect, pad: u32, max_w: u32, max_h: u32) -> PxRect {
+    let nx = if r.x > pad { r.x - pad } else { 0u32 }
+    let ny = if r.y > pad { r.y - pad } else { 0u32 }
+    let ex_raw = r.x + r.w + pad
+    let ey_raw = r.y + r.h + pad
+    let ex = if ex_raw > max_w { max_w } else { ex_raw }
+    let ey = if ey_raw > max_h { max_h } else { ey_raw }
+    PxRect {
+        x: nx,
+        y: ny,
+        w: if ex > nx { ex - nx } else { 0u32 },
+        h: if ey > ny { ey - ny } else { 0u32 },
+    }
+}
+
+pub fn PxRect.intersects(a: PxRect, b: PxRect) -> bool {
+    if a.is_empty() || b.is_empty() { return false }
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+pub fn PxRect.intersect(a: PxRect, b: PxRect) -> PxRect {
+    if !a.intersects(b) { return PxRect.new(0u32, 0u32, 0u32, 0u32) }
+    let x0 = if a.x > b.x { a.x } else { b.x }
+    let y0 = if a.y > b.y { a.y } else { b.y }
+    let ax1 = a.x + a.w
+    let bx1 = b.x + b.w
+    let ay1 = a.y + a.h
+    let by1 = b.y + b.h
+    let x1 = if ax1 < bx1 { ax1 } else { bx1 }
+    let y1 = if ay1 < by1 { ay1 } else { by1 }
+    PxRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+pub fn PxRect.union(a: PxRect, b: PxRect) -> PxRect {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x0 = if a.x < b.x { a.x } else { b.x }
+    let y0 = if a.y < b.y { a.y } else { b.y }
+    let ax1 = a.x + a.w
+    let bx1 = b.x + b.w
+    let ay1 = a.y + a.h
+    let by1 = b.y + b.h
+    let x1 = if ax1 > bx1 { ax1 } else { bx1 }
+    let y1 = if ay1 > by1 { ay1 } else { by1 }
+    PxRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct RgbaColor {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+pub fn RgbaColor.rgb(r: u8, g: u8, b: u8) -> RgbaColor {
+    RgbaColor { r, g, b, a: 255u8 }
+}
+
+pub fn RgbaColor.rgba(r: u8, g: u8, b: u8, a: u8) -> RgbaColor {
+    RgbaColor { r, g, b, a }
+}
+
+pub const ANNOTATION_COLOR_COUNT: u32 = 10u32
+
+pub fn annotation_color(idx: u32) -> RgbaColor {
+    match idx % ANNOTATION_COLOR_COUNT {
+        0u32 => RgbaColor.rgb(239u8, 68u8, 68u8)    // Crimson
+        1u32 => RgbaColor.rgb(249u8, 115u8, 22u8)   // Orange
+        2u32 => RgbaColor.rgb(245u8, 158u8, 11u8)   // Amber
+        3u32 => RgbaColor.rgb(16u8, 185u8, 129u8)   // Emerald
+        4u32 => RgbaColor.rgb(20u8, 184u8, 166u8)   // Teal
+        5u32 => RgbaColor.rgb(14u8, 165u8, 233u8)   // Sky
+        6u32 => RgbaColor.rgb(99u8, 102u8, 241u8)   // Indigo
+        7u32 => RgbaColor.rgb(168u8, 85u8, 247u8)   // Violet
+        8u32 => RgbaColor.rgb(248u8, 250u8, 252u8)  // White
+        _ => RgbaColor.rgb(24u8, 24u8, 32u8)        // Ink
+    }
+}
+
+pub fn annotation_color_name(idx: u32) -> str {
+    match idx % ANNOTATION_COLOR_COUNT {
+        0u32 => "Crimson"
+        1u32 => "Orange"
+        2u32 => "Amber"
+        3u32 => "Emerald"
+        4u32 => "Teal"
+        5u32 => "Sky"
+        6u32 => "Indigo"
+        7u32 => "Violet"
+        8u32 => "White"
+        _ => "Ink"
+    }
+}
+
+/// Resolution-aware stroke/badge/OCR-padding scale factor so Retina screenshots get crisp proportional visuals.
+pub fn resolution_scale(img_w: u32, img_h: u32) -> f64 {
+    let max_dim = if img_w > img_h { img_w } else { img_h }
+    if max_dim <= 1050u32 { return 1.0 }
+    let s = max_dim.to_f64() / 1200.0
+    if s < 1.0 { 1.0 } else if s > 2.4 { 2.4 } else { s }
+}
+
+/// Redaction fill mode: Solid (irreversible default), Pixelate (coarse mosaic), or Blur.
+@derive(Copy, Eq, Show, std.Json)
+pub enum RedactStyle {
+    Solid
+    Pixelate
+    Blur
+}
+
+pub fn RedactStyle.label(s: RedactStyle) -> str {
+    match s {
+        .Solid => "Solid"
+        .Pixelate => "Pixelate"
+        .Blur => "Blur"
+    }
+}
+
+pub fn RedactStyle.next(s: RedactStyle) -> RedactStyle {
+    match s {
+        .Solid => .Pixelate
+        .Pixelate => .Blur
+        .Blur => .Solid
+    }
+}
+
+/// Category of sensitive token flagged by `secret_detect`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum SecretKind {
+    ApiKey
+    Jwt
+    AuthToken
+    Email
+    IpAddress
+    CreditCard
+    UrlSecret
+    Phone
+    Iban
+    LocalPath
+}
+
+pub fn SecretKind.label(k: SecretKind) -> str {
+    match k {
+        .ApiKey => "API Key"
+        .Jwt => "JWT"
+        .AuthToken => "Token"
+        .Email => "Email"
+        .IpAddress => "IP"
+        .CreditCard => "Card"
+        .UrlSecret => "URL Cred"
+        .Phone => "Phone"
+        .Iban => "IBAN"
+        .LocalPath => "Home Path"
+    }
+}
+
+/// Per-category toggles controlling which detected secret classes are auto-redacted.
+@derive(Copy, Eq, Show, std.Json)
+pub struct SecretFilter {
+    pub api_keys: bool = true
+    pub jwts: bool = true
+    pub auth_tokens: bool = true
+    pub emails: bool = true
+    pub ip_addresses: bool = true
+    pub credit_cards: bool = true
+    pub url_secrets: bool = true
+    pub phones: bool = true
+    pub ibans: bool = true
+    pub local_paths: bool = false
+}
+
+pub fn SecretFilter.allows(f: SecretFilter, k: SecretKind) -> bool {
+    match k {
+        .ApiKey => f.api_keys
+        .Jwt => f.jwts
+        .AuthToken => f.auth_tokens
+        .Email => f.emails
+        .IpAddress => f.ip_addresses
+        .CreditCard => f.credit_cards
+        .UrlSecret => f.url_secrets
+        .Phone => f.phones
+        .Iban => f.ibans
+        .LocalPath => f.local_paths
+    }
+}

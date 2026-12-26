@@ -1,0 +1,12 @@
+/// Pure Blood redaction, secret/PII detection, annotation document, and RGBA raster engine.
+/// Zero FFI, zero network, zero filesystem ambient capabilities (`caps: []`).
+Package {
+    name: "spattershot.core"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_caps: [.Stdio]
+    deps: [
+        Dep { name: "image", source: .Blood }
+    ]
+}

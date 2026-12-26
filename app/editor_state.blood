@@ -1,0 +1,969 @@
+/// Pure editor state machine, unified Fit/Zoom/Pan/Crop/Beautify ViewTransform,
+/// interactive object selection (including Highlight & TextCallout), Toast, History, and v1.0 Messages.
+namespace spattershot.app
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Tool {
+    AutoToggle
+    ManualRedact
+    Arrow
+    Rect
+    Highlight
+    Text
+    Step
+    Spotlight
+    Freehand
+    Crop
+}
+
+pub fn Tool.label(t: Tool) -> str {
+    match t {
+        .AutoToggle => "Select"
+        .ManualRedact => "Redact"
+        .Arrow => "Arrow"
+        .Rect => "Box"
+        .Highlight => "Mark"
+        .Text => "Text"
+        .Step => "Step"
+        .Spotlight => "Spot"
+        .Freehand => "Pen"
+        .Crop => "Crop"
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ZoomMode {
+    Fit
+    Pct { pct: u32 }
+}
+
+pub fn ZoomMode.label(z: ZoomMode) -> str {
+    match z {
+        .Fit => "Fit"
+        .Pct { pct } => "${pct}%"
+    }
+}
+
+pub fn ZoomMode.zoom_in(z: ZoomMode) -> ZoomMode {
+    match z {
+        .Fit => .Pct { pct: 100u32 }
+        .Pct { pct } => {
+            if pct < 100u32 { .Pct { pct: 100u32 } }
+            else if pct < 150u32 { .Pct { pct: 150u32 } }
+            else { .Pct { pct: 200u32 } }
+        }
+    }
+}
+
+pub fn ZoomMode.zoom_out(z: ZoomMode) -> ZoomMode {
+    match z {
+        .Fit => .Pct { pct: 50u32 }
+        .Pct { pct } => {
+            if pct > 150u32 { .Pct { pct: 150u32 } }
+            else if pct > 100u32 { .Pct { pct: 100u32 } }
+            else if pct > 50u32 { .Pct { pct: 50u32 } }
+            else { .Fit }
+        }
+    }
+}
+
+/// `Clone` message enum supporting `SetTextDraft(str)` for native `ui.View.field` IME input.
+@derive(Eq, Show)
+pub enum Msg {
+    CaptureArea
+    CaptureWindow
+    CaptureFullscreen
+    CapturePreviousArea
+    CaptureTimerArea(u32)
+    CaptureTimerFullscreen(u32)
+    CaptureTimerPrev(u32)
+    CaptureScrolling
+    ToggleCaptureMenu
+    CloseCaptureMenu
+    OpenClipboard
+    OpenFile
+    SelectTool(Tool)
+    SelectColor(u32)
+    ToggleColorPalette
+    CloseColorPalette
+    SetStrokeWidth(u32)
+    SetSpotlightDim(u8)
+    SetTextDraft(str)
+    SetTextFontSize(u32)
+    ToggleTextPillBg
+    CommitTextCallout
+    CancelTextEditor
+    BeginEditSelectedText
+    ResetStepCounter
+    StepBlurRadius(i32)
+    StepPixelateBlock(i32)
+    ToggleAutoRedact
+    ToggleSelectedAuto
+    DeleteSelected
+    DuplicateSelected
+    BringForwardSelected
+    SendBackwardSelected
+    CycleRedactStyle
+    SetRedactStyle(spattershot.core.RedactStyle)
+    ToggleBeautify
+    CycleBeautifyPreset
+    SetBeautifyPreset(spattershot.core.BeautifyPreset)
+    CycleBeautifyAspect
+    SetBeautifyAspect(spattershot.core.BeautifyAspect)
+    PickBeautifyBg
+    ClearBeautifyBg
+    ToggleFrameMenu
+    CloseFrameMenu
+    ResetCrop
+    Undo
+    Redo
+    ClearAnnotations
+    HistoryPrev
+    HistoryNext
+    ZoomIn
+    ZoomOut
+    ZoomFit
+    Zoom100
+    PinCurrent
+    CopyOcrText
+    CopyPng
+    SavePng
+    OpenScreenSettings
+    DismissPermBanner
+    TogglePrivacyShield
+    ToggleSettings
+    CloseSettings
+    SetBlurRadius(u32)
+    SetPixelateBlock(u32)
+    ToggleAutoRedactOnCapture
+    ToggleOcrAccurate
+    ToggleHighQualityPreview
+    ToggleHideAfterCopy
+    ToggleAutoCopyOnSave
+    TogglePrivacyShieldDefault
+    ToggleExport1x
+    CycleExportFormat
+    ToggleTransientClipboard
+    ToggleQuickAccessEnabled
+    CycleQuickAccessTimeout
+    CycleHotkeyPreset
+    CycleFullHotkey
+    CyclePrevHotkey
+    CycleScrollHotkey
+    ToggleLaunchAtLogin
+    ToggleFilterApiKey
+    ToggleFilterJwt
+    ToggleFilterAuthToken
+    ToggleFilterEmail
+    ToggleFilterIp
+    ToggleFilterCard
+    ToggleFilterUrlSecret
+    ToggleFilterPhone
+    ToggleFilterIban
+    ToggleFilterLocalPath
+    SetBeautifyPadding(u32)
+    SetBeautifyRadius(u32)
+    ToggleBeautifyShadow
+    CycleSaveDir
+    ResetSettings
+    HandleEscape
+    HideWindow
+    QuitApp
+}
+
+@derive(Copy, Eq, Show)
+pub enum QaPendingAction {
+    None
+    Copy
+    Save
+    Pin
+    CopyOcr
+}
+
+@derive(Copy, Eq, Show)
+pub struct QuickAccessState {
+    pub active: bool = false
+    pub hovered: bool = false
+    pub pending_action: QaPendingAction = .None
+    pub auto_dismiss_at_ns: u64 = 0u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum TimerTarget {
+    Area
+    Fullscreen
+    PreviousArea
+}
+
+@derive(Copy, Eq, Show)
+pub struct TimerState {
+    pub active: bool = false
+    pub target: TimerTarget = .Area
+    pub rect: Option<spattershot.core.ScreenRect> = .None
+    pub display_idx: u32 = 1u32
+    pub fire_at_ns: u64 = 0u64
+    pub last_shown_s: u32 = 0u32
+}
+
+pub struct ScrollSession {
+    pub active: bool = false
+    pub rect: spattershot.core.ScreenRect = spattershot.core.ScreenRect { x: 0, y: 0, w: 0u32, h: 0u32 }
+    pub auto_scroll: bool = false
+    pub waiting_settle: bool = false
+    pub next_step_at_ns: u64 = 0u64
+    pub dup_streak: u32 = 0u32
+    pub stitch: spattershot.core.StitchState
+}
+
+pub fn ScrollSession.inactive() -> ScrollSession {
+    ScrollSession {
+        active: false,
+        rect: spattershot.core.ScreenRect { x: 0, y: 0, w: 0u32, h: 0u32 },
+        auto_scroll: false,
+        waiting_settle: false,
+        next_step_at_ns: 0u64,
+        dup_streak: 0u32,
+        stitch: spattershot.core.StitchState.new(),
+    }
+}
+
+pub struct PinEntry {
+    pub id: u64
+    pub doc: spattershot.core.Document
+}
+
+/// Computes auto-scroll pixel delta clamped to `min(clamp(rect_h * 45 / 100, 60, 460), rect_h * 55 / 100)`
+/// so short (<230pt) capture regions never jump >55-60% and miss vertical overlap.
+pub fn compute_auto_scroll_delta(rect_h: u32) -> i32 {
+    if rect_h <= 2u32 { return 1 }
+    let base_raw = (rect_h * 45u32 / 100u32).to_i32()
+    let clamped = if base_raw < 60 { 60 } else if base_raw > 460 { 460 } else { base_raw }
+    let cap = (rect_h * 55u32 / 100u32).to_i32()
+    let cap_safe = if cap < 1 { 1 } else { cap }
+    if clamped < cap_safe { clamped } else { cap_safe }
+}
+
+/// Pure cancellation of active timer and scroll states; returns `(had_timer, had_scroll)` so callers can close native HUDs.
+pub fn cancel_active_timer_and_scroll(mut timer: TimerState, mut scroll: ScrollSession) -> (bool, bool) {
+    let had_timer = timer.active
+    let had_scroll = scroll.active
+    if had_timer {
+        timer.active = false
+        timer.last_shown_s = 0u32
+    }
+    if had_scroll {
+        let _ = std.mem.replace(mut scroll, ScrollSession.inactive())
+    }
+    (had_timer, had_scroll)
+}
+
+/// Fitted image viewport box inside the stage (logical points).
+@derive(Copy, Eq, Show)
+pub struct FitBox {
+    pub w: f32
+    pub h: f32
+}
+
+pub fn compute_fit_box(img_w: u32, img_h: u32, avail_w: f32, avail_h: f32) -> FitBox {
+    if img_w == 0u32 || img_h == 0u32 || avail_w <= 16.0 || avail_h <= 16.0 {
+        return FitBox { w: 320.0, h: 200.0 }
+    }
+    let iw = img_w.to_f32()
+    let ih = img_h.to_f32()
+    let sx = avail_w / iw
+    let sy = avail_h / ih
+    let scale = if sx < sy { sx } else { sy }
+    let capped = if scale > 2.0 { 2.0 } else if scale < 0.05 { 0.05 } else { scale }
+    FitBox { w: iw * capped, h: ih * capped }
+}
+
+/// Unified transform mapping between window points, viewport-cropped rendered subrect, and base pixels.
+@derive(Copy, Eq, Show)
+pub struct ViewTransform {
+    pub disp_w: f32 = 320.0
+    pub disp_h: f32 = 200.0
+    pub offset_x: f32 = 0.0
+    pub offset_y: f32 = 0.0
+    pub src_x: u32 = 0u32
+    pub src_y: u32 = 0u32
+    pub src_w: u32 = 1u32
+    pub src_h: u32 = 1u32
+    pub rendered_w: u32 = 1u32
+    pub rendered_h: u32 = 1u32
+    pub crop_x: u32 = 0u32
+    pub crop_y: u32 = 0u32
+    pub content_w: u32 = 1u32
+    pub content_h: u32 = 1u32
+    pub pad_x: u32 = 0u32
+    pub pad_y: u32 = 0u32
+    pub pt_per_px: f32 = 1.0
+    pub can_pan: bool = false
+}
+
+priv fn round_u32(v: f32, lo: u32, hi: u32) -> u32 {
+    if !(v > lo.to_f32()) { return lo }
+    let r = (v + 0.5).to_u32()
+    if r < lo { lo } else if r > hi { hi } else { r }
+}
+
+priv fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn compute_view_transform(
+    rendered_w: u32,
+    rendered_h: u32,
+    crop_x: u32,
+    crop_y: u32,
+    content_w: u32,
+    content_h: u32,
+    pad_x: u32,
+    pad_y: u32,
+    avail_w: f32,
+    avail_h: f32,
+    zoom: ZoomMode,
+    pan_x: i32,
+    pan_y: i32,
+    backing_scale: f32,
+) -> ViewTransform {
+    if rendered_w == 0u32 || rendered_h == 0u32 || avail_w <= 16.0 || avail_h <= 16.0 {
+        return ViewTransform {}
+    }
+    let bs = if backing_scale >= 1.0 && backing_scale <= 4.0 { backing_scale } else { 2.0 }
+    let rw = rendered_w.to_f32()
+    let rh = rendered_h.to_f32()
+
+    let sx = avail_w / rw
+    let sy = avail_h / rh
+    let fit_scale_raw = if sx < sy { sx } else { sy }
+    let native_scale = 1.0 / bs
+    let fit_scale = if fit_scale_raw > native_scale {
+        native_scale
+    } else if fit_scale_raw < 0.05 {
+        0.05
+    } else {
+        fit_scale_raw
+    }
+
+    let pt_per_px = match zoom {
+        .Fit => fit_scale
+        .Pct { pct } => (pct.to_f32() / 100.0) / bs
+    }
+
+    let full_w = rw * pt_per_px
+    let full_h = rh * pt_per_px
+    let disp_w_raw = if full_w > avail_w { avail_w } else { full_w }
+    let disp_h_raw = if full_h > avail_h { avail_h } else { full_h }
+    let disp_w = std.f32.floor(disp_w_raw * bs + 0.5) / bs
+    let disp_h = std.f32.floor(disp_h_raw * bs + 0.5) / bs
+
+    let rem_x_px = std.f32.floor((avail_w - disp_w) * bs * 0.5)
+    let rem_y_px = std.f32.floor((avail_h - disp_h) * bs * 0.5)
+    let offset_x = if rem_x_px > 0.0 { rem_x_px / bs } else { 0.0 }
+    let offset_y = if rem_y_px > 0.0 { rem_y_px / bs } else { 0.0 }
+
+    let (src_x, src_w) = if full_w <= avail_w + 0.5 {
+        (0u32, rendered_w)
+    } else {
+        let vw = round_u32(disp_w / pt_per_px, 1u32, rendered_w)
+        let max_x = rendered_w - vw
+        let half = (max_x / 2u32).to_i32()
+        let cx = clamp_i32(half + pan_x, 0, max_x.to_i32()).to_u32()
+        (cx, vw)
+    }
+
+    let (src_y, src_h) = if full_h <= avail_h + 0.5 {
+        (0u32, rendered_h)
+    } else {
+        let vh = round_u32(disp_h / pt_per_px, 1u32, rendered_h)
+        let max_y = rendered_h - vh
+        let half = (max_y / 2u32).to_i32()
+        let cy = clamp_i32(half + pan_y, 0, max_y.to_i32()).to_u32()
+        (cy, vh)
+    }
+
+    ViewTransform {
+        disp_w, disp_h, offset_x, offset_y,
+        src_x, src_y, src_w, src_h,
+        rendered_w, rendered_h,
+        crop_x, crop_y, content_w, content_h, pad_x, pad_y,
+        pt_per_px,
+        can_pan: src_w < rendered_w || src_h < rendered_h,
+    }
+}
+
+pub fn display_texture_size(vt: ViewTransform, backing_scale: f32, high_quality: bool) -> (u32, u32) {
+    if !high_quality { return (vt.src_w, vt.src_h) }
+    let bs = if backing_scale >= 1.0 && backing_scale <= 4.0 { backing_scale } else { 2.0 }
+    let phys_w = round_u32(vt.disp_w * bs, 1u32, 16384u32)
+    let phys_h = round_u32(vt.disp_h * bs, 1u32, 16384u32)
+    let dst_w = if phys_w < vt.src_w { phys_w } else { vt.src_w }
+    let dst_h = if phys_h < vt.src_h { phys_h } else { vt.src_h }
+    (if dst_w == 0u32 { 1u32 } else { dst_w }, if dst_h == 0u32 { 1u32 } else { dst_h })
+}
+
+pub fn screen_to_base_image(vt: ViewTransform, px: f32, py: f32, img_rect: ui.Rect) -> Option<(i32, i32)> {
+    if img_rect.w <= 1.0 || img_rect.h <= 1.0 || vt.src_w == 0u32 || vt.src_h == 0u32 { return .None }
+    if px < img_rect.x || py < img_rect.y || px > img_rect.x + img_rect.w || py > img_rect.y + img_rect.h { return .None }
+    let u = (px - img_rect.x) / img_rect.w
+    let v = (py - img_rect.y) / img_rect.h
+    let rx = vt.src_x.to_f32() + u * vt.src_w.to_f32()
+    let ry = vt.src_y.to_f32() + v * vt.src_h.to_f32()
+
+    let pad_xf = vt.pad_x.to_f32()
+    let pad_yf = vt.pad_y.to_f32()
+    if rx < pad_xf || ry < pad_yf || rx >= pad_xf + vt.content_w.to_f32() || ry >= pad_yf + vt.content_h.to_f32() { return .None }
+    let bx = (rx - pad_xf).to_i32() + vt.crop_x.to_i32()
+    let by = (ry - pad_yf).to_i32() + vt.crop_y.to_i32()
+    let max_bx = (vt.crop_x + vt.content_w).to_i32() - 1
+    let max_by = (vt.crop_y + vt.content_h).to_i32() - 1
+    .Some((clamp_i32(bx, vt.crop_x.to_i32(), max_bx), clamp_i32(by, vt.crop_y.to_i32(), max_by)))
+}
+
+pub fn screen_to_image(px: f32, py: f32, img_rect: ui.Rect, img_w: u32, img_h: u32) -> Option<(i32, i32)> {
+    let vt = ViewTransform {
+        disp_w: img_rect.w, disp_h: img_rect.h,
+        src_x: 0u32, src_y: 0u32, src_w: img_w, src_h: img_h,
+        rendered_w: img_w, rendered_h: img_h,
+        crop_x: 0u32, crop_y: 0u32, content_w: img_w, content_h: img_h, pad_x: 0u32, pad_y: 0u32,
+        pt_per_px: 1.0, can_pan: false,
+    }
+    screen_to_base_image(vt, px, py, img_rect)
+}
+
+pub fn base_to_canvas_local(vt: ViewTransform, bx: f32, by: f32) -> (f32, f32) {
+    if vt.src_w == 0u32 || vt.src_h == 0u32 { return (0.0, 0.0) }
+    let rx = bx - vt.crop_x.to_f32() + vt.pad_x.to_f32()
+    let ry = by - vt.crop_y.to_f32() + vt.pad_y.to_f32()
+    let lx = ((rx - vt.src_x.to_f32()) / vt.src_w.to_f32()) * vt.disp_w
+    let ly = ((ry - vt.src_y.to_f32()) / vt.src_h.to_f32()) * vt.disp_h
+    (lx, ly)
+}
+
+@derive(Copy, Eq, Show)
+pub struct AutoBoxOverlay {
+    pub x: f32
+    pub y: f32
+    pub w: f32
+    pub h: f32
+    pub enabled: bool
+    pub hovered: bool
+}
+
+pub fn project_auto_box(
+    vt: ViewTransform,
+    rect: spattershot.core.PxRect,
+    enabled: bool,
+    hovered: bool,
+) -> Option<AutoBoxOverlay> {
+    let content_rect = spattershot.core.PxRect.new(vt.crop_x, vt.crop_y, vt.content_w, vt.content_h)
+    let clipped = rect.intersect(content_rect)
+    if clipped.is_empty() { return .None }
+    let (x0_raw, y0_raw) = base_to_canvas_local(vt, clipped.x.to_f32(), clipped.y.to_f32())
+    let (x1_raw, y1_raw) = base_to_canvas_local(vt, (clipped.x + clipped.w).to_f32(), (clipped.y + clipped.h).to_f32())
+    let x0 = if x0_raw < 0.0 { 0.0 } else if x0_raw > vt.disp_w { vt.disp_w } else { x0_raw }
+    let y0 = if y0_raw < 0.0 { 0.0 } else if y0_raw > vt.disp_h { vt.disp_h } else { y0_raw }
+    let x1 = if x1_raw < 0.0 { 0.0 } else if x1_raw > vt.disp_w { vt.disp_w } else { x1_raw }
+    let y1 = if y1_raw < 0.0 { 0.0 } else if y1_raw > vt.disp_h { vt.disp_h } else { y1_raw }
+    if x1 - x0 < 2.0 || y1 - y0 < 2.0 { return .None }
+    .Some(AutoBoxOverlay { x: x0, y: y0, w: x1 - x0, h: y1 - y0, enabled, hovered })
+}
+
+@derive(Copy, Eq, Show)
+pub enum SelectedKind {
+    None
+    ManualRedact
+    AutoRedact
+    Highlight
+    Text
+    Arrow
+    Rect
+    Step
+    Spotlight
+    Freehand
+}
+
+@derive(Copy)
+pub struct SelectedOverlay {
+    pub kind: SelectedKind = .None
+    pub editing: bool = false
+    pub x0: f32 = 0.0
+    pub y0: f32 = 0.0
+    pub x1: f32 = 0.0
+    pub y1: f32 = 0.0
+    pub radius_pt: f32 = 16.0
+    pub redact_style: spattershot.core.RedactStyle = .Solid
+    pub color: spattershot.core.RgbaColor = spattershot.core.RgbaColor { r: 239u8, g: 68u8, b: 68u8, a: 255u8 }
+    pub color_idx: u32 = 0u32
+    pub stroke_width_setting: u32 = 5u32
+    pub stroke_px: u32 = 5u32
+    pub blur_radius: u32 = 10u32
+    pub pixelate_block: u32 = 14u32
+    pub auto_enabled: bool = true
+    pub step_number: u32 = 1u32
+    pub font_size_setting: u32 = 24u32
+    pub text_with_bg: bool = true
+    pub dim_opacity: u8 = 165u8
+    pub can_bring_fwd: bool = false
+    pub can_send_back: bool = false
+    pub px_w: u32 = 0u32
+    pub px_h: u32 = 0u32
+}
+
+@derive(Copy)
+pub struct EditDrag {
+    pub active: bool = false
+    pub handle: spattershot.core.EditHandle = .Body
+    pub start_bx: i32 = 0
+    pub start_by: i32 = 0
+    pub curr_bx: i32 = 0
+    pub curr_by: i32 = 0
+    pub moved: bool = false
+}
+
+pub fn find_palette_idx(c: spattershot.core.RgbaColor) -> u32 {
+    if c.r <= 26u8 && c.g <= 26u8 && c.b <= 34u8 { return 9u32 }
+    for i in 0..spattershot.core.ANNOTATION_COLOR_COUNT {
+        let p = spattershot.core.annotation_color(i)
+        if p.r == c.r && p.g == c.g && p.b == c.b { return i }
+    }
+    0u32
+}
+
+pub fn stroke_px_to_setting(thick_px: u32, img_w: u32, img_h: u32) -> u32 {
+    let sc = spattershot.core.resolution_scale(img_w, img_h)
+    let raw = (thick_px.to_f64() / sc + 0.5).to_u32()
+    if raw < 2u32 { 2u32 } else if raw > 10u32 { 10u32 } else { raw }
+}
+
+pub fn effective_font_px(font_setting: u32, img_w: u32, img_h: u32) -> u32 {
+    let sc = spattershot.core.resolution_scale(img_w, img_h)
+    let px = (font_setting.to_f64() * sc + 0.5).to_u32()
+    if px < 14u32 { 14u32 } else if px > 96u32 { 96u32 } else { px }
+}
+
+pub fn font_px_to_setting(font_px: u32, img_w: u32, img_h: u32) -> u32 {
+    let sc = spattershot.core.resolution_scale(img_w, img_h)
+    let s = (font_px.to_f64() / sc + 0.5).to_u32()
+    if s <= 18u32 { 16u32 } else if s <= 28u32 { 24u32 } else { 36u32 }
+}
+
+@derive(Copy)
+pub struct DragPreview {
+    pub active: bool = false
+    pub start_x: f32 = 0.0
+    pub start_y: f32 = 0.0
+    pub curr_x: f32 = 0.0
+    pub curr_y: f32 = 0.0
+    pub img_start_x: i32 = 0
+    pub img_start_y: i32 = 0
+    pub img_curr_x: i32 = 0
+    pub img_curr_y: i32 = 0
+}
+
+@derive(Copy)
+pub struct HoverState {
+    pub in_canvas: bool = false
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub over_interactive: bool = false
+    pub hovered_auto_idx: Option<u64> = .None
+}
+
+@derive(Copy)
+pub struct PanDrag {
+    pub active: bool = false
+    pub start_px: f32 = 0.0
+    pub start_py: f32 = 0.0
+    pub start_pan_x: i32 = 0
+    pub start_pan_y: i32 = 0
+}
+
+/// Active inline Text Callout composer state.
+pub struct TextEditorState {
+    pub open: bool = false
+    pub editing_idx: Option<u64> = .None
+    pub anchor_bx: i32 = 0
+    pub anchor_by: i32 = 0
+    pub anchor_lx: f32 = 0.0
+    pub anchor_ly: f32 = 0.0
+    pub draft: str = ""
+    pub font_size: u32 = 24u32
+    pub with_bg: bool = true
+}
+
+/// UI snapshot passed to `editor_view.blood`.
+pub struct UiState {
+    pub has_image: bool = false
+    pub tex: ui.ImageId = ui.ImageId.none()
+    pub base_w: u32 = 0u32
+    pub base_h: u32 = 0u32
+    pub img_w: u32 = 0u32
+    pub img_h: u32 = 0u32
+    pub win_w: f32 = 1040.0
+    pub win_h: f32 = 720.0
+    pub backing_scale: f32 = 2.0
+    pub view_tx: ViewTransform = ViewTransform {}
+    pub zoom: ZoomMode = .Fit
+    pub pan_x: i32 = 0
+    pub pan_y: i32 = 0
+    pub pan_drag: PanDrag = PanDrag {}
+    pub tool: Tool = .AutoToggle
+    pub active_color_idx: u32 = 0u32
+    pub stroke_width: u32 = 4u32
+    pub spotlight_dim: u8 = 165u8
+    pub next_step: u32 = 1u32
+    pub auto_active: bool = true
+    pub auto_enabled_count: u64 = 0u64
+    pub auto_total_count: u64 = 0u64
+    pub ocr_scanning: bool = false
+    pub redact_style: spattershot.core.RedactStyle = .Solid
+    pub beautify_enabled: bool = false
+    pub beautify_preset: spattershot.core.BeautifyPreset = .Crimson
+    pub beautify_aspect: spattershot.core.BeautifyAspect = .Auto
+    pub beautify_has_bg: bool = false
+    pub has_crop: bool = false
+    pub can_undo: bool = false
+    pub can_redo: bool = false
+    pub has_annotations: bool = false
+    pub privacy_shield: bool = false
+    pub screen_perm_ok: bool = true
+    pub perm_banner_dismissed: bool = false
+    pub hotkey_conflict: bool = false
+    pub hotkey_full_conflict: bool = false
+    pub hotkey_prev_conflict: bool = false
+    pub hotkey_scroll_conflict: bool = false
+    pub launch_at_login: bool = false
+    pub history_count: u64 = 0u64
+    pub history_idx: u64 = 0u64
+    pub settings: spattershot.core.AppSettings = spattershot.core.AppSettings {}
+    pub settings_open: bool = false
+    pub color_palette_open: bool = false
+    pub capture_menu_open: bool = false
+    pub frame_menu_open: bool = false
+    pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
+    pub quick_access: QuickAccessState = QuickAccessState {}
+    pub pin_count: u32 = 0u32
+    pub text_ed: TextEditorState = TextEditorState {}
+    pub selected: Option<spattershot.core.Selection> = .None
+    pub sel_overlay: SelectedOverlay = SelectedOverlay {}
+    pub sel_label: str = ""
+    pub edit_drag: EditDrag = EditDrag {}
+    pub drag: DragPreview = DragPreview {}
+    pub freehand_pts: Vec<spattershot.core.StrokePt> = []
+    pub sel_freehand_pts: Vec<spattershot.core.StrokePt> = []
+    pub hover: HoverState = HoverState {}
+    pub hover_label: str = ""
+    pub auto_boxes: Vec<AutoBoxOverlay> = []
+    pub toast_msg: str = ""
+    pub toast_until_ns: u64 = 0u64
+    pub window_visible: bool = false
+    pub pending_capture_window: bool = false
+    pub last_cursor_hidden: bool = false
+    pub last_cursor_pointer: bool = false
+    pub status_msg: str = "Ready - Cmd+Opt+Shift+4 to capture"
+    pub pending_msgs: Vec<Msg> = []
+}
+
+pub fn UiState.new(settings: spattershot.core.AppSettings) -> UiState {
+    let s = settings.sanitized()
+    UiState {
+        active_color_idx: s.annotation_color_idx,
+        stroke_width: s.stroke_thickness,
+        redact_style: s.default_redact_style,
+        beautify_preset: s.beautify_preset,
+        beautify_aspect: s.beautify_aspect,
+        privacy_shield: s.privacy_shield_default,
+        last_capture_rect: s.last_capture_rect,
+        settings: s,
+    }
+}
+
+pub fn UiState.show_toast(mut s: UiState, msg: str, now_ns: u64) {
+    s.toast_msg = msg.clone()
+    s.toast_until_ns = now_ns + 2_400_000_000u64
+}
+
+pub fn stage_avail(win_w: f32, win_h: f32, extra_top_bars_pt: f32) -> (f32, f32) {
+    let aw = if win_w > 48.0 { win_w - 28.0 } else { 580.0 }
+    let ah_raw = win_h - 144.0 - extra_top_bars_pt
+    let ah = if ah_raw > 200.0 { ah_raw } else { 200.0 }
+    (aw, ah)
+}
+
+pub fn UiState.extra_top_bars_pt(s: UiState) -> f32 {
+    let mut_h: f32 = 0.0
+    if !s.screen_perm_ok && !s.perm_banner_dismissed { mut_h += 36.0 }
+    if s.text_ed.open { mut_h += 44.0 }
+    mut_h
+}
+
+pub fn UiState.sync_selection_overlay(mut s: UiState, doc: spattershot.core.Document) {
+    s.sel_freehand_pts = []
+    let .Some(sel) = s.selected else {
+        s.sel_overlay = SelectedOverlay {}
+        s.sel_label = ""
+        return
+    }
+    let dx = if s.edit_drag.active { s.edit_drag.curr_bx - s.edit_drag.start_bx } else { 0 }
+    let dy = if s.edit_drag.active { s.edit_drag.curr_by - s.edit_drag.start_by } else { 0 }
+    let is_ed = s.edit_drag.active && (dx != 0 || dy != 0)
+    let vt = s.view_tx
+
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() {
+                s.selected = .None
+                s.sel_overlay = SelectedOverlay {}
+                s.sel_label = ""
+                return
+            }
+            let can_fwd = idx + 1u64 < doc.annotations.len()
+            let can_bck = idx > 0u64
+            let raw_ann = spattershot.core.clone_annotation(doc.annotations[idx])
+            let ann = if is_ed {
+                spattershot.core.transform_annotation(move raw_ann, s.edit_drag.handle, dx, dy, doc.base.w, doc.base.h)
+            } else {
+                move raw_ann
+            }
+            match ann {
+                .ManualRedact { rect, style, color, blur_radius, pixelate_block } => {
+                    let (x0, y0) = base_to_canvas_local(vt, rect.x.to_f32(), rect.y.to_f32())
+                    let (x1, y1) = base_to_canvas_local(vt, (rect.x + rect.w).to_f32(), (rect.y + rect.h).to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .ManualRedact, editing: is_ed, x0, y0, x1, y1,
+                        redact_style: style, color, color_idx: find_palette_idx(color),
+                        blur_radius: if blur_radius > 0u32 { blur_radius } else { doc.blur_radius },
+                        pixelate_block: if pixelate_block > 0u32 { pixelate_block } else { doc.pixelate_block },
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: rect.w, px_h: rect.h,
+                    }
+                    s.sel_label = "Redact"
+                }
+                .Highlight { rect, color, .. } => {
+                    let (x0, y0) = base_to_canvas_local(vt, rect.x.to_f32(), rect.y.to_f32())
+                    let (x1, y1) = base_to_canvas_local(vt, (rect.x + rect.w).to_f32(), (rect.y + rect.h).to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Highlight, editing: is_ed, x0, y0, x1, y1,
+                        color, color_idx: find_palette_idx(color),
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: rect.w, px_h: rect.h,
+                    }
+                    s.sel_label = "Highlight"
+                }
+                .TextCallout { x, y, w, h, color, font_size, with_bg, .. } => {
+                    let (x0, y0) = base_to_canvas_local(vt, x.to_f32(), y.to_f32())
+                    let (x1, y1) = base_to_canvas_local(vt, (x + w.to_i32()).to_f32(), (y + h.to_i32()).to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Text, editing: is_ed, x0, y0, x1, y1,
+                        color, color_idx: find_palette_idx(color),
+                        font_size_setting: font_px_to_setting(font_size, doc.base.w, doc.base.h),
+                        text_with_bg: with_bg,
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: w, px_h: h,
+                    }
+                    s.sel_label = "Text"
+                }
+                .Arrow { x0, y0, x1, y1, color, thickness } => {
+                    let (lx0, ly0) = base_to_canvas_local(vt, x0.to_f32(), y0.to_f32())
+                    let (lx1, ly1) = base_to_canvas_local(vt, x1.to_f32(), y1.to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Arrow, editing: is_ed, x0: lx0, y0: ly0, x1: lx1, y1: ly1,
+                        color, color_idx: find_palette_idx(color),
+                        stroke_width_setting: stroke_px_to_setting(thickness, doc.base.w, doc.base.h),
+                        stroke_px: thickness,
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: (x1 - x0).abs().to_u32(), px_h: (y1 - y0).abs().to_u32(),
+                    }
+                    s.sel_label = "Arrow"
+                }
+                .RectOutline { rect, color, thickness } => {
+                    let (x0, y0) = base_to_canvas_local(vt, rect.x.to_f32(), rect.y.to_f32())
+                    let (x1, y1) = base_to_canvas_local(vt, (rect.x + rect.w).to_f32(), (rect.y + rect.h).to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Rect, editing: is_ed, x0, y0, x1, y1,
+                        color, color_idx: find_palette_idx(color),
+                        stroke_width_setting: stroke_px_to_setting(thickness, doc.base.w, doc.base.h),
+                        stroke_px: thickness,
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: rect.w, px_h: rect.h,
+                    }
+                    s.sel_label = "Box"
+                }
+                .StepBadge { cx, cy, number, color, radius } => {
+                    let (lx, ly) = base_to_canvas_local(vt, cx.to_f32(), cy.to_f32())
+                    let r_raw = radius.to_f32() * vt.pt_per_px
+                    let r_pt = if r_raw < 8.0 { 8.0 } else if r_raw > 36.0 { 36.0 } else { r_raw }
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Step, editing: is_ed, x0: lx, y0: ly, x1: lx, y1: ly,
+                        radius_pt: r_pt, color, color_idx: find_palette_idx(color),
+                        step_number: number,
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                    }
+                    s.sel_label = "Step #${number}"
+                }
+                .Spotlight { rect, dim_opacity } => {
+                    let (x0, y0) = base_to_canvas_local(vt, rect.x.to_f32(), rect.y.to_f32())
+                    let (x1, y1) = base_to_canvas_local(vt, (rect.x + rect.w).to_f32(), (rect.y + rect.h).to_f32())
+                    s.sel_overlay = SelectedOverlay {
+                        kind: .Spotlight, editing: is_ed, x0, y0, x1, y1,
+                        dim_opacity,
+                        can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        px_w: rect.w, px_h: rect.h,
+                    }
+                    s.sel_label = "Spotlight"
+                }
+                .Freehand { points, color, thickness } => {
+                    if points.is_empty() {
+                        s.sel_overlay = SelectedOverlay {
+                            kind: .Freehand, editing: is_ed, color, color_idx: find_palette_idx(color),
+                            stroke_width_setting: stroke_px_to_setting(thickness, doc.base.w, doc.base.h),
+                            stroke_px: thickness,
+                            can_bring_fwd: can_fwd, can_send_back: can_bck,
+                        }
+                    } else {
+                        let min_x = points[0].x
+                        let max_x = points[0].x
+                        let min_y = points[0].y
+                        let max_y = points[0].y
+                        for pi in 1..points.len() {
+                            let pt = points[pi]
+                            if pt.x < min_x { min_x = pt.x }
+                            if pt.x > max_x { max_x = pt.x }
+                            if pt.y < min_y { min_y = pt.y }
+                            if pt.y > max_y { max_y = pt.y }
+                        }
+                        let (x0, y0) = base_to_canvas_local(vt, min_x.to_f32(), min_y.to_f32())
+                        let (x1, y1) = base_to_canvas_local(vt, max_x.to_f32(), max_y.to_f32())
+                        s.sel_overlay = SelectedOverlay {
+                            kind: .Freehand, editing: is_ed, x0, y0, x1, y1,
+                            color, color_idx: find_palette_idx(color),
+                            stroke_width_setting: stroke_px_to_setting(thickness, doc.base.w, doc.base.h),
+                            stroke_px: thickness,
+                            can_bring_fwd: can_fwd, can_send_back: can_bck,
+                            px_w: (max_x - min_x).to_u32(), px_h: (max_y - min_y).to_u32(),
+                        }
+                        s.sel_freehand_pts = move points
+                    }
+                    s.sel_label = "Pen"
+                }
+            }
+        }
+        .Auto { idx } => {
+            if idx >= doc.auto_redacts.len() {
+                s.selected = .None
+                s.sel_overlay = SelectedOverlay {}
+                s.sel_label = ""
+                return
+            }
+            let item = doc.auto_redacts[idx]
+            let rect = if is_ed {
+                spattershot.core.transform_rect(item.rect, s.edit_drag.handle, dx, dy, doc.base.w, doc.base.h)
+            } else {
+                item.rect
+            }
+            let (x0, y0) = base_to_canvas_local(vt, rect.x.to_f32(), rect.y.to_f32())
+            let (x1, y1) = base_to_canvas_local(vt, (rect.x + rect.w).to_f32(), (rect.y + rect.h).to_f32())
+            s.sel_overlay = SelectedOverlay {
+                kind: .AutoRedact, editing: is_ed, x0, y0, x1, y1,
+                redact_style: item.effective_style(doc.redact_style),
+                color: item.solid_color, color_idx: find_palette_idx(item.solid_color),
+                blur_radius: item.effective_blur(doc.blur_radius),
+                pixelate_block: item.effective_pixelate(doc.pixelate_block),
+                auto_enabled: item.enabled,
+                px_w: rect.w, px_h: rect.h,
+            }
+            s.sel_label = item.preview.clone()
+        }
+    }
+}
+
+pub fn UiState.sync_from_doc(
+    mut s: UiState,
+    doc: spattershot.core.Document,
+    rendered_w: u32,
+    rendered_h: u32,
+) {
+    s.has_image = true
+    s.base_w = doc.base.w
+    s.base_h = doc.base.h
+    s.img_w = rendered_w
+    s.img_h = rendered_h
+    s.auto_active = doc.auto_redact_active
+    s.auto_enabled_count = doc.active_auto_count()
+    s.auto_total_count = doc.auto_redacts.len()
+    s.redact_style = doc.redact_style
+    s.beautify_enabled = doc.beautify.enabled
+    s.beautify_preset = doc.beautify.preset
+    s.beautify_aspect = doc.beautify.aspect
+    s.beautify_has_bg = doc.beautify_bg is .Some(_)
+    s.has_crop = doc.crop is .Some(_)
+    s.has_annotations = !doc.annotations.is_empty()
+    s.can_undo = doc.can_undo()
+    s.can_redo = doc.can_redo()
+    s.next_step = doc.next_step
+
+    let (crop_x, crop_y, content_w, content_h) = match doc.crop {
+        .Some(c) => (c.x, c.y, c.w, c.h)
+        .None => (0u32, 0u32, doc.base.w, doc.base.h)
+    }
+    let (pad_x, pad_y) = if doc.beautify.enabled {
+        let (_, _, ox, oy) = spattershot.core.compute_beautify_canvas_size(
+            content_w, content_h, doc.beautify.padding, doc.beautify.aspect,
+        )
+        (ox, oy)
+    } else {
+        (0u32, 0u32)
+    }
+    let (aw, ah) = stage_avail(s.win_w, s.win_h, s.extra_top_bars_pt())
+    s.view_tx = compute_view_transform(
+        rendered_w, rendered_h, crop_x, crop_y, content_w, content_h, pad_x, pad_y,
+        aw, ah, s.zoom, s.pan_x, s.pan_y, s.backing_scale,
+    )
+    if !s.view_tx.can_pan {
+        s.pan_x = 0
+        s.pan_y = 0
+    } else {
+        if s.view_tx.src_w < s.view_tx.rendered_w {
+            let max_x = s.view_tx.rendered_w - s.view_tx.src_w
+            s.pan_x = s.view_tx.src_x.to_i32() - (max_x / 2u32).to_i32()
+        } else { s.pan_x = 0 }
+        if s.view_tx.src_h < s.view_tx.rendered_h {
+            let max_y = s.view_tx.rendered_h - s.view_tx.src_h
+            s.pan_y = s.view_tx.src_y.to_i32() - (max_y / 2u32).to_i32()
+        } else { s.pan_y = 0 }
+    }
+
+    s.sync_auto_boxes(doc)
+    s.sync_selection_overlay(doc)
+}
+
+pub fn UiState.sync_auto_boxes(mut s: UiState, doc: spattershot.core.Document) {
+    let boxes: Vec<AutoBoxOverlay> = []
+    if doc.auto_redact_active {
+        let cap: u64 = if doc.auto_redacts.len() > 24u64 { 24u64 } else { doc.auto_redacts.len() }
+        for i in 0..cap {
+            let item = doc.auto_redacts[i]
+            let is_hov = match s.hover.hovered_auto_idx {
+                .Some(idx) => idx == i
+                .None => false
+            }
+            if project_auto_box(s.view_tx, item.rect, item.enabled, is_hov) is .Some(ov) {
+                boxes.push(ov)
+            }
+        }
+    }
+    s.auto_boxes = boxes
+}
+
+pub fn effective_stroke_px(stroke_setting: u32, img_w: u32, img_h: u32) -> u32 {
+    let sc = spattershot.core.resolution_scale(img_w, img_h)
+    let v = (stroke_setting.to_f64() * sc + 0.5).to_u32()
+    if v < 2u32 { 2u32 } else if v > 24u32 { 24u32 } else { v }
+}
+
+pub fn effective_badge_radius_px(img_w: u32, img_h: u32) -> u32 {
+    let sc = spattershot.core.resolution_scale(img_w, img_h)
+    let r = (16.0 * sc + 0.5).to_u32()
+    if r < 14u32 { 14u32 } else if r > 38u32 { 38u32 } else { r }
+}

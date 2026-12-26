@@ -1,0 +1,487 @@
+/// Native CoreText-enhanced document renderer, live hide-on-drag `RenderCache`,
+/// Retina-matched Metal texture upload, and 5-capture in-memory `CaptureHistory`.
+namespace spattershot.app
+
+pub const MAX_HISTORY: u64 = 5u64
+pub const MAX_HISTORY_BYTES: u64 = 220_000_000u64
+
+/// Renders the full document using pure-Blood SDF/blur/highlight rasterization plus native macOS
+/// CoreText SF Pro rendering for `TextCallout` items in exact Z-order.
+/// When `skip_sel` is `.Some(sel)`, omits that item so live move/resize never shows a double-object ghost!
+pub fn render_doc_native(
+    doc: spattershot.core.Document,
+    skip_sel: Option<spattershot.core.Selection>,
+) -> image.Image needs { spattershot.macos.Sys } {
+    let w = doc.base.w
+    let h = doc.base.h
+    let px = spattershot.core.clone_pixels(doc.base.pixels.view_of())
+
+    // 1. Auto-redaction boxes (respecting per-item overrides + skip_sel)
+    if doc.auto_redact_active {
+        for i in 0..doc.auto_redacts.len() {
+            let skipped = match skip_sel {
+                .Some(.Auto { idx }) => idx == i
+                _ => false
+            }
+            if skipped { continue }
+            let item = doc.auto_redacts[i]
+            if item.enabled {
+                let st = item.effective_style(doc.redact_style)
+                let br = item.effective_blur(doc.blur_radius)
+                let pb = item.effective_pixelate(doc.pixelate_block)
+                spattershot.core.apply_redact_full(mut px, w, h, item.rect, st, item.solid_color, pb, br)
+            }
+        }
+    }
+
+    // 2. Manual annotations in exact Z-order (native CoreText for TextCallout, union mask for Spotlight, SDF/fast Blood for others)
+    let skip_manual: Option<u64> = match skip_sel {
+        .Some(.Manual { idx }) => .Some(idx)
+        _ => .None
+    }
+    let last_spot_idx: Option<u64> = .None
+    for i in 0..doc.annotations.len() {
+        let skipped = match skip_manual {
+            .Some(si) => si == i
+            .None => false
+        }
+        if !skipped && (doc.annotations[i] is .Spotlight { .. }) {
+            last_spot_idx = .Some(i)
+        }
+    }
+    for i in 0..doc.annotations.len() {
+        let skipped = match skip_manual {
+            .Some(si) => si == i
+            .None => false
+        }
+        if skipped { continue }
+        match doc.annotations[i] {
+            .TextCallout { x, y, text, color, font_size, with_bg, .. } => {
+                let n = px.len()
+                let slice: [u8] = px.slice_mut(0u64, n)
+                let _ = spattershot.macos.draw_text_rgba(
+                    mut slice,
+                    w,
+                    h,
+                    x,
+                    y,
+                    text,
+                    font_size,
+                    color.r,
+                    color.g,
+                    color.b,
+                    with_bg,
+                )
+            }
+            .Spotlight { .. } => {
+                if last_spot_idx is .Some(ls) && ls == i {
+                    spattershot.core.apply_spotlights_union(mut px, w, h, doc.annotations.view_of(), skip_manual)
+                }
+            }
+            other => {
+                spattershot.core.stamp_annotation(mut px, w, h, other, doc.pixelate_block, doc.blur_radius)
+            }
+        }
+    }
+
+    let img = image.Image { w, h, pixels: px }
+
+    // 3. Optional crop
+    let cropped = match doc.crop {
+        .Some(c) => spattershot.core.apply_crop(img, c)
+        .None => img
+    }
+
+    // 4. Optional beautify framing (with aspect ratio + custom background support)
+    if doc.beautify.enabled {
+        match doc.beautify_bg {
+            .Some(bg) => spattershot.core.apply_beautify_with_bg_slice(cropped, doc.beautify, bg.w, bg.h, bg.pixels.view_of())
+            .None => spattershot.core.apply_beautify_with_bg_slice(cropped, doc.beautify, 0u32, 0u32, [])
+        }
+    } else {
+        cropped
+    }
+}
+
+/// Renders a crisp Retina-sized thumbnail (`<= 592x312` px) for the Quick Access overlay card.
+pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> (Vec<u8>, u32, u32) needs { spattershot.macos.Sys } {
+    let rendered = render_doc_native(doc, .None)
+    let max_w: u32 = 592u32
+    let max_h: u32 = 312u32
+    if rendered.w == 0u32 || rendered.h == 0u32 {
+        return (rendered.pixels, 1u32, 1u32)
+    }
+    if rendered.w <= max_w && rendered.h <= max_h {
+        return (rendered.pixels, rendered.w, rendered.h)
+    }
+    let sx = max_w.to_f32() / rendered.w.to_f32()
+    let sy = max_h.to_f32() / rendered.h.to_f32()
+    let sc = if sx < sy { sx } else { sy }
+    let tw_raw = (rendered.w.to_f32() * sc + 0.5).to_u32()
+    let th_raw = (rendered.h.to_f32() * sc + 0.5).to_u32()
+    let tw = if tw_raw < 1u32 { 1u32 } else { tw_raw }
+    let th = if th_raw < 1u32 { 1u32 } else { th_raw }
+    if spattershot.macos.resample_rgba_subrect(
+        rendered.pixels.view_of(), rendered.w, rendered.h,
+        0u32, 0u32, rendered.w, rendered.h, tw, th,
+    ) is .Some(thumb) {
+        return (move thumb, tw, th)
+    }
+    (rendered.pixels, rendered.w, rendered.h)
+}
+
+/// Full-resolution rendered pixel cache synchronized via `Document.render_gen`, annotation count, and skip mask.
+pub struct RenderCache {
+    pub has_pixels: bool = false
+    pub rendered: image.Image = image.Image { w: 1u32, h: 1u32, pixels: [15u8, 16u8, 22u8, 255u8] }
+    pub gen: u64 = 0u64
+    pub ann_count: u64 = 0u64
+    pub skipped_sel: Option<spattershot.core.Selection> = .None
+    pub tex_src_x: u32 = 0u32
+    pub tex_src_y: u32 = 0u32
+    pub tex_src_w: u32 = 0u32
+    pub tex_src_h: u32 = 0u32
+    pub tex_dst_w: u32 = 0u32
+    pub tex_dst_h: u32 = 0u32
+    pub tex_gen: u64 = 0u64
+    pub tex_ann_count: u64 = 0u64
+}
+
+pub fn query_backing_scale(sh: ui.Window) -> f32 needs { ui.WindowHost } {
+    match sh.window_display() {
+        .Some(dm) => if dm.scale >= 1.0 && dm.scale <= 4.0 { dm.scale } else { 2.0 }
+        .None => 2.0
+    }
+}
+
+/// Uploads the viewport-cropped, Retina-matched preview texture to Metal slot `slot`.
+pub fn upload_display_texture(
+    cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    force: bool,
+) -> (u32, u32, u32, u32, u32, u32) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if !cache.has_pixels {
+        return (0u32, 0u32, 0u32, 0u32, 0u32, 0u32)
+    }
+    let vt = ui_state.view_tx
+    let (dst_w, dst_h) = display_texture_size(vt, ui_state.backing_scale, ui_state.settings.high_quality_preview)
+    let same_view = !force
+        && cache.tex_gen == cache.gen
+        && cache.tex_ann_count == cache.ann_count
+        && cache.tex_src_x == vt.src_x
+        && cache.tex_src_y == vt.src_y
+        && cache.tex_src_w == vt.src_w
+        && cache.tex_src_h == vt.src_h
+        && cache.tex_dst_w == dst_w
+        && cache.tex_dst_h == dst_h
+    if same_view {
+        return (vt.src_x, vt.src_y, vt.src_w, vt.src_h, dst_w, dst_h)
+    }
+
+    let full_match = vt.src_x == 0u32
+        && vt.src_y == 0u32
+        && vt.src_w == cache.rendered.w
+        && vt.src_h == cache.rendered.h
+        && dst_w == cache.rendered.w
+        && dst_h == cache.rendered.h
+
+    if full_match {
+        let _ = sh.upload_external(
+            slot,
+            cache.rendered.pixels.view_of(),
+            cache.rendered.w.to_u64(),
+            cache.rendered.h.to_u64(),
+            ui.PixelOrder.Rgba8,
+        )
+    } else if spattershot.macos.resample_rgba_subrect(
+        cache.rendered.pixels.view_of(),
+        cache.rendered.w,
+        cache.rendered.h,
+        vt.src_x,
+        vt.src_y,
+        vt.src_w,
+        vt.src_h,
+        dst_w,
+        dst_h,
+    ) is .Some(resampled) {
+        let _ = sh.upload_external(
+            slot,
+            resampled.view_of(),
+            dst_w.to_u64(),
+            dst_h.to_u64(),
+            ui.PixelOrder.Rgba8,
+        )
+    } else {
+        let _ = sh.upload_external(
+            slot,
+            cache.rendered.pixels.view_of(),
+            cache.rendered.w.to_u64(),
+            cache.rendered.h.to_u64(),
+            ui.PixelOrder.Rgba8,
+        )
+    }
+
+    ui_state.tex = ui.ImageId.external(slot)
+    (vt.src_x, vt.src_y, vt.src_w, vt.src_h, dst_w, dst_h)
+}
+
+/// Refreshes the full-res cache (using <5ms incremental stamping when possible) and uploads Retina texture.
+pub fn refresh_texture_with_skip(
+    doc: spattershot.core.Document,
+    skip_sel: Option<spattershot.core.Selection>,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if !ui_state.has_image { return }
+
+    let is_last_spotlight = if !doc.annotations.is_empty() {
+        doc.annotations[doc.annotations.len() - 1u64] is .Spotlight { .. }
+    } else {
+        false
+    }
+    let can_incremental = cache.has_pixels
+        && skip_sel is .None
+        && cache.skipped_sel is .None
+        && cache.gen == doc.render_gen
+        && doc.crop is .None
+        && !doc.beautify.enabled
+        && cache.rendered.w == doc.base.w
+        && cache.rendered.h == doc.base.h
+        && doc.annotations.len() == cache.ann_count + 1u64
+        && !is_last_spotlight
+
+    if can_incremental {
+        let last_ann = doc.annotations[doc.annotations.len() - 1u64]
+        let mut_px = cache.rendered.pixels
+        match last_ann {
+            .TextCallout { x, y, text, color, font_size, with_bg, .. } => {
+                let n = mut_px.len()
+                let slice: [u8] = mut_px.slice_mut(0u64, n)
+                let _ = spattershot.macos.draw_text_rgba(
+                    mut slice,
+                    cache.rendered.w,
+                    cache.rendered.h,
+                    x,
+                    y,
+                    text,
+                    font_size,
+                    color.r,
+                    color.g,
+                    color.b,
+                    with_bg,
+                )
+            }
+            other => {
+                spattershot.core.stamp_annotation(
+                    mut mut_px,
+                    cache.rendered.w,
+                    cache.rendered.h,
+                    other,
+                    doc.pixelate_block,
+                    doc.blur_radius,
+                )
+            }
+        }
+        cache.rendered = image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: mut_px }
+        cache.ann_count = doc.annotations.len()
+    } else if !cache.has_pixels
+        || cache.skipped_sel != skip_sel
+        || cache.gen != doc.render_gen
+        || cache.ann_count != doc.annotations.len()
+    {
+        cache.rendered = render_doc_native(doc, skip_sel)
+        cache.has_pixels = true
+        cache.gen = doc.render_gen
+        cache.ann_count = doc.annotations.len()
+        cache.skipped_sel = skip_sel
+    }
+
+    ui_state.sync_from_doc(doc, cache.rendered.w, cache.rendered.h)
+    let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(cache, mut ui_state, mut sh, slot, true)
+    cache.tex_src_x = sx
+    cache.tex_src_y = sy
+    cache.tex_src_w = sw
+    cache.tex_src_h = sh_px
+    cache.tex_dst_w = dw
+    cache.tex_dst_h = dh
+    cache.tex_gen = cache.gen
+    cache.tex_ann_count = cache.ann_count
+}
+
+pub fn refresh_texture(
+    doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    refresh_texture_with_skip(doc, .None, mut cache, mut ui_state, mut sh, slot)
+}
+
+/// Re-uploads ONLY the viewport-cropped Retina texture (no CPU document re-render) for instant zoom/pan/resize.
+pub fn refresh_viewport_only(
+    doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if !ui_state.has_image || !cache.has_pixels { return }
+    ui_state.sync_from_doc(doc, cache.rendered.w, cache.rendered.h)
+    let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(cache, mut ui_state, mut sh, slot, false)
+    cache.tex_src_x = sx
+    cache.tex_src_y = sy
+    cache.tex_src_w = sw
+    cache.tex_src_h = sh_px
+    cache.tex_dst_w = dw
+    cache.tex_dst_h = dh
+    cache.tex_gen = cache.gen
+    cache.tex_ann_count = cache.ann_count
+}
+
+/// In-memory ring buffer storing up to `MAX_HISTORY` (5) recent screenshots so new captures never destroy prior work.
+pub struct CaptureHistory {
+    pub docs: Vec<spattershot.core.Document>
+    pub active_idx: u64 = 0u64
+}
+
+pub fn CaptureHistory.new() -> CaptureHistory {
+    CaptureHistory { docs: [], active_idx: 0u64 }
+}
+
+pub fn CaptureHistory.len(h: CaptureHistory) -> u64 {
+    h.docs.len()
+}
+
+/// Saves `active_doc` back into its history slot before pushing or switching.
+pub fn CaptureHistory.save_current(mut h: CaptureHistory, move doc: spattershot.core.Document) {
+    if h.docs.is_empty() {
+        h.docs.push(move doc)
+        h.active_idx = 0u64
+    } else if h.active_idx < h.docs.len() {
+        h.docs[h.active_idx] = move doc
+    }
+}
+
+/// Appends a brand-new captured document to history (trimming oldest past `MAX_HISTORY`),
+/// returning the previous active document slot safely preserved.
+pub fn CaptureHistory.push_new(
+    mut h: CaptureHistory,
+    has_existing: bool,
+    move prev_doc: spattershot.core.Document,
+    move new_doc: spattershot.core.Document,
+) -> spattershot.core.Document {
+    if has_existing {
+        h.save_current(move prev_doc)
+    } else {
+        let _ = move prev_doc
+    }
+    let total_bytes: u64 = new_doc.base.pixels.len()
+    for i in 0..h.docs.len() {
+        total_bytes += h.docs[i].base.pixels.len()
+    }
+    if h.docs.len() >= MAX_HISTORY || total_bytes > MAX_HISTORY_BYTES {
+        // Drop oldest slots until both count and 5K memory budget fit
+        let drop_count: u64 = if h.docs.len() >= MAX_HISTORY { 1u64 } else { 0u64 }
+        let running_bytes = total_bytes
+        while drop_count < h.docs.len() && running_bytes > MAX_HISTORY_BYTES {
+            let slot_bytes = h.docs[drop_count].base.pixels.len()
+            running_bytes = if running_bytes > slot_bytes { running_bytes - slot_bytes } else { 0u64 }
+            drop_count += 1u64
+        }
+        let shifted: Vec<spattershot.core.Document> = []
+        let moved_docs = std.mem.replace(mut h.docs, [])
+        let idx: u64 = 0u64
+        moved_docs.drain_with(|move d| {
+            if idx >= drop_count {
+                shifted.push(move d)
+            } else {
+                let _ = move d
+            }
+            idx += 1u64
+        })
+        h.docs = move shifted
+    }
+    // Push empty placeholder for the active slot (active doc lives in main's `doc` variable!)
+    h.docs.push(spattershot.core.Document.empty())
+    h.active_idx = h.docs.len() - 1u64
+    move new_doc
+}
+
+/// Swaps `active_doc` into `h.docs[active_idx]` and returns `h.docs[target_idx]` in O(1) zero-copy!
+pub fn CaptureHistory.switch_to(
+    mut h: CaptureHistory,
+    move active_doc: spattershot.core.Document,
+    target_idx: u64,
+) -> spattershot.core.Document {
+    if target_idx >= h.docs.len() || target_idx == h.active_idx {
+        return move active_doc
+    }
+    if h.active_idx < h.docs.len() {
+        h.docs[h.active_idx] = move active_doc
+    }
+    let next_doc = std.mem.replace(mut h.docs[target_idx], spattershot.core.Document.empty())
+    h.active_idx = target_idx
+    move next_doc
+}
+
+/// Discards the currently active history slot (e.g. Quick Access Delete) and restores the previous slot if any.
+pub fn CaptureHistory.discard_current(mut h: CaptureHistory) -> (spattershot.core.Document, bool) {
+    if h.docs.is_empty() {
+        h.active_idx = 0u64
+        return (spattershot.core.Document.empty(), false)
+    }
+    let drop_idx = if h.active_idx < h.docs.len() { h.active_idx } else { h.docs.len() - 1u64 }
+    let kept: Vec<spattershot.core.Document> = []
+    let moved_docs = std.mem.replace(mut h.docs, [])
+    let idx: u64 = 0u64
+    moved_docs.drain_with(|move d| {
+        if idx != drop_idx {
+            kept.push(move d)
+        } else {
+            let _ = move d
+        }
+        idx += 1u64
+    })
+    h.docs = move kept
+    if h.docs.is_empty() {
+        h.active_idx = 0u64
+        return (spattershot.core.Document.empty(), false)
+    }
+    let next_idx = if drop_idx > 0u64 { drop_idx - 1u64 } else { 0u64 }
+    let restored = std.mem.replace(mut h.docs[next_idx], spattershot.core.Document.empty())
+    h.active_idx = next_idx
+    (move restored, true)
+}
+
+/// Returns `true` when the editor holds an active document whose Metal display texture has not yet been rendered/uploaded.
+pub fn needs_texture_refresh(ui_state: UiState, cache: RenderCache) -> bool {
+    ui_state.has_image && !cache.has_pixels
+}
+
+/// Clears stale rendered pixels and UI image references when the final capture is deleted (e.g. `OV_QA_DELETE`).
+pub fn clear_deleted_cache_and_ui(mut cache: RenderCache, mut ui_state: UiState) {
+    cache = RenderCache {}
+    ui_state.has_image = false
+    ui_state.tex = ui.ImageId.none()
+    ui_state.base_w = 0u32
+    ui_state.base_h = 0u32
+    ui_state.img_w = 0u32
+    ui_state.img_h = 0u32
+    ui_state.selected = .None
+    ui_state.sel_overlay = SelectedOverlay {}
+    ui_state.sel_label = ""
+    ui_state.sel_freehand_pts = []
+    ui_state.freehand_pts = []
+    ui_state.auto_boxes = []
+    ui_state.auto_enabled_count = 0u64
+    ui_state.auto_total_count = 0u64
+    ui_state.has_crop = false
+    ui_state.has_annotations = false
+    ui_state.can_undo = false
+    ui_state.can_redo = false
+}

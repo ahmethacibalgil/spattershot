@@ -1,0 +1,341 @@
+/// Persistent application settings with forward-compatible partial JSON decoding and range clamping.
+namespace spattershot.core
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SaveDirPreset {
+    Desktop
+    Downloads
+    Pictures
+}
+
+pub fn SaveDirPreset.label(d: SaveDirPreset) -> str {
+    match d {
+        .Desktop => "Desktop"
+        .Downloads => "Downloads"
+        .Pictures => "Pictures"
+    }
+}
+
+pub fn SaveDirPreset.next(d: SaveDirPreset) -> SaveDirPreset {
+    match d {
+        .Desktop => .Downloads
+        .Downloads => .Pictures
+        .Pictures => .Desktop
+    }
+}
+
+pub fn SaveDirPreset.subpath(d: SaveDirPreset) -> str {
+    match d {
+        .Desktop => "Desktop"
+        .Downloads => "Downloads"
+        .Pictures => "Pictures"
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExportFormat {
+    Png
+    Jpeg
+}
+
+pub fn ExportFormat.label(f: ExportFormat) -> str {
+    match f {
+        .Png => "PNG (Lossless)"
+        .Jpeg => "JPEG (Compact)"
+    }
+}
+
+pub fn ExportFormat.ext(f: ExportFormat) -> str {
+    match f {
+        .Png => "png"
+        .Jpeg => "jpg"
+    }
+}
+
+pub fn ExportFormat.next(f: ExportFormat) -> ExportFormat {
+    match f {
+        .Png => .Jpeg
+        .Jpeg => .Png
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum HotkeyPreset {
+    CmdOptShift4
+    CmdShift2
+    CtrlShift4
+    Disabled
+}
+
+pub fn HotkeyPreset.label(h: HotkeyPreset) -> str {
+    match h {
+        .CmdOptShift4 => "Cmd+Opt+Shift+4"
+        .CmdShift2 => "Cmd+Shift+2"
+        .CtrlShift4 => "Ctrl+Shift+4"
+        .Disabled => "Disabled"
+    }
+}
+
+pub fn HotkeyPreset.next(h: HotkeyPreset) -> HotkeyPreset {
+    match h {
+        .CmdOptShift4 => .CmdShift2
+        .CmdShift2 => .CtrlShift4
+        .CtrlShift4 => .Disabled
+        .Disabled => .CmdOptShift4
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum FullHotkeyPreset {
+    Disabled
+    CmdOptShift3
+    CmdShiftF
+    CtrlShift3
+}
+
+pub fn FullHotkeyPreset.label(h: FullHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShift3 => "Cmd+Opt+Shift+3"
+        .CmdShiftF => "Cmd+Shift+F"
+        .CtrlShift3 => "Ctrl+Shift+3"
+    }
+}
+
+pub fn FullHotkeyPreset.next(h: FullHotkeyPreset) -> FullHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShift3
+        .CmdOptShift3 => .CmdShiftF
+        .CmdShiftF => .CtrlShift3
+        .CtrlShift3 => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PrevHotkeyPreset {
+    Disabled
+    CmdOptShiftR
+    CtrlShiftR
+}
+
+pub fn PrevHotkeyPreset.label(h: PrevHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShiftR => "Cmd+Opt+Shift+R"
+        .CtrlShiftR => "Ctrl+Shift+R"
+    }
+}
+
+pub fn PrevHotkeyPreset.next(h: PrevHotkeyPreset) -> PrevHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShiftR
+        .CmdOptShiftR => .CtrlShiftR
+        .CtrlShiftR => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ScrollHotkeyPreset {
+    Disabled
+    CmdOptShiftL
+    CtrlShiftL
+}
+
+pub fn ScrollHotkeyPreset.label(h: ScrollHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShiftL => "Cmd+Opt+Shift+L"
+        .CtrlShiftL => "Ctrl+Shift+L"
+    }
+}
+
+pub fn ScrollHotkeyPreset.next(h: ScrollHotkeyPreset) -> ScrollHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShiftL
+        .CmdOptShiftL => .CtrlShiftL
+        .CtrlShiftL => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct AppSettings {
+    pub default_redact_style: RedactStyle = .Solid
+    pub blur_radius: u32 = 18u32
+    pub pixelate_block: u32 = 16u32
+    pub auto_redact_on_capture: bool = true
+    pub ocr_accurate: bool = true
+    pub filter: SecretFilter = SecretFilter {}
+    pub annotation_color_idx: u32 = 0u32
+    pub stroke_thickness: u32 = 4u32
+    pub beautify_preset: BeautifyPreset = .Crimson
+    pub beautify_padding: u32 = 48u32
+    pub beautify_radius: u32 = 16u32
+    pub beautify_shadow: bool = true
+    pub high_quality_preview: bool = true
+    pub privacy_shield_default: bool = false
+    pub hide_after_copy: bool = false
+    pub auto_copy_on_save: bool = false
+    pub save_dir: SaveDirPreset = .Desktop
+    pub export_format: ExportFormat = .Png
+    pub jpeg_quality: u32 = 88u32
+    pub export_1x: bool = false
+    pub transient_clipboard: bool = false
+    pub hotkey_preset: HotkeyPreset = .CmdOptShift4
+    pub hotkey_fullscreen: FullHotkeyPreset = .Disabled
+    pub hotkey_prev_area: PrevHotkeyPreset = .Disabled
+    pub hotkey_scrolling: ScrollHotkeyPreset = .Disabled
+    pub quick_access_enabled: bool = true
+    pub quick_access_timeout_s: u32 = 0u32
+    pub beautify_aspect: BeautifyAspect = .Auto
+    pub last_capture_rect: Option<ScreenRect> = .None
+}
+
+@derive(std.Json, Eq)
+priv struct SecretFilterWire {
+    @std.Json(default: true) api_keys: Option<bool>
+    @std.Json(default: true) jwts: Option<bool>
+    @std.Json(default: true) auth_tokens: Option<bool>
+    @std.Json(default: true) emails: Option<bool>
+    @std.Json(default: true) ip_addresses: Option<bool>
+    @std.Json(default: true) credit_cards: Option<bool>
+    @std.Json(default: true) url_secrets: Option<bool>
+    @std.Json(default: true) phones: Option<bool>
+    @std.Json(default: true) ibans: Option<bool>
+    @std.Json(default: true) local_paths: Option<bool>
+}
+
+@derive(std.Json, Eq)
+priv struct AppSettingsWire {
+    @std.Json(default: true) default_redact_style: Option<RedactStyle>
+    @std.Json(default: true) blur_radius: Option<u32>
+    @std.Json(default: true) pixelate_block: Option<u32>
+    @std.Json(default: true) auto_redact_on_capture: Option<bool>
+    @std.Json(default: true) ocr_accurate: Option<bool>
+    @std.Json(default: true) filter: Option<SecretFilterWire>
+    @std.Json(default: true) annotation_color_idx: Option<u32>
+    @std.Json(default: true) stroke_thickness: Option<u32>
+    @std.Json(default: true) beautify_preset: Option<BeautifyPreset>
+    @std.Json(default: true) beautify_padding: Option<u32>
+    @std.Json(default: true) beautify_radius: Option<u32>
+    @std.Json(default: true) beautify_shadow: Option<bool>
+    @std.Json(default: true) high_quality_preview: Option<bool>
+    @std.Json(default: true) privacy_shield_default: Option<bool>
+    @std.Json(default: true) hide_after_copy: Option<bool>
+    @std.Json(default: true) auto_copy_on_save: Option<bool>
+    @std.Json(default: true) save_dir: Option<SaveDirPreset>
+    @std.Json(default: true) export_format: Option<ExportFormat>
+    @std.Json(default: true) jpeg_quality: Option<u32>
+    @std.Json(default: true) export_1x: Option<bool>
+    @std.Json(default: true) transient_clipboard: Option<bool>
+    @std.Json(default: true) hotkey_preset: Option<HotkeyPreset>
+    @std.Json(default: true) hotkey_fullscreen: Option<FullHotkeyPreset>
+    @std.Json(default: true) hotkey_prev_area: Option<PrevHotkeyPreset>
+    @std.Json(default: true) hotkey_scrolling: Option<ScrollHotkeyPreset>
+    @std.Json(default: true) quick_access_enabled: Option<bool>
+    @std.Json(default: true) quick_access_timeout_s: Option<u32>
+    @std.Json(default: true) beautify_aspect: Option<BeautifyAspect>
+    @std.Json(default: true) last_capture_rect: Option<ScreenRect>
+}
+
+priv fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn AppSettings.defaults() -> AppSettings {
+    AppSettings {}
+}
+
+pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
+    AppSettings {
+        default_redact_style: s.default_redact_style,
+        blur_radius: clamp_u32(s.blur_radius, 16u32, 32u32),
+        pixelate_block: clamp_u32(s.pixelate_block, 16u32, 40u32),
+        auto_redact_on_capture: s.auto_redact_on_capture,
+        ocr_accurate: s.ocr_accurate,
+        filter: s.filter,
+        annotation_color_idx: s.annotation_color_idx % ANNOTATION_COLOR_COUNT,
+        stroke_thickness: clamp_u32(s.stroke_thickness, 2u32, 10u32),
+        beautify_preset: s.beautify_preset,
+        beautify_padding: clamp_u32(s.beautify_padding, 16u32, 96u32),
+        beautify_radius: clamp_u32(s.beautify_radius, 0u32, 32u32),
+        beautify_shadow: s.beautify_shadow,
+        high_quality_preview: s.high_quality_preview,
+        privacy_shield_default: s.privacy_shield_default,
+        hide_after_copy: s.hide_after_copy,
+        auto_copy_on_save: s.auto_copy_on_save,
+        save_dir: s.save_dir,
+        export_format: s.export_format,
+        jpeg_quality: clamp_u32(s.jpeg_quality, 60u32, 100u32),
+        export_1x: s.export_1x,
+        transient_clipboard: s.transient_clipboard,
+        hotkey_preset: s.hotkey_preset,
+        hotkey_fullscreen: s.hotkey_fullscreen,
+        hotkey_prev_area: s.hotkey_prev_area,
+        hotkey_scrolling: s.hotkey_scrolling,
+        quick_access_enabled: s.quick_access_enabled,
+        quick_access_timeout_s: clamp_u32(s.quick_access_timeout_s, 0u32, 60u32),
+        beautify_aspect: s.beautify_aspect,
+        last_capture_rect: s.last_capture_rect,
+    }
+}
+
+pub fn AppSettings.to_json(s: AppSettings) -> str {
+    std.json.encode<AppSettings>(s.sanitized())
+}
+
+pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings {
+    let def = AppSettings.defaults()
+    let wire = try { std.json.decode<AppSettingsWire>(raw)? } catch {
+        std.json.Bad { .. } => return def
+    }
+    let f = match wire.filter {
+        .Some(fw) => SecretFilter {
+            api_keys: fw.api_keys ?? def.filter.api_keys,
+            jwts: fw.jwts ?? def.filter.jwts,
+            auth_tokens: fw.auth_tokens ?? def.filter.auth_tokens,
+            emails: fw.emails ?? def.filter.emails,
+            ip_addresses: fw.ip_addresses ?? def.filter.ip_addresses,
+            credit_cards: fw.credit_cards ?? def.filter.credit_cards,
+            url_secrets: fw.url_secrets ?? def.filter.url_secrets,
+            phones: fw.phones ?? def.filter.phones,
+            ibans: fw.ibans ?? def.filter.ibans,
+            local_paths: fw.local_paths ?? def.filter.local_paths,
+        }
+        .None => def.filter
+    }
+    let merged = AppSettings {
+        default_redact_style: wire.default_redact_style ?? def.default_redact_style,
+        blur_radius: wire.blur_radius ?? def.blur_radius,
+        pixelate_block: wire.pixelate_block ?? def.pixelate_block,
+        auto_redact_on_capture: wire.auto_redact_on_capture ?? def.auto_redact_on_capture,
+        ocr_accurate: wire.ocr_accurate ?? def.ocr_accurate,
+        filter: f,
+        annotation_color_idx: wire.annotation_color_idx ?? def.annotation_color_idx,
+        stroke_thickness: wire.stroke_thickness ?? def.stroke_thickness,
+        beautify_preset: wire.beautify_preset ?? def.beautify_preset,
+        beautify_padding: wire.beautify_padding ?? def.beautify_padding,
+        beautify_radius: wire.beautify_radius ?? def.beautify_radius,
+        beautify_shadow: wire.beautify_shadow ?? def.beautify_shadow,
+        high_quality_preview: wire.high_quality_preview ?? def.high_quality_preview,
+        privacy_shield_default: wire.privacy_shield_default ?? def.privacy_shield_default,
+        hide_after_copy: wire.hide_after_copy ?? def.hide_after_copy,
+        auto_copy_on_save: wire.auto_copy_on_save ?? def.auto_copy_on_save,
+        save_dir: wire.save_dir ?? def.save_dir,
+        export_format: wire.export_format ?? def.export_format,
+        jpeg_quality: wire.jpeg_quality ?? def.jpeg_quality,
+        export_1x: wire.export_1x ?? def.export_1x,
+        transient_clipboard: wire.transient_clipboard ?? def.transient_clipboard,
+        hotkey_preset: wire.hotkey_preset ?? def.hotkey_preset,
+        hotkey_fullscreen: wire.hotkey_fullscreen ?? def.hotkey_fullscreen,
+        hotkey_prev_area: wire.hotkey_prev_area ?? def.hotkey_prev_area,
+        hotkey_scrolling: wire.hotkey_scrolling ?? def.hotkey_scrolling,
+        quick_access_enabled: wire.quick_access_enabled ?? def.quick_access_enabled,
+        quick_access_timeout_s: wire.quick_access_timeout_s ?? def.quick_access_timeout_s,
+        beautify_aspect: wire.beautify_aspect ?? def.beautify_aspect,
+        last_capture_rect: match wire.last_capture_rect {
+            .Some(r) => .Some(r)
+            .None => def.last_capture_rect
+        },
+    }
+    merged.sanitized()
+}

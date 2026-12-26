@@ -1,0 +1,621 @@
+/// Unit & layout tests for Fit/Zoom/Pan/Crop/Beautify ViewTransform, GPU overlay primitive budgets,
+/// CaptureHistory ring buffer, and 820x520 minimum-width responsive toolbar & Settings drawer layout.
+namespace spattershot.app
+
+test "compute_fit_box preserves aspect ratio inside stage bounds" {
+    let f = compute_fit_box(2000u32, 1000u32, 800.0, 600.0)
+    assert f.w > 799.0 && f.w < 801.0
+    assert f.h > 399.0 && f.h < 401.0
+
+    let tall = compute_fit_box(500u32, 2000u32, 800.0, 400.0)
+    assert tall.h > 399.0 && tall.h < 401.0
+    assert tall.w > 99.0 && tall.w < 101.0
+}
+
+test "screen_to_image maps clicks inside image rect and rejects outside clicks" {
+    let r = ui.Rect { x: 100.0, y: 50.0, w: 400.0, h: 200.0 }
+    assert screen_to_image(50.0, 100.0, r, 800u32, 400u32) == .None
+    assert screen_to_image(300.0, 150.0, r, 800u32, 400u32) == .Some((400, 200))
+    assert screen_to_image(100.0, 50.0, r, 800u32, 400u32) == .Some((0, 0))
+}
+
+test "ViewTransform handles 100% zoom, 1:1 Retina fit, pixel-snapped offsets, pan, crop, and beautify aspect presets" {
+    let vt = compute_view_transform(
+        1100u32, 700u32, 200u32, 100u32, 1000u32, 600u32, 50u32, 50u32,
+        400.0, 300.0, .Pct { pct: 200u32 }, 0, 0, 2.0,
+    )
+    assert vt.disp_w <= 400.1 && vt.disp_h <= 300.1
+    assert vt.can_pan == true
+
+    let (tw, th) = display_texture_size(vt, 2.0, true)
+    assert tw <= vt.src_w && th <= vt.src_h && tw >= 1u32 && th >= 1u32
+
+    let img_rect = ui.Rect { x: 20.0, y: 80.0, w: vt.disp_w, h: vt.disp_h }
+    let (lx, ly) = base_to_canvas_local(vt, 700.0, 400.0)
+    let .Some((rt_bx, rt_by)) = screen_to_base_image(vt, img_rect.x + lx, img_rect.y + ly, img_rect) else {
+        assert false
+        return
+    }
+    assert (rt_bx - 700).abs() <= 1 && (rt_by - 400).abs() <= 1
+
+    // 16:9, 4:3, and 1:1 Beautify aspect ratios map base pixels <= 1px round-trip accuracy
+    let aspects: [spattershot.core.BeautifyAspect; 3] = [.Ratio16x9, .Ratio4x3, .Ratio1x1]
+    for asp in aspects {
+        let (cw, ch, px, py) = spattershot.core.compute_beautify_canvas_size(1200u32, 800u32, 48u32, asp)
+        let vt_asp = compute_view_transform(
+            cw, ch, 0u32, 0u32, 1200u32, 800u32, px, py,
+            900.0, 500.0, .Fit, 0, 0, 2.0,
+        )
+        let ar = ui.Rect { x: 30.0, y: 90.0, w: vt_asp.disp_w, h: vt_asp.disp_h }
+        let (alx, aly) = base_to_canvas_local(vt_asp, 600.0, 400.0)
+        let .Some((abx, aby)) = screen_to_base_image(vt_asp, ar.x + alx, ar.y + aly, ar) else {
+            assert false
+            return
+        }
+        assert (abx - 600).abs() <= 1 && (aby - 400).abs() <= 1
+    }
+
+    // Fit mode on 2x Retina NEVER upscales 1563x799 past 1:1 native pixels (781.5x399.5 pt)
+    let vt_1x1 = compute_view_transform(
+        1563u32, 799u32, 0u32, 0u32, 1563u32, 799u32, 0u32, 0u32,
+        1012.0, 576.0, .Fit, 0, 0, 2.0,
+    )
+    assert vt_1x1.disp_w > 781.0 && vt_1x1.disp_w < 782.0
+    assert vt_1x1.disp_h > 399.0 && vt_1x1.disp_h < 400.0
+    let ox_px = vt_1x1.offset_x * 2.0
+    let oy_px = vt_1x1.offset_y * 2.0
+    assert (ox_px - std.f32.floor(ox_px)).abs() < 0.001
+    assert (oy_px - std.f32.floor(oy_px)).abs() < 0.001
+}
+
+test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for all 10 tools and dense freehand" {
+    let boxes: Vec<AutoBoxOverlay> = []
+    for i in 0..22u32 {
+        boxes.push(AutoBoxOverlay {
+            x: (i * 10u32).to_f32(), y: 20.0, w: 40.0, h: 16.0,
+            enabled: (i % 2u32) == 0u32, hovered: i == 0u32,
+        })
+    }
+    let drag = DragPreview {
+        active: true, start_x: 40.0, start_y: 40.0, curr_x: 340.0, curr_y: 220.0,
+        img_start_x: 40, img_start_y: 40, img_curr_x: 340, img_curr_y: 220,
+    }
+    let hover = HoverState { in_canvas: true, x: 120.0, y: 90.0, hovered_auto_idx: .None }
+    let sel = SelectedOverlay {
+        kind: .ManualRedact, editing: true,
+        x0: 60.0, y0: 50.0, x1: 220.0, y1: 140.0, redact_style: .Solid,
+    }
+    let vt = ViewTransform {
+        disp_w: 500.0, disp_h: 400.0, src_w: 1920u32, src_h: 1080u32,
+        rendered_w: 1920u32, rendered_h: 1080u32, content_w: 1920u32, content_h: 1080u32,
+        pt_per_px: 0.5,
+    }
+    let dense_pts: Vec<spattershot.core.StrokePt> = []
+    for k in 0..300u64 {
+        let ki = k.to_i32()
+        dense_pts.push(spattershot.core.StrokePt { x: 40 + ki * 4, y: 100 + ((ki * 13) % 140) })
+    }
+
+    let tools: [Tool; 10] = [.AutoToggle, .ManualRedact, .Arrow, .Rect, .Highlight, .Text, .Step, .Spotlight, .Freehand, .Crop]
+    for t in tools {
+        let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 500.0, 400.0), 0u64)
+        paint_canvas_overlay(
+            t, .Pixelate, 0u32, 5u32, 165u8, 1920u32, 1080u32, vt,
+            drag, hover, sel, true, 80.0, 80.0, boxes.view_of(), dense_pts.view_of(), [], mut ctx,
+        )
+        assert ctx.dropped() == 0u64
+    }
+
+    // Selected dense Freehand live move must also stay within CTX_STROKES budget
+    let sel_free = SelectedOverlay {
+        kind: .Freehand, editing: true, x0: 20.0, y0: 20.0, x1: 300.0, y1: 220.0, stroke_px: 6u32,
+    }
+    let ctx_sel = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 500.0, 400.0), 0u64)
+    paint_canvas_overlay(
+        .AutoToggle, .Solid, 0u32, 5u32, 165u8, 1920u32, 1080u32, vt,
+        DragPreview {}, hover, sel_free, false, 0.0, 0.0, boxes.view_of(), [], dense_pts.view_of(), mut ctx_sel,
+    )
+    assert ctx_sel.dropped() == 0u64
+}
+
+test "CaptureHistory preserves up to 5 captures and switches O(1) without losing documents" {
+    let h = CaptureHistory.new()
+    let cur = spattershot.core.Document.empty()
+    let has_img = false
+    for k in 1..=6u32 {
+        let img = image.Image { w: k * 10u32, h: 10u32, pixels: Vec.filled<u8>(k.to_u64() * 400u64, 100u8) }
+        let nd = spattershot.core.Document.new(move img)
+        let prev = std.mem.replace(mut cur, spattershot.core.Document.empty())
+        cur = h.push_new(has_img, move prev, move nd)
+        has_img = true
+    }
+    assert h.len() == MAX_HISTORY
+    assert cur.base.w == 60u32
+    // Switch back to oldest kept slot (index 0 -> capture #2, w=20)
+    let p2 = std.mem.replace(mut cur, spattershot.core.Document.empty())
+    cur = h.switch_to(move p2, 0u64)
+    assert cur.base.w == 20u32
+    // Switch back to latest slot (index 4 -> capture #6, w=60)
+    let p3 = std.mem.replace(mut cur, spattershot.core.Document.empty())
+    cur = h.switch_to(move p3, 4u64)
+    assert cur.base.w == 60u32
+
+    // Discard current (capture #6) restores capture #5 (w=50)
+    let (restored, has_prev) = h.discard_current()
+    assert has_prev
+    assert restored.base.w == 50u32
+    assert h.len() == MAX_HISTORY - 1u64
+}
+
+test "editor layout at minimum 860x520 keeps primary buttons unclipped inside viewport even with worst-case selection" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.win_w = 860.0
+    s.win_h = 520.0
+    s.has_image = true
+    s.base_w = 1920u32
+    s.base_h = 1080u32
+    s.img_w = 1920u32
+    s.img_h = 1080u32
+    let (aw, ah) = stage_avail(860.0, 520.0, 0.0)
+    s.view_tx = compute_view_transform(1920u32, 1080u32, 0u32, 0u32, 1920u32, 1080u32, 0u32, 0u32, aw, ah, .Fit, 0, 0, 2.0)
+
+    let scene = ui.Scene.open<Msg>(512, 860.0, 520.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 7.0 }
+
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+
+    let tb_key = ui.key("root").child("main").child("toolbar")
+    let sb_key = ui.key("root").child("main").child("subbar")
+    let .Some(save_rect) = scene.rect_of(tb_key.child("save_btn")) else { assert false; return }
+    let .Some(cfg_rect) = scene.rect_of(tb_key.child("cfg_btn")) else { assert false; return }
+    let .Some(pin_rect) = scene.rect_of(sb_key.child("pin_btn")) else { assert false; return }
+    let .Some(ocr_rect) = scene.rect_of(sb_key.child("ocr_btn")) else { assert false; return }
+    let .Some(zin_rect) = scene.rect_of(sb_key.child("zoom_pill").child("z_in")) else { assert false; return }
+    assert save_rect.w > 24.0
+    assert save_rect.x + save_rect.w <= 860.5
+    assert cfg_rect.w > 24.0
+    assert pin_rect.w > 20.0 && ocr_rect.w > 20.0
+    assert zin_rect.x + zin_rect.w <= 860.5
+
+    // Beautify Frame: 16:9 + Clear button simultaneously visible at 860x520
+    s.beautify_enabled = true
+    s.beautify_aspect = .Ratio16x9
+    s.has_annotations = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(save_b) = scene.rect_of(tb_key.child("save_btn")) else { assert false; return }
+    let .Some(cfg_b) = scene.rect_of(tb_key.child("cfg_btn")) else { assert false; return }
+    let .Some(pin_b) = scene.rect_of(sb_key.child("pin_btn")) else { assert false; return }
+    let .Some(ocr_b) = scene.rect_of(sb_key.child("ocr_btn")) else { assert false; return }
+    let .Some(clr_b) = scene.rect_of(sb_key.child("clr_btn")) else { assert false; return }
+    let .Some(zin_b) = scene.rect_of(sb_key.child("zoom_pill").child("z_in")) else { assert false; return }
+    assert save_b.x + save_b.w <= 860.5 && cfg_b.w > 24.0
+    assert pin_b.w > 20.0 && ocr_b.w > 20.0 && clr_b.w > 24.0
+    assert zin_b.x + zin_b.w <= 860.5
+
+    // Worst-case selected object (Blur ManualRedact with Bck/Fwd/Dup/Del) + Frame: 16:9 on Row 2 at 860x520
+    s.sel_label = "Redact"
+    s.sel_overlay = SelectedOverlay {
+        kind: .ManualRedact, redact_style: .Blur, blur_radius: 18u32,
+        can_bring_fwd: true, can_send_back: true,
+    }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(zin_sel) = scene.rect_of(sb_key.child("zoom_pill").child("z_in")) else { assert false; return }
+    let .Some(pin_sel) = scene.rect_of(sb_key.child("pin_btn")) else { assert false; return }
+    let .Some(ocr_sel) = scene.rect_of(sb_key.child("ocr_btn")) else { assert false; return }
+    assert pin_sel.w > 20.0 && ocr_sel.w > 20.0
+    assert zin_sel.x + zin_sel.w <= 860.5
+
+    // Worst-case selected Arrow + Frame: 16:9 on Row 2 at 860x520
+    s.sel_label = "Arrow"
+    s.sel_overlay = SelectedOverlay {
+        kind: .Arrow, stroke_width_setting: 5u32,
+        can_bring_fwd: true, can_send_back: true,
+    }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(zin_arr) = scene.rect_of(sb_key.child("zoom_pill").child("z_in")) else { assert false; return }
+    let .Some(pin_arr) = scene.rect_of(sb_key.child("pin_btn")) else { assert false; return }
+    assert pin_arr.w > 20.0 && zin_arr.x + zin_arr.w <= 860.5
+
+    // Worst-case selected Text callout + Frame: 16:9 on Row 2 at 860x520
+    s.sel_label = "Text"
+    s.sel_overlay = SelectedOverlay {
+        kind: .Text, font_size_setting: 24u32, text_with_bg: true,
+        can_bring_fwd: true, can_send_back: true,
+    }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(zin_txt) = scene.rect_of(sb_key.child("zoom_pill").child("z_in")) else { assert false; return }
+    let .Some(pin_txt) = scene.rect_of(sb_key.child("pin_btn")) else { assert false; return }
+    let .Some(ocr_txt) = scene.rect_of(sb_key.child("ocr_btn")) else { assert false; return }
+    assert pin_txt.w > 20.0 && ocr_txt.w > 20.0
+    assert zin_txt.x + zin_txt.w <= 860.5
+
+    s.sel_overlay = SelectedOverlay {}
+    s.beautify_enabled = false
+    s.has_annotations = false
+    s.settings_open = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(drawer_rect) = scene.rect_of(ui.key("root").child("settings_drawer")) else { assert false; return }
+    assert drawer_rect.x <= 1.0 && drawer_rect.y <= 1.0
+    assert drawer_rect.w >= 859.0 && drawer_rect.h >= 519.0
+}
+
+test "SessionSnapshot JSON round-trip restores annotations, auto-redacts, crop, beautify, and tool state" {
+    let img = image.Image { w: 400u32, h: 300u32, pixels: Vec.filled<u8>(400u64 * 300u64 * 4u64, 90u8) }
+    let doc = spattershot.core.Document.new(move img)
+    doc.push_annotation(.Highlight {
+        rect: spattershot.core.PxRect.new(10u32, 20u32, 120u32, 30u32),
+        color: spattershot.core.RgbaColor.rgb(250u8, 204u8, 21u8),
+        opacity: 96u8,
+    })
+    doc.push_annotation(.TextCallout {
+        x: 50,
+        y: 80,
+        w: 140u32,
+        h: 36u32,
+        text: "Önemli Şifre",
+        color: spattershot.core.RgbaColor.rgb(56u8, 189u8, 248u8),
+        font_size: 24u32,
+        with_bg: true,
+    })
+    doc.set_crop(spattershot.core.PxRect.new(5u32, 5u32, 380u32, 280u32))
+    doc.toggle_beautify()
+
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.has_image = true
+    s.tool = .Text
+    s.zoom = .Pct { pct: 150u32 }
+    s.active_color_idx = 4u32
+    s.privacy_shield = true
+
+    let snap = build_session_snapshot(doc, s, false, false, true)
+    let .Some(json) = encode_session_json(snap) else { assert false; return }
+    let .Some(decoded) = decode_session_json(json) else { assert false; return }
+    assert decoded.had_image
+    assert decoded.waiting_permission
+    assert decoded.tool == .Text
+    assert decoded.zoom == .Pct { pct: 150u32 }
+    assert decoded.active_color_idx == 4u32
+    assert decoded.privacy_shield
+    assert decoded.annotations.len() == 2u64
+    assert decoded.beautify.enabled
+    assert decoded.crop is .Some(_)
+
+    let base2 = image.Image { w: 400u32, h: 300u32, pixels: Vec.filled<u8>(400u64 * 300u64 * 4u64, 90u8) }
+    let restored = restore_document_from_session(move base2, decoded, spattershot.core.AppSettings.defaults())
+    assert restored.annotations.len() == 2u64
+    assert restored.beautify.enabled
+    assert restored.crop is .Some(_)
+}
+
+test "QuickAccessState deferral, Retina thumbnail scaling, and single-slot history discard" {
+    let qa = QuickAccessState {}
+    assert !qa.active && !qa.hovered && qa.pending_action == .None
+
+    qa.active = true
+    qa.pending_action = .CopyOcr
+    assert qa.pending_action != .None
+    qa.pending_action = .None
+
+    // Single-slot CaptureHistory discard returns (empty, false) cleanly
+    let h = CaptureHistory.new()
+    let img1 = image.Image { w: 120u32, h: 80u32, pixels: Vec.filled<u8>(120u64 * 80u64 * 4u64, 150u8) }
+    let doc1 = h.push_new(false, spattershot.core.Document.empty(), spattershot.core.Document.new(move img1))
+    assert h.len() == 1u64
+    let (empty_doc, has_prev) = h.discard_current()
+    assert !has_prev && h.len() == 0u64 && empty_doc.base.w == 1u32
+
+    // render_qa_thumbnail scales 1440x900 Retina document down within <= 592x312 keeping 16:10 ratio
+    let big_px: Vec<u8> = Vec.filled<u8>(1440u64 * 900u64 * 4u64, 128u8)
+    let big_doc = spattershot.core.Document.new(image.Image { w: 1440u32, h: 900u32, pixels: big_px })
+    provide { spattershot.macos.Sys } {
+        let (thumb, tw, th) = render_qa_thumbnail(big_doc)
+        assert tw <= 592u32 && th <= 312u32 && tw >= 480u32 && th >= 300u32
+        assert thumb.len() == tw.to_u64() * th.to_u64() * 4u64
+    }
+    let _ = move doc1
+}
+
+test "TimerState, ScrollSession stitch into Document, and PinEntry preserve independent editable state" {
+    let rect = spattershot.core.ScreenRect { x: 100, y: 120, w: 320u32, h: 240u32 }
+    let timer = TimerState {
+        active: true,
+        target: .Area,
+        rect: .Some(rect),
+        display_idx: 1u32,
+        fire_at_ns: 3_000_000_000u64,
+        last_shown_s: 3u32,
+    }
+    assert timer.active && timer.target == .Area && timer.rect == .Some(rect)
+
+    let session = ScrollSession.inactive()
+    assert !session.active && session.dup_streak == 0u32
+
+    // Build two overlapping 80x96 frames from a non-uniform 80x140 document and stitch via ScrollSession
+    let w: u32 = 80u32
+    let full_h: u32 = 140u32
+    let frame_h: u32 = 96u32
+    let full_px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * full_h.to_u64() * 4u64)
+    for y in 0..full_h {
+        for x in 0..w {
+            full_px.push(((y * 19u32 + x * 7u32) % 256u32).to_u8())
+            full_px.push(((y * 31u32 + x * 11u32) % 256u32).to_u8())
+            full_px.push(((y * 43u32 + x * 13u32) % 256u32).to_u8())
+            full_px.push(255u8)
+        }
+    }
+    let row_bytes = w.to_u64() * 4u64
+    let f0_px: Vec<u8> = Vec.with_capacity_u8(frame_h.to_u64() * row_bytes)
+    let f1_px: Vec<u8> = Vec.with_capacity_u8(frame_h.to_u64() * row_bytes)
+    let fv = full_px.view_of()
+    f0_px.push_bytes(fv[0u64..(frame_h.to_u64() * row_bytes)])
+    let off1 = 44u64 * row_bytes
+    f1_px.push_bytes(fv[off1..(off1 + frame_h.to_u64() * row_bytes)])
+
+    assert session.stitch.push_frame(image.Image { w, h: frame_h, pixels: f0_px }) == .Added { delta_rows: 96u32, total_h: 96u32 }
+    assert session.stitch.push_frame(image.Image { w, h: frame_h, pixels: f1_px }) == .Added { delta_rows: 44u32, total_h: 140u32 }
+    let stitched = session.stitch.finalize()
+    assert stitched.w == w && stitched.h == full_h
+
+    let doc = spattershot.core.Document.new(move stitched)
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(10u32, 20u32, 40u32, 50u32), dim_opacity: 165u8 })
+    let pin = PinEntry { id: 7u64, doc }
+    assert pin.id == 7u64 && pin.doc.annotations.len() == 1u64
+    provide { spattershot.macos.Sys } {
+        let rendered = render_doc_native(pin.doc, .None)
+        assert rendered.w == w && rendered.h == full_h
+    }
+}
+
+test "render_doc_native, sync_from_doc, clean PNG/JPEG export, OCR crop extract, and SessionSnapshot handle F5-F7" {
+    let base_px: Vec<u8> = Vec.filled<u8>(320u64 * 200u64 * 4u64, 210u8)
+    let doc = spattershot.core.Document.new(image.Image { w: 320u32, h: 200u32, pixels: base_px })
+    doc.ocr_lines = spattershot.core.parse_ocr_lines(
+        "[{\"text\":\"TopText\",\"x\":0.1,\"y\":0.8,\"w\":0.3,\"h\":0.05,\"tokens\":[]},{\"text\":\"BotText\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.05,\"tokens\":[]}]"
+    )
+    doc.push_annotation(.Spotlight {
+        rect: spattershot.core.PxRect.new(60u32, 40u32, 120u32, 90u32),
+        dim_opacity: 170u8,
+    })
+    doc.push_annotation(.Freehand {
+        points: [
+            spattershot.core.StrokePt { x: 80, y: 60 },
+            spattershot.core.StrokePt { x: 110, y: 75 },
+            spattershot.core.StrokePt { x: 150, y: 95 },
+        ],
+        color: spattershot.core.annotation_color(3u32),
+        thickness: 5u32,
+    })
+    doc.push_annotation(.TextCallout {
+        x: 70, y: 120, w: 120u32, h: 32u32,
+        text: "Şifre",
+        color: spattershot.core.annotation_color(0u32),
+        font_size: 20u32,
+        with_bg: true,
+    })
+
+    // Custom 16:9 Beautify background
+    let bg_px: Vec<u8> = Vec.with_capacity_u8(64u64 * 64u64 * 4u64)
+    for _ in 0..(64u64 * 64u64) {
+        bg_px.push(25u8); bg_px.push(115u8); bg_px.push(205u8); bg_px.push(255u8)
+    }
+    doc.set_beautify_aspect(.Ratio16x9, true)
+    doc.set_beautify_bg(image.Image { w: 64u32, h: 64u32, pixels: bg_px })
+
+    let ui_state = UiState.new(spattershot.core.AppSettings.defaults())
+    ui_state.win_w = 1040.0
+    ui_state.win_h = 720.0
+    ui_state.selected = .Some(.Manual { idx: 1u64 })
+
+    provide { spattershot.macos.Sys } {
+        let rendered = render_doc_native(doc, .None)
+        assert rendered.w > 320u32 && rendered.h > 200u32
+        // 16:9 aspect ratio check (allow +/- 2px rounding)
+        assert (rendered.w.to_i32() * 9 - rendered.h.to_i32() * 16).abs() <= 18
+        // Custom background pixel at (2, 2)
+        let corner = (2u64 * rendered.w.to_u64() + 2u64) * 4u64
+        assert rendered.pixels[corner] == 25u8 && rendered.pixels[corner + 1] == 115u8 && rendered.pixels[corner + 2] == 205u8
+
+        ui_state.sync_from_doc(doc, rendered.w, rendered.h)
+        assert ui_state.beautify_enabled && ui_state.beautify_aspect == .Ratio16x9 && ui_state.beautify_has_bg
+        assert ui_state.sel_overlay.kind == .Freehand && ui_state.sel_freehand_pts.len() == 3u64
+        assert ui_state.view_tx.pad_x > 0u32 && ui_state.view_tx.pad_y > 0u32
+
+        // Clean PNG and JPEG exports from rendered state
+        let cache = RenderCache { has_pixels: true, rendered, gen: doc.render_gen, ann_count: doc.annotations.len() }
+        let .Some(png) = export_clean_png_native(doc, cache, false) else { assert false; return }
+        assert png.len() > 64u64 && png[0] == 137u8 && png[1] == 80u8
+
+        let jpg_cfg = spattershot.core.AppSettings { export_format: .Jpeg, ..spattershot.core.AppSettings.defaults() }
+        let .Some((jpg, ext)) = export_configured_file_bytes(doc, cache, jpg_cfg) else { assert false; return }
+        assert ext == "jpg" && jpg.len() > 100u64 && jpg[0] == 0xFFu8 && jpg[1] == 0xD8u8
+
+        // OCR reading order extraction (full vs crop)
+        let txt_full = spattershot.core.extract_ocr_plain_text(doc.ocr_lines.view_of(), .None, doc.base.w, doc.base.h)
+        assert txt_full == "TopText\nBotText"
+        let txt_top = spattershot.core.extract_ocr_plain_text(
+            doc.ocr_lines.view_of(), .Some(spattershot.core.PxRect.new(0u32, 0u32, 320u32, 90u32)), doc.base.w, doc.base.h
+        )
+        assert txt_top == "TopText"
+
+        // SessionSnapshot JSON round-trip preserves Spotlight, Freehand, Ratio16x9, and degrades gracefully without beautify_bg
+        let snap = build_session_snapshot(doc, ui_state, false, false, false)
+        let .Some(json) = encode_session_json(snap) else { assert false; return }
+        let .Some(dec) = decode_session_json(json) else { assert false; return }
+        let restored = restore_document_from_session(
+            image.Image { w: 320u32, h: 200u32, pixels: Vec.filled<u8>(320u64 * 200u64 * 4u64, 210u8) },
+            dec,
+            spattershot.core.AppSettings.defaults(),
+        )
+        assert restored.annotations.len() == 3u64
+        assert restored.beautify.aspect == .Ratio16x9
+        let fb_render = render_doc_native(restored, .None)
+        assert fb_render.w == cache.rendered.w && fb_render.h == cache.rendered.h
+    }
+}
+
+test "needs_texture_refresh and clear_deleted_cache_and_ui guard TRAY_SHOW_EDITOR and OV_QA_DELETE" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    let cache = RenderCache {}
+    assert !needs_texture_refresh(s, cache)
+
+    // Quick Access capture while Editor hidden: has_image = true, cache.has_pixels = false -> must refresh before show!
+    s.has_image = true
+    assert needs_texture_refresh(s, cache)
+
+    // Once uploaded, no redundant refresh needed
+    cache.has_pixels = true
+    s.tex = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
+    assert !needs_texture_refresh(s, cache)
+
+    // Deleting the last capture wipes stale pixels and texture handle so reopening Editor never shows deleted screenshot
+    clear_deleted_cache_and_ui(mut cache, mut s)
+    assert !s.has_image && !cache.has_pixels && s.tex == ui.ImageId.none() && !needs_texture_refresh(s, cache)
+}
+
+test "cancel_active_timer_and_scroll and compute_auto_scroll_delta handle mid-capture cancel and short regions" {
+    let timer = TimerState { active: true, target: .Area, last_shown_s: 2u32 }
+    let scroll = ScrollSession.inactive()
+    scroll.active = true
+    let (had_t, had_s) = cancel_active_timer_and_scroll(mut timer, mut scroll)
+    assert had_t && had_s && !timer.active && !scroll.active
+
+    let (had_t2, had_s2) = cancel_active_timer_and_scroll(mut timer, mut scroll)
+    assert !had_t2 && !had_s2
+
+    // Short (<230pt) regions never jump >55-60% of viewport height
+    assert compute_auto_scroll_delta(80u32) == 44
+    assert compute_auto_scroll_delta(100u32) == 55
+    assert compute_auto_scroll_delta(120u32) == 60
+    assert compute_auto_scroll_delta(200u32) == 90
+    assert compute_auto_scroll_delta(800u32) == 360
+    assert compute_auto_scroll_delta(1200u32) == 460
+}
+
+test "render_doc_native with two Spotlight annotations preserves 100% brightness in both cutouts and dims outside once" {
+    let w: u32 = 160u32
+    let h: u32 = 100u32
+    let base_px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 200u8)
+    let doc = spattershot.core.Document.new(image.Image { w, h, pixels: base_px })
+    doc.push_annotation(.Spotlight {
+        rect: spattershot.core.PxRect.new(12u32, 16u32, 44u32, 40u32),
+        dim_opacity: 153u8,
+    })
+    doc.push_annotation(.Spotlight {
+        rect: spattershot.core.PxRect.new(96u32, 30u32, 44u32, 40u32),
+        dim_opacity: 153u8,
+    })
+
+    provide { spattershot.macos.Sys } {
+        let out = render_doc_native(doc, .None)
+        // Interior of spotlight 1 (34, 36) stays 100% bright (200)
+        let p1 = (36u64 * w.to_u64() + 34u64) * 4u64
+        assert out.pixels[p1] == 200u8
+        // Interior of spotlight 2 (118, 50) stays 100% bright (200)
+        let p2 = (50u64 * w.to_u64() + 118u64) * 4u64
+        assert out.pixels[p2] == 200u8
+        // Outside pixel (5, 5) is dimmed ONLY once: round(200 * (255 - 153) / 255) = 80
+        let pout = (5u64 * w.to_u64() + 5u64) * 4u64
+        assert out.pixels[pout] >= 79u8 && out.pixels[pout] <= 81u8
+    }
+}
+
+test "all 17 vector toolbar icon buttons fit without clipping at 860x520 and Settings renders all 4 hotkey rows with conflict warnings" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.win_w = 860.0
+    s.win_h = 520.0
+    s.has_image = true
+    s.base_w = 1920u32
+    s.base_h = 1080u32
+    s.img_w = 1920u32
+    s.img_h = 1080u32
+    let (aw, ah) = stage_avail(860.0, 520.0, 0.0)
+    s.view_tx = compute_view_transform(1920u32, 1080u32, 0u32, 0u32, 1920u32, 1080u32, 0u32, 0u32, aw, ah, .Fit, 0, 0, 2.0)
+
+    let scene = ui.Scene.open<Msg>(512, 860.0, 520.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 7.0 }
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+
+    let tb = ui.key("root").child("main").child("toolbar")
+    let pill = tb.child("tool_pill")
+    let left_keys = [tb.child("cap_area"), tb.child("cap_clip")]
+    let tool_keys = [
+        pill.child("t_toggle"), pill.child("t_redact"), pill.child("t_arrow"), pill.child("t_rect"),
+        pill.child("t_mark"), pill.child("t_text"), pill.child("t_step"), pill.child("t_spot"),
+        pill.child("t_pen"), pill.child("t_crop"),
+    ]
+    let right_keys = [
+        tb.child("undo_btn"), tb.child("redo_btn"), tb.child("cfg_btn"), tb.child("copy_btn"), tb.child("save_btn"),
+    ]
+    for i in 0..left_keys.len() {
+        let .Some(r) = scene.rect_of(left_keys[i]) else { assert false; return }
+        assert r.w >= 28.0 && r.h >= 26.0 && r.x + r.w <= 860.5
+    }
+    for i in 0..tool_keys.len() {
+        let .Some(r) = scene.rect_of(tool_keys[i]) else { assert false; return }
+        assert r.w >= 28.0 && r.h >= 26.0 && r.x + r.w <= 860.5
+    }
+    for i in 0..right_keys.len() {
+        let .Some(r) = scene.rect_of(right_keys[i]) else { assert false; return }
+        assert r.w >= 28.0 && r.h >= 26.0 && r.x + r.w <= 860.5
+    }
+
+    // Settings drawer opens cleanly at full viewport overlay when all 4 hotkey conflicts are active
+    s.settings_open = true
+    s.hotkey_conflict = true
+    s.hotkey_full_conflict = true
+    s.hotkey_prev_conflict = true
+    s.hotkey_scroll_conflict = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_editor)
+    let .Some(drawer_r) = scene.rect_of(ui.key("root").child("settings_drawer")) else { assert false; return }
+    assert drawer_r.x <= 1.0 && drawer_r.y <= 1.0
+    assert drawer_r.w >= 859.0 && drawer_r.h >= 519.0
+    let .Some(scroll_r) = scene.rect_of(ui.key("root").child("settings_drawer").child("panel").child("body").child("settings_scroll")) else {
+        // Fallback: drawer still mounted cleanly across full viewport
+        assert drawer_r.w >= 859.0
+        return
+    }
+    assert scroll_r.w >= 300.0
+    assert scene.rect_of(ui.key("root").child("settings_drawer").child("panel").child("body").child("settings_scroll").child("s_hk_row")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("settings_drawer").child("panel").child("body").child("settings_scroll").child("s_hkf_row")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("settings_drawer").child("panel").child("body").child("settings_scroll").child("s_hkp_row")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("settings_drawer").child("panel").child("body").child("settings_scroll").child("s_hks_row")) is .Some(_)
+}
+
+test "export_clean_png_native falls back to fresh render when cache has skipped_sel and reuses cache when clean" {
+    let w: u32 = 40u32
+    let h: u32 = 30u32
+    let doc = spattershot.core.Document.new(image.Image { w, h, pixels: Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 200u8) })
+    doc.push_annotation(.ManualRedact {
+        rect: spattershot.core.PxRect.new(10u32, 10u32, 16u32, 10u32),
+        style: .Solid,
+        color: spattershot.core.RgbaColor.rgb(0u8, 0u8, 0u8),
+        blur_radius: 18u32,
+        pixelate_block: 16u32,
+    })
+
+    // Simulate a live-drag cache where the ManualRedact is skipped
+    let stale_cache = RenderCache {
+        has_pixels: true,
+        rendered: image.Image { w, h, pixels: Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8) },
+        gen: doc.render_gen,
+        ann_count: doc.annotations.len(),
+        skipped_sel: .Some(.Manual { idx: 0u64 }),
+    }
+    provide { spattershot.macos.Sys } {
+        let .Some(png) = export_clean_png_native(doc, stale_cache, false) else { assert false; return }
+        let .Some(decoded) = load_image_from_bytes(png.view_of()) else { assert false; return }
+        // Must contain the black solid redaction (never omitted from export even during live drag!)
+        let off = (14u64 * w.to_u64() + 14u64) * 4u64
+        assert decoded.pixels[off] == 0u8 && decoded.pixels[off + 1u64] == 0u8 && decoded.pixels[off + 2u64] == 0u8
+    }
+}

@@ -1,0 +1,301 @@
+/// Smoke and correctness tests for Apple Vision sync/async OCR, ImageIO decode, and Retina subrect resampler.
+namespace spattershot.macos
+
+test "Vision OCR runs locally on a solid RGBA image without crashing and returns valid JSON array" {
+    let w: u64 = 160
+    let h: u64 = 60
+    let px: Vec<u8> = []
+    px.reserve(w * h * 4)
+    for _ in 0..(w * h) {
+        px.push(240u8)
+        px.push(240u8)
+        px.push(240u8)
+        px.push(255u8)
+    }
+    provide { spattershot.macos.Sys } {
+        let json = spattershot.macos.ocr_rgba_json(px.view_of(), w, h)?
+        assert json.starts_with("[")
+        assert json.ends_with("]")
+    }
+}
+
+test "resample_rgba_subrect preserves top-left orientation, straight alpha, and high-quality downscaling" {
+    // 16x16 image with 4 distinct 8x8 quadrants:
+    // TL=(255,0,0,255) red, TR=(0,255,0,255) green, BL=(0,0,255,255) blue, BR=(200,100,50,128) semi-transparent
+    let src: Vec<u8> = Vec.with_capacity_u8(16u64 * 16u64 * 4u64)
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            if x < 8u32 && y < 8u32 {
+                src.push(255u8); src.push(0u8); src.push(0u8); src.push(255u8)
+            } else if x >= 8u32 && y < 8u32 {
+                src.push(0u8); src.push(255u8); src.push(0u8); src.push(255u8)
+            } else if x < 8u32 && y >= 8u32 {
+                src.push(0u8); src.push(0u8); src.push(255u8); src.push(255u8)
+            } else {
+                src.push(200u8); src.push(100u8); src.push(50u8); src.push(128u8)
+            }
+        }
+    }
+
+    provide { spattershot.macos.Sys } {
+        // Downscale 16x16 -> 4x4: interior corner pixels (0,0) red, (3,0) green, (0,3) blue, (3,3) semi-transparent BR
+        let .Some(small) = spattershot.macos.resample_rgba_subrect(
+            src.view_of(), 16u32, 16u32, 0u32, 0u32, 16u32, 16u32, 4u32, 4u32
+        ) else {
+            assert false
+            return
+        }
+        assert small.len() == 64u64
+        // (0,0) red
+        let tl = 0u64
+        assert small[tl] > 235u8 && small[tl + 1] < 20u8 && small[tl + 2] < 20u8 && small[tl + 3] == 255u8
+        // (3,0) green
+        let tr = 3u64 * 4u64
+        assert small[tr] < 20u8 && small[tr + 1] > 235u8 && small[tr + 2] < 20u8 && small[tr + 3] == 255u8
+        // (0,3) blue
+        let bl = (3u64 * 4u64) * 4u64
+        assert small[bl] < 20u8 && small[bl + 1] < 20u8 && small[bl + 2] > 235u8 && small[bl + 3] == 255u8
+        // (3,3) unpremultiplied semi-transparent (r ~ 200, g ~ 100, b ~ 50, a ~ 128)
+        let br = (3u64 * 4u64 + 3u64) * 4u64
+        assert small[br] > 180u8 && small[br + 1] > 80u8 && small[br + 1] < 120u8 && small[br + 3] > 115u8 && small[br + 3] < 140u8
+
+        // Subrect crop of just the bottom-left 8x8 blue quadrant resampled to 6x6
+        let .Some(bl_zoom) = spattershot.macos.resample_rgba_subrect(
+            src.view_of(), 16u32, 16u32, 0u32, 8u32, 8u32, 8u32, 6u32, 6u32
+        ) else {
+            assert false
+            return
+        }
+        assert bl_zoom.len() == 144u64
+        let off = (3u64 * 6u64 + 3u64) * 4u64
+        assert bl_zoom[off] < 10u8 && bl_zoom[off + 1] < 10u8 && bl_zoom[off + 2] > 245u8 && bl_zoom[off + 3] == 255u8
+    }
+}
+
+test "async OCR lifecycle starts, completes, cancels stale job, and destroys cleanly" {
+    let w: u64 = 120
+    let h: u64 = 48
+    let px: Vec<u8> = Vec.filled<u8>(w * h * 4, 240u8)
+    provide { spattershot.macos.Sys } {
+        let fd = spattershot.macos.ocr_init_fd()
+        assert fd >= 0
+        let j1 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
+        let j2 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
+        assert j1 > 0u64 && j2 > j1
+        let got_job: u64 = 0u64
+        let deadline = std.perf.now_ns() + 8_000_000_000u64
+        while std.perf.now_ns() < deadline {
+            let ready = spattershot.macos.ocr_poll_result_job()
+            if ready == j2 {
+                got_job = ready
+                break
+            }
+        }
+        assert got_job == j2
+        let .Some(json) = spattershot.macos.ocr_take_result() else {
+            assert false
+            return
+        }
+        assert json.starts_with("[") && json.ends_with("]")
+        assert spattershot.macos.ocr_take_result() == .None
+        spattershot.macos.ocr_destroy()
+    }
+}
+
+test "CoreText measures and renders UTF-8 Turkish text callout and clean JPEG encodes without crashing" {
+    let w: u32 = 320u32
+    let h: u32 = 120u32
+    let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 240u8)
+    provide { spattershot.macos.Sys } {
+        let (tw, th) = spattershot.macos.measure_text_px("Önemli şifre çözümü", 28u32, true)
+        assert tw > 120u32 && th > 28u32
+        let ok = {
+            let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
+            spattershot.macos.draw_text_rgba(mut slice, w, h, 16, 20, "Önemli şifre", 28u32, 239u8, 68u8, 68u8, true)
+        }
+        assert ok
+        // Verify dark pill rendered over the 240 background
+        let mid_off = (36u64 * w.to_u64() + 50u64) * 4u64
+        assert buf.get(mid_off) < 200u8
+
+        // Clean JPEG encode produces valid SOI/EOI JPEG bytes
+        let view_slice: [u8] = std.buf.slice_u8(buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
+        let .Some(jpg) = spattershot.macos.encode_clean_jpeg(view_slice, w, h, 88u32) else {
+            assert false
+            return
+        }
+        assert jpg.len() > 200u64
+        assert jpg[0] == 0xFFu8 && jpg[1] == 0xD8u8
+
+        // Idempotent cursor hide/unhide must never crash or drift
+        spattershot.macos.set_cursor_hidden(true)
+        spattershot.macos.set_cursor_hidden(true)
+        spattershot.macos.set_cursor_hidden(false)
+        spattershot.macos.set_cursor_hidden(false)
+    }
+}
+
+test "overlay pipe lifecycle, CapturedRect, display index, sleep, and scroll permission check" {
+    let r1 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
+    let r2 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
+    assert r1 == r2
+
+    provide { spattershot.macos.Sys } {
+        let fd = spattershot.macos.overlay_init_fd()
+        assert fd >= 0
+        let (ev, eid) = spattershot.macos.overlay_poll_event()
+        assert ev == spattershot.macos.OV_NONE && eid == 0u64
+        spattershot.macos.overlay_destroy()
+
+        let disp = spattershot.macos.display_index_at_cursor()
+        assert disp >= 1u32
+        spattershot.macos.sleep_ms(5u32)
+        let _can_scroll = spattershot.macos.can_post_scroll()
+    }
+}
+
+test "clipboard_write_text_privacy handles UTF-8 text and transient flag" {
+    provide { spattershot.macos.Sys } {
+        assert !spattershot.macos.clipboard_write_text_privacy("", true)
+        let ok_norm = spattershot.macos.clipboard_write_text_privacy("SpatterShot OCR: şifre123", false)
+        assert ok_norm
+        let ok_priv = spattershot.macos.clipboard_write_text_privacy("Transient secret token", true)
+        assert ok_priv
+    }
+}
+
+test "pin manager create, count, privacy shield, single close, max 8 cap, and close_all" {
+    let w: u32 = 160u32
+    let h: u32 = 100u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 180u8)
+
+    provide { spattershot.macos.Sys } {
+        spattershot.macos.pin_close_all()
+        assert spattershot.macos.pin_count() == 0u32
+
+        let p1 = spattershot.macos.pin_create(px.view_of(), w, h, true)
+        let p2 = spattershot.macos.pin_create(px.view_of(), w, h, false)
+        assert p1 > 0u64 && p2 > p1
+        assert spattershot.macos.pin_count() == 2u32
+
+        spattershot.macos.pins_set_privacy(true)
+        spattershot.macos.pin_close(p1)
+        assert spattershot.macos.pin_count() == 1u32
+
+        // Fill remaining 7 slots up to max 8, then verify 9th returns 0
+        let created_extra: u32 = 0u32
+        for _ in 0..7 {
+            let pid = spattershot.macos.pin_create(px.view_of(), w, h, true)
+            assert pid > 0u64
+            created_extra += 1u32
+        }
+        assert created_extra == 7u32
+        assert spattershot.macos.pin_count() == 8u32
+        assert spattershot.macos.pin_create(px.view_of(), w, h, true) == 0u64
+
+        spattershot.macos.pin_close_all()
+        assert spattershot.macos.pin_count() == 0u32
+    }
+}
+
+test "Quick Access, Countdown HUD, and Scroll HUD lifecycles run cleanly without blocking" {
+    let w: u32 = 160u32
+    let h: u32 = 100u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 210u8)
+
+    provide { spattershot.macos.Sys } {
+        let fd = spattershot.macos.overlay_init_fd()
+        assert fd >= 0
+
+        let qa_id = spattershot.macos.qa_show(px.view_of(), w, h, "Scanning secrets...", true)
+        assert qa_id > 0u64
+        let qa_upd = spattershot.macos.qa_update(px.view_of(), w, h, "2 secrets redacted")
+        assert qa_upd == qa_id
+        spattershot.macos.qa_set_privacy(false)
+        spattershot.macos.qa_close()
+
+        spattershot.macos.countdown_show(3u32, true)
+        spattershot.macos.countdown_update(2u32)
+        spattershot.macos.countdown_close()
+
+        spattershot.macos.scroll_hud_show(100, 100, 400u32, 300u32, true, true)
+        spattershot.macos.scroll_hud_update(2u32, 520u32, "Stitched +220 px", false)
+        spattershot.macos.scroll_hud_close()
+
+        spattershot.macos.overlay_destroy()
+    }
+}
+
+test "SpatterPickerWindow teardown does not double-release and narrow/tall pin action bar fits without clipping" {
+    let nw: u32 = 100u32
+    let nh: u32 = 800u32
+    let tall_px: Vec<u8> = Vec.filled<u8>(nw.to_u64() * nh.to_u64() * 4u64, 150u8)
+
+    let ww: u32 = 400u32
+    let wh: u32 = 300u32
+    let wide_px: Vec<u8> = Vec.filled<u8>(ww.to_u64() * wh.to_u64() * 4u64, 170u8)
+
+    provide { spattershot.macos.Sys } {
+        assert spattershot.macos.picker_smoke_test()
+
+        spattershot.macos.pin_close_all()
+        let p_tall = spattershot.macos.pin_create(tall_px.view_of(), nw, nh, true)
+        assert p_tall > 0u64
+        assert spattershot.macos.pin_action_bar_fits(p_tall)
+
+        let p_wide = spattershot.macos.pin_create(wide_px.view_of(), ww, wh, false)
+        assert p_wide > 0u64
+        assert spattershot.macos.pin_action_bar_fits(p_wide)
+
+        spattershot.macos.pin_close(p_tall)
+        spattershot.macos.pin_close(p_wide)
+        assert spattershot.macos.pin_count() == 0u32
+    }
+}
+
+test "CoreText pill exceeds plain size, clips out-of-bounds text safely, and clean JPEG omits EXIF APP1" {
+    let w: u32 = 80u32
+    let h: u32 = 40u32
+    let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 180u8)
+    provide { spattershot.macos.Sys } {
+        let (pw, ph) = spattershot.macos.measure_text_px("Test TR", 20u32, false)
+        let (bw, bh) = spattershot.macos.measure_text_px("Test TR", 20u32, true)
+        assert bw > pw && bh > ph
+
+        let ok_empty = {
+            let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
+            spattershot.macos.draw_text_rgba(mut slice, w, h, 0, 0, "", 20u32, 255u8, 255u8, 255u8, true)
+        }
+        assert ok_empty
+
+        // Out-of-bounds negative origin and overflowing right/bottom must clip cleanly without crash
+        let ok_clip = {
+            let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
+            spattershot.macos.draw_text_rgba(mut slice, w, h, -12, -8, "ÖÜŞİĞÇ uzun metin", 24u32, 239u8, 68u8, 68u8, true)
+        }
+        assert ok_clip
+
+        // Clean JPEG must start with SOI (FF D8) and must NOT contain EXIF APP1 marker (FF E1)
+        let view_slice: [u8] = std.buf.slice_u8(buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
+        let .Some(jpg) = spattershot.macos.encode_clean_jpeg(view_slice, w, h, 85u32) else {
+            assert false
+            return
+        }
+        assert jpg.len() > 64u64 && jpg[0] == 0xFFu8 && jpg[1] == 0xD8u8
+        let has_app1 = false
+        let pos: u64 = 2u64
+        while pos + 3u64 < jpg.len() {
+            if jpg[pos] != 0xFFu8 { break }
+            let marker = jpg[pos + 1u64]
+            if marker == 0xDAu8 || marker == 0xD9u8 { break } // Start of Scan / EOI
+            if marker == 0xE1u8 {
+                has_app1 = true
+                break
+            }
+            let seg_len = (jpg[pos + 2u64].to_u64() << 8) | jpg[pos + 3u64].to_u64()
+            if seg_len < 2u64 { break }
+            pos += 2u64 + seg_len
+        }
+        assert !has_app1
+    }
+}

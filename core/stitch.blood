@@ -1,0 +1,369 @@
+/// Pure Blood vertical scrolling screenshot stitcher with sticky header/footer detection,
+/// row-signature prefiltering, subsampled RGBA SAD verification, and height/frame safety limits.
+namespace spattershot.core
+
+pub const MAX_STITCH_FRAMES: u32 = 30u32
+pub const MAX_STITCH_HEIGHT: u32 = 16000u32
+
+@derive(Copy, Eq, Show)
+pub enum StitchStepResult {
+    Added { delta_rows: u32, total_h: u32 }
+    Duplicate
+    NoMatch
+    LimitReached
+}
+
+pub struct StitchState {
+    pub width: u32
+    pub frame_h: u32
+    pub total_h: u32
+    pub frames_stitched: u32
+    pub header_h: u32
+    pub footer_h: u32
+    pub body_pixels: Vec<u8>
+    pub last_frame: Vec<u8>
+    pub footer_pixels: Vec<u8>
+}
+
+priv struct RowSig {
+    r_sum: u64
+    g_sum: u64
+    b_sum: u64
+    edge_sum: u64
+}
+
+priv struct OvCand {
+    ov: u32
+    sad: u64
+}
+
+priv fn abs_diff_u8(a: u8, b: u8) -> u64 {
+    if a >= b { (a - b).to_u64() } else { (b - a).to_u64() }
+}
+
+priv fn abs_diff_u64(a: u64, b: u64) -> u64 {
+    if a >= b { a - b } else { b - a }
+}
+
+priv fn compute_row_sigs(px: [u8], w: u32, h: u32) -> Vec<RowSig> {
+    let sigs: Vec<RowSig> = []
+    sigs.reserve(h.to_u64())
+    let cols: u32 = if w < 20u32 { w } else { 20u32 }
+    for y in 0..h {
+        let row_off = y.to_u64() * w.to_u64() * 4u64
+        let rs: u64 = 0u64
+        let gs: u64 = 0u64
+        let bs: u64 = 0u64
+        let es: u64 = 0u64
+        let prev_r: u8 = 0u8
+        let prev_g: u8 = 0u8
+        let prev_b: u8 = 0u8
+        for c in 0..cols {
+            let x = if cols <= 1u32 { 0u32 } else { (c.to_u64() * (w - 1u32).to_u64() / (cols - 1u32).to_u64()).to_u32() }
+            let off = row_off + x.to_u64() * 4u64
+            let r = px[off]
+            let g = px[off + 1u64]
+            let b = px[off + 2u64]
+            rs += r.to_u64()
+            gs += g.to_u64()
+            bs += b.to_u64()
+            if c > 0u32 {
+                es += abs_diff_u8(r, prev_r) + abs_diff_u8(g, prev_g) + abs_diff_u8(b, prev_b)
+            }
+            prev_r = r
+            prev_g = g
+            prev_b = b
+        }
+        sigs.push(RowSig { r_sum: rs, g_sum: gs, b_sum: bs, edge_sum: es })
+    }
+    sigs
+}
+
+priv fn rows_match(a: [u8], b: [u8], w: u32, row_y: u32) -> bool {
+    let cols: u32 = if w < 24u32 { w } else { 24u32 }
+    if cols == 0u32 { return false }
+    let row_off = row_y.to_u64() * w.to_u64() * 4u64
+    let diff: u64 = 0u64
+    for c in 0..cols {
+        let x = if cols <= 1u32 { 0u32 } else { (c.to_u64() * (w - 1u32).to_u64() / (cols - 1u32).to_u64()).to_u32() }
+        let off = row_off + x.to_u64() * 4u64
+        diff += abs_diff_u8(a[off], b[off])
+        diff += abs_diff_u8(a[off + 1u64], b[off + 1u64])
+        diff += abs_diff_u8(a[off + 2u64], b[off + 2u64])
+    }
+    diff.to_f64() / (cols.to_u64() * 3u64).to_f64() < 1.5
+}
+
+priv fn is_duplicate_frame(a: [u8], b: [u8], w: u32, h: u32) -> bool {
+    let rcount: u32 = if h < 48u32 { h } else { 48u32 }
+    let ccount: u32 = if w < 16u32 { w } else { 16u32 }
+    if rcount == 0u32 || ccount == 0u32 { return false }
+    let diff: u64 = 0u64
+    let samples: u64 = 0u64
+    for ri in 0..rcount {
+        let y = if rcount <= 1u32 { 0u32 } else { (ri.to_u64() * (h - 1u32).to_u64() / (rcount - 1u32).to_u64()).to_u32() }
+        let row_off = y.to_u64() * w.to_u64() * 4u64
+        for ci in 0..ccount {
+            let x = if ccount <= 1u32 { 0u32 } else { (ci.to_u64() * (w - 1u32).to_u64() / (ccount - 1u32).to_u64()).to_u32() }
+            let off = row_off + x.to_u64() * 4u64
+            diff += abs_diff_u8(a[off], b[off])
+            diff += abs_diff_u8(a[off + 1u64], b[off + 1u64])
+            diff += abs_diff_u8(a[off + 2u64], b[off + 2u64])
+            samples += 1u64
+        }
+    }
+    if samples == 0u64 { return false }
+    diff.to_f64() / (samples * 3u64).to_f64() < 0.6
+}
+
+pub fn StitchState.new() -> StitchState {
+    StitchState {
+        width: 0u32,
+        frame_h: 0u32,
+        total_h: 0u32,
+        frames_stitched: 0u32,
+        header_h: 0u32,
+        footer_h: 0u32,
+        body_pixels: [],
+        last_frame: [],
+        footer_pixels: [],
+    }
+}
+
+pub fn StitchState.push_frame(mut st: StitchState, frame: image.Image) -> StitchStepResult {
+    if frame.w == 0u32 || frame.h == 0u32 {
+        return .NoMatch
+    }
+    let row_bytes = frame.w.to_u64() * 4u64
+    let expected_bytes = row_bytes * frame.h.to_u64()
+    if frame.pixels.len() < expected_bytes {
+        return .NoMatch
+    }
+
+    if st.frames_stitched == 0u32 {
+        st.width = frame.w
+        st.frame_h = frame.h
+        let src_view = frame.pixels.view_of()[0..expected_bytes]
+        st.body_pixels = clone_pixels(src_view)
+        st.last_frame = clone_pixels(src_view)
+        st.footer_pixels = []
+        st.header_h = 0u32
+        st.footer_h = 0u32
+        st.total_h = frame.h
+        st.frames_stitched = 1u32
+        return .Added { delta_rows: frame.h, total_h: frame.h }
+    }
+
+    if st.frames_stitched >= MAX_STITCH_FRAMES {
+        return .LimitReached
+    }
+
+    if frame.w != st.width || frame.h != st.frame_h {
+        return .NoMatch
+    }
+
+    let w = st.width
+    let fh = st.frame_h
+    let cur_view = frame.pixels.view_of()[0..expected_bytes]
+    let last_view = st.last_frame.view_of()
+
+    if is_duplicate_frame(last_view, cur_view, w, fh) {
+        return .Duplicate
+    }
+
+    let last_sigs = compute_row_sigs(last_view, w, fh)
+    let cur_sigs = compute_row_sigs(cur_view, w, fh)
+
+    // Detect fixed sticky top header and bottom footer on frame 1 (committed only after overlap match succeeds)
+    let cand_hdr = st.header_h
+    let cand_ftr = st.footer_h
+    if st.frames_stitched == 1u32 {
+        let max_hdr = fh / 4u32
+        let hdr_end: Option<u32> = .None
+        for y in 0..max_hdr {
+            if !rows_match(last_view, cur_view, w, y) { break }
+            if cur_sigs[y.to_u64()].edge_sum > 0u64 {
+                hdr_end = .Some(y + 1u32)
+            }
+        }
+        let detected_hdr = match hdr_end {
+            .Some(v) => v
+            .None => 0u32
+        }
+
+        let max_ftr = fh / 5u32
+        let ftr_end: Option<u32> = .None
+        for k in 0..max_ftr {
+            let y = fh - 1u32 - k
+            if !rows_match(last_view, cur_view, w, y) { break }
+            if cur_sigs[y.to_u64()].edge_sum > 0u64 {
+                ftr_end = .Some(k + 1u32)
+            }
+        }
+        let detected_ftr = match ftr_end {
+            .Some(v) => v
+            .None => 0u32
+        }
+
+        if fh > detected_hdr + detected_ftr && (fh - detected_hdr - detected_ftr) >= 48u32 {
+            cand_hdr = detected_hdr
+            cand_ftr = detected_ftr
+        } else {
+            cand_hdr = 0u32
+            cand_ftr = 0u32
+        }
+    }
+
+    let body_h = fh - cand_hdr - cand_ftr
+    if body_h < 28u32 {
+        return .NoMatch
+    }
+    let last_body_avail = fh - cand_ftr - cand_hdr
+    let max_ov_raw = body_h - 4u32
+    let max_ov = if max_ov_raw < last_body_avail { max_ov_raw } else { last_body_avail }
+    let min_ov_ratio = body_h / 8u32
+    let min_ov = if min_ov_ratio > 24u32 { min_ov_ratio } else { 24u32 }
+    if max_ov < min_ov {
+        return .NoMatch
+    }
+
+    // Coarse RowSig SAD ranking across [min_ov..=max_ov], keeping top 3 candidates
+    let c0 = OvCand { ov: 0u32, sad: 18446744073709551615u64 }
+    let c1 = OvCand { ov: 0u32, sad: 18446744073709551615u64 }
+    let c2 = OvCand { ov: 0u32, sad: 18446744073709551615u64 }
+
+    let ov = max_ov
+    while ov >= min_ov {
+        let last_start = (fh - cand_ftr) - ov
+        let cur_start = cand_hdr
+        let sad_sum: u64 = 0u64
+        let checked: u64 = 0u64
+        let r: u32 = 0u32
+        while r < ov {
+            let sa = last_sigs[(last_start + r).to_u64()]
+            let sb = cur_sigs[(cur_start + r).to_u64()]
+            sad_sum += abs_diff_u64(sa.r_sum, sb.r_sum)
+                + abs_diff_u64(sa.g_sum, sb.g_sum)
+                + abs_diff_u64(sa.b_sum, sb.b_sum)
+            checked += 1u64
+            r += 2u32
+        }
+        let mean_sad = if checked > 0u64 { (sad_sum * 1024u64) / checked } else { 18446744073709551615u64 }
+        if mean_sad < c0.sad {
+            c2 = c1
+            c1 = c0
+            c0 = OvCand { ov, sad: mean_sad }
+        } else if mean_sad < c1.sad {
+            c2 = c1
+            c1 = OvCand { ov, sad: mean_sad }
+        } else if mean_sad < c2.sad {
+            c2 = OvCand { ov, sad: mean_sad }
+        }
+        if ov == min_ov { break }
+        ov -= 1u32
+    }
+
+    // Fine subsampled RGBA SAD verification on top 3 candidates (every 4th col, every 2nd row)
+    let cands: [OvCand; 3] = [c0, c1, c2]
+    let best_ov: u32 = 0u32
+    let best_err: f64 = 1000000.0
+    for ci in 0..3 {
+        let cand_ov = cands[ci].ov
+        if cand_ov == 0u32 { continue }
+        let last_start = (fh - cand_ftr) - cand_ov
+        let cur_start = cand_hdr
+        let px_diff: u64 = 0u64
+        let px_samples: u64 = 0u64
+        let r: u32 = 0u32
+        while r < cand_ov {
+            let off_a = (last_start + r).to_u64() * row_bytes
+            let off_b = (cur_start + r).to_u64() * row_bytes
+            let x: u32 = 0u32
+            while x < w {
+                let xa = off_a + x.to_u64() * 4u64
+                let xb = off_b + x.to_u64() * 4u64
+                px_diff += abs_diff_u8(last_view[xa], cur_view[xb])
+                px_diff += abs_diff_u8(last_view[xa + 1u64], cur_view[xb + 1u64])
+                px_diff += abs_diff_u8(last_view[xa + 2u64], cur_view[xb + 2u64])
+                px_samples += 1u64
+                x += 4u32
+            }
+            r += 2u32
+        }
+        if px_samples > 0u64 {
+            let err = px_diff.to_f64() / (px_samples * 3u64).to_f64()
+            if err < best_err {
+                best_err = err
+                best_ov = cand_ov
+            }
+        }
+    }
+
+    if best_ov == 0u32 || best_err > 12.0 {
+        return .NoMatch
+    }
+
+    let delta_rows = body_h - best_ov
+    if delta_rows == 0u32 {
+        return .Duplicate
+    }
+
+    if st.frames_stitched == 1u32 {
+        st.header_h = cand_hdr
+        st.footer_h = cand_ftr
+        if st.footer_h > 0u32 {
+            let keep_rows = fh - st.footer_h
+            let keep_bytes = keep_rows.to_u64() * row_bytes
+            st.body_pixels = clone_pixels(st.body_pixels.view_of()[0..keep_bytes])
+            st.total_h -= st.footer_h
+        }
+    }
+
+    let src_append_start = (st.header_h + best_ov).to_u64() * row_bytes
+    let room = if MAX_STITCH_HEIGHT > st.total_h + st.footer_h {
+        MAX_STITCH_HEIGHT - st.total_h - st.footer_h
+    } else {
+        0u32
+    }
+
+    if delta_rows > room {
+        if room > 0u32 {
+            let clamped_end = src_append_start + room.to_u64() * row_bytes
+            st.body_pixels.push_bytes(cur_view[src_append_start..clamped_end])
+            st.total_h += room
+            st.frames_stitched += 1u32
+            st.last_frame = clone_pixels(cur_view)
+            if st.footer_h > 0u32 {
+                let ftr_start = (fh - st.footer_h).to_u64() * row_bytes
+                st.footer_pixels = clone_pixels(cur_view[ftr_start..expected_bytes])
+            }
+        }
+        return .LimitReached
+    }
+
+    let src_append_end = (fh - st.footer_h).to_u64() * row_bytes
+    st.body_pixels.push_bytes(cur_view[src_append_start..src_append_end])
+    st.total_h += delta_rows
+    st.frames_stitched += 1u32
+    st.last_frame = clone_pixels(cur_view)
+    if st.footer_h > 0u32 {
+        let ftr_start = (fh - st.footer_h).to_u64() * row_bytes
+        st.footer_pixels = clone_pixels(cur_view[ftr_start..expected_bytes])
+    }
+
+    .Added { delta_rows, total_h: st.total_h + st.footer_h }
+}
+
+pub fn StitchState.finalize(move st: StitchState) -> image.Image {
+    if st.frames_stitched == 0u32 || st.width == 0u32 || st.total_h == 0u32 {
+        return image.Image { w: 1u32, h: 1u32, pixels: [15u8, 16u8, 22u8, 255u8] }
+    }
+    if !st.footer_pixels.is_empty() {
+        st.body_pixels.push_bytes(st.footer_pixels.view_of())
+    }
+    image.Image {
+        w: st.width,
+        h: st.total_h + st.footer_h,
+        pixels: st.body_pixels,
+    }
+}

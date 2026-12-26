@@ -1,0 +1,529 @@
+/// Settings JSON persistence (0700 dirs + atomic tmp/rename), secure 0700 capture temp path,
+/// native ImageIO decode, clean metadata-free PNG/JPEG/@1x export, and hotkey registration.
+namespace spattershot.app
+
+pub const HOTKEY_CAPTURE_AREA: u32 = 1u32
+pub const HOTKEY_CAPTURE_FULLSCREEN: u32 = 2u32
+pub const HOTKEY_CAPTURE_PREV: u32 = 3u32
+pub const HOTKEY_CAPTURE_SCROLL: u32 = 4u32
+pub const MAC_KEYCODE_4: u32 = 21u32
+pub const MAC_KEYCODE_3: u32 = 20u32
+pub const MAC_KEYCODE_2: u32 = 19u32
+pub const MAC_KEYCODE_F: u32 = 3u32
+pub const MAC_KEYCODE_R: u32 = 15u32
+pub const MAC_KEYCODE_L: u32 = 37u32
+
+priv fn settings_paths() -> Option<(str, str, str)> needs { std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let cfg_root = "${home}/.config"
+    let cfg_dir = "${cfg_root}/spattershot"
+    let cfg_file = "${cfg_dir}/settings.json"
+    .Some((cfg_root, cfg_dir, cfg_file))
+}
+
+pub fn has_persisted_settings() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Some((_, _, cfg_file)) = settings_paths() else { return false }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
+    raw_opt is .Some(_)
+}
+
+pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
+    let .Some((_, _, cfg_file)) = settings_paths() else {
+        return spattershot.core.AppSettings.defaults()
+    }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
+    match raw_opt {
+        .Some(raw) => spattershot.core.AppSettings.from_json_or_default(raw)
+        .None => spattershot.core.AppSettings.defaults()
+    }
+}
+
+pub fn save_persisted_settings(s: spattershot.core.AppSettings) needs { std.sys.Fs, std.sys.Env } {
+    let .Some((cfg_root, cfg_dir, cfg_file)) = settings_paths() else { return }
+    let _ = try std.sys.Fs.create_dir_mode(cfg_root, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(cfg_dir, 448u32)
+    let ts = std.perf.now_ns()
+    let tmp_file = "${cfg_file}.tmp.${ts}"
+    let json = s.to_json()
+    let bytes: Vec<u8> = Vec.with_capacity_u8(json.len())
+    for i in 0..json.len() {
+        bytes.push(json.byte(i))
+    }
+    match try std.sys.Fs.write(tmp_file, bytes) {
+        .Ok(_) => {
+            match try std.sys.Fs.rename(tmp_file, cfg_file) {
+                .Ok(_) => {}
+                .Err(_) => { let _ = try std.sys.Fs.remove(tmp_file) }
+            }
+        }
+        .Err(_) => { let _ = try std.sys.Fs.remove(tmp_file) }
+    }
+}
+
+/// Removes leftover unredacted temp capture files after a crash or SIGKILL.
+pub fn sweep_stale_cache_dirs() needs { std.sys.Fs, std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return }
+    let tmp_dir = "${home}/.cache/spattershot/tmp"
+    match try std.sys.Fs.list(tmp_dir) {
+        .Ok(entries) => {
+            for i in 0..entries.len() {
+                let p = "${tmp_dir}/${entries[i]}"
+                let _ = try std.sys.Fs.remove(p)
+            }
+        }
+        .Err(_) => {}
+    }
+}
+
+/// Creates a user-private `0700` temp directory (`~/.cache/spattershot/tmp`).
+/// Never falls back to world-readable `/tmp`.
+priv fn secure_capture_temp_path() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let ts = std.perf.now_ns()
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let c0 = "${home}/.cache"
+    let c1 = "${c0}/spattershot"
+    let c2 = "${c1}/tmp"
+    let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
+    .Some("${c2}/cap_${ts}.png")
+}
+
+/// Fast native ImageIO decode with pure-Blood `pkg/image` fallback.
+pub fn load_image_from_bytes(bytes: [u8]) -> Option<image.Image> needs { spattershot.macos.Sys } {
+    if spattershot.macos.decode_image_rgba(bytes) is .Some(dec) {
+        return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
+    }
+    match try image.decode(bytes, image.Caps.default()) {
+        .Ok(img) => .Some(move img)
+        .Err(_) => .None
+    }
+}
+
+/// Runs native macOS screencapture into a `0700` private temp directory and removes the file on every exit path.
+pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
+    let argv: Vec<str> = if window_mode {
+        ["/usr/sbin/screencapture", "-i", "-w", "-x", tmp_path.clone()]
+    } else {
+        ["/usr/sbin/screencapture", "-i", "-x", tmp_path.clone()]
+    }
+    let cmd = std.sys.argv_command(argv)
+    let ran_ok = try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+    let loaded: Option<image.Image> = if ran_ok {
+        match try std.sys.Fs.read(tmp_path) {
+            .Ok(bytes) => load_image_from_bytes(bytes.view_of())
+            .Err(_) => .None
+        }
+    } else {
+        .None
+    }
+    let _ = try std.sys.Fs.remove(tmp_path)
+    loaded
+}
+
+/// Captures an exact screen-space rectangle (`-R x,y,w,h -x`) into a `0700` private temp directory
+/// and unconditionally removes the temp file on every exit path.
+pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    if r.w == 0u32 || r.h == 0u32 { return .None }
+    let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
+    let argv: Vec<str> = [
+        "/usr/sbin/screencapture",
+        "-R",
+        "${r.x},${r.y},${r.w},${r.h}",
+        "-x",
+        tmp_path.clone(),
+    ]
+    let cmd = std.sys.argv_command(argv)
+    let ran_ok = try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+    let loaded: Option<image.Image> = if ran_ok {
+        match try std.sys.Fs.read(tmp_path) {
+            .Ok(bytes) => load_image_from_bytes(bytes.view_of())
+            .Err(_) => .None
+        }
+    } else {
+        .None
+    }
+    let _ = try std.sys.Fs.remove(tmp_path)
+    loaded
+}
+
+/// Captures a full display (`-D idx` 1-based, or `-m` if `display_idx == 0`) into a `0700` private temp directory
+/// and unconditionally removes the temp file on every exit path.
+pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
+    let argv: Vec<str> = if display_idx > 0u32 {
+        ["/usr/sbin/screencapture", "-D", "${display_idx}", "-x", tmp_path.clone()]
+    } else {
+        ["/usr/sbin/screencapture", "-m", "-x", tmp_path.clone()]
+    }
+    let cmd = std.sys.argv_command(argv)
+    let ran_ok = try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+    let loaded: Option<image.Image> = if ran_ok {
+        match try std.sys.Fs.read(tmp_path) {
+            .Ok(bytes) => load_image_from_bytes(bytes.view_of())
+            .Err(_) => .None
+        }
+    } else {
+        .None
+    }
+    let _ = try std.sys.Fs.remove(tmp_path)
+    loaded
+}
+
+/// Applies optional `@1x` (50% Retina downscale) to a rendered export image using CoreGraphics Lanczos.
+pub fn maybe_downscale_1x(
+    move img: image.Image,
+    export_1x: bool,
+) -> image.Image needs { spattershot.macos.Sys } {
+    if !export_1x || img.w < 400u32 || img.h < 200u32 {
+        return move img
+    }
+    let nw = img.w / 2u32
+    let nh = img.h / 2u32
+    if spattershot.macos.resample_rgba_subrect(
+        img.pixels.view_of(), img.w, img.h, 0u32, 0u32, img.w, img.h, nw, nh
+    ) is .Some(scaled) {
+        return image.Image { w: nw, h: nh, pixels: scaled }
+    }
+    move img
+}
+
+/// Exports clean metadata-free PNG bytes, reusing `cache.rendered` when clean to save 5K RAM/CPU.
+pub fn export_clean_png_native(
+    doc: spattershot.core.Document,
+    cache: RenderCache,
+    export_1x: bool,
+) -> Option<Vec<u8>> needs { spattershot.macos.Sys } {
+    let cache_fresh = cache.has_pixels && cache.gen == doc.render_gen && cache.skipped_sel is .None
+    let base_ref = if cache_fresh {
+        image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: spattershot.core.clone_pixels(cache.rendered.pixels.view_of()) }
+    } else {
+        render_doc_native(doc, .None)
+    }
+    let final_img = maybe_downscale_1x(move base_ref, export_1x)
+    match try image.png_encode(final_img) {
+        .Ok(b) => .Some(move b)
+        .Err(_) => .None
+    }
+}
+
+/// Exports clean metadata-free PNG or JPEG bytes, reusing `cache.rendered` when clean.
+pub fn export_configured_file_bytes(
+    doc: spattershot.core.Document,
+    cache: RenderCache,
+    settings: spattershot.core.AppSettings,
+) -> Option<(Vec<u8>, str)> needs { spattershot.macos.Sys } {
+    let cache_fresh = cache.has_pixels && cache.gen == doc.render_gen && cache.skipped_sel is .None
+    let base_ref = if cache_fresh {
+        image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: spattershot.core.clone_pixels(cache.rendered.pixels.view_of()) }
+    } else {
+        render_doc_native(doc, .None)
+    }
+    let final_img = maybe_downscale_1x(move base_ref, settings.export_1x)
+    match settings.export_format {
+        .Png => {
+            match try image.png_encode(final_img) {
+                .Ok(b) => .Some((move b, "png"))
+                .Err(_) => .None
+            }
+        }
+        .Jpeg => {
+            if spattershot.macos.encode_clean_jpeg(
+                final_img.pixels.view_of(), final_img.w, final_img.h, settings.jpeg_quality
+            ) is .Some(jpg) {
+                return .Some((move jpg, "jpg"))
+            }
+            .None
+        }
+    }
+}
+
+/// Saves clean PNG/JPEG to the configured directory (`~/Desktop`, `~/Downloads`, or `~/Pictures`)
+/// with collision-safe unique filenames (never overwrites prior exports).
+pub fn save_clean_export_to_dir(
+    doc: spattershot.core.Document,
+    cache: RenderCache,
+    settings: spattershot.core.AppSettings,
+) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let ts = std.perf.now_ns() / 1000000u64
+    let sub = settings.save_dir.subpath()
+    let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else {
+        return .None
+    }
+    let size_kb = if file_bytes.len() < 1024u64 { 1u64 } else { file_bytes.len() / 1024u64 }
+    let base_dir = "${home}/${sub}"
+    let seq: u32 = 0u32
+    let chosen = "${base_dir}/spattershot-${ts}.${ext}"
+    while seq < 1000u32 {
+        let candidate = if seq == 0u32 { "${base_dir}/spattershot-${ts}.${ext}" } else { "${base_dir}/spattershot-${ts}-${seq}.${ext}" }
+        let exists_opt: Option<bool> = try std.sys.Fs.exists(candidate)
+        if !(exists_opt ?? false) {
+            chosen = candidate
+            break
+        }
+        seq += 1u32
+    }
+    match try std.sys.Fs.write(chosen, file_bytes) {
+        .Ok(_) => .Some((chosen, size_kb, ext))
+        .Err(_) => .None
+    }
+}
+
+/// Registers (or unregisters) the configured global capture hotkey; returns `true` if active or disabled cleanly.
+pub fn apply_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.HotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_AREA)
+    match preset {
+        .Disabled => true
+        .CmdOptShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { cmd: true, opt: true, shift: true })
+        .CmdShift2 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_2, ui.Mods { cmd: true, shift: true })
+        .CtrlShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
+pub fn apply_full_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.FullHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_FULLSCREEN)
+    match preset {
+        .Disabled => true
+        .CmdOptShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { cmd: true, opt: true, shift: true })
+        .CmdShiftF => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_F, ui.Mods { cmd: true, shift: true })
+        .CtrlShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
+pub fn apply_prev_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.PrevHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PREV)
+    match preset {
+        .Disabled => true
+        .CmdOptShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { cmd: true, opt: true, shift: true })
+        .CtrlShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
+pub fn apply_scroll_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.ScrollHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_SCROLL)
+    match preset {
+        .Disabled => true
+        .CmdOptShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { cmd: true, opt: true, shift: true })
+        .CtrlShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
+pub fn unregister_all_hotkeys(mut sh: ui.Window) needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_AREA)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_FULLSCREEN)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PREV)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_SCROLL)
+}
+
+/// One-shot session snapshot saved in user-private `0700` `~/.cache/spattershot/session/`
+/// so macOS "Quit & Reopen" after granting Screen Recording permission resumes seamlessly.
+@derive(Eq, Show, std.Json)
+pub struct SessionSnapshot {
+    pub had_image: bool = false
+    pub pending_capture: bool = false
+    pub pending_window_capture: bool = false
+    pub waiting_permission: bool = false
+    pub tool: Tool = .AutoToggle
+    pub zoom: ZoomMode = .Fit
+    pub redact_style: spattershot.core.RedactStyle = .Solid
+    pub active_color_idx: u32 = 0u32
+    pub stroke_width: u32 = 4u32
+    pub privacy_shield: bool = false
+    pub auto_redact_active: bool = true
+    pub annotations: Vec<spattershot.core.Annotation> = []
+    pub auto_redacts: Vec<spattershot.core.AutoRedactItem> = []
+    pub crop: Option<spattershot.core.PxRect> = .None
+    pub beautify: spattershot.core.BeautifyConfig = spattershot.core.BeautifyConfig {}
+    pub next_step: u32 = 1u32
+}
+
+pub fn build_session_snapshot(
+    doc: spattershot.core.Document,
+    ui_state: UiState,
+    pending_capture: bool,
+    pending_window_capture: bool,
+    waiting_permission: bool,
+) -> SessionSnapshot {
+    let anns: Vec<spattershot.core.Annotation> = []
+    anns.reserve(doc.annotations.len())
+    for i in 0..doc.annotations.len() {
+        anns.push(spattershot.core.clone_annotation(doc.annotations[i]))
+    }
+    let autos: Vec<spattershot.core.AutoRedactItem> = []
+    autos.reserve(doc.auto_redacts.len())
+    for i in 0..doc.auto_redacts.len() {
+        autos.push(spattershot.core.clone_auto_item(doc.auto_redacts[i]))
+    }
+    SessionSnapshot {
+        had_image: ui_state.has_image && doc.base.w > 0u32 && doc.base.h > 0u32,
+        pending_capture,
+        pending_window_capture,
+        waiting_permission,
+        tool: ui_state.tool,
+        zoom: ui_state.zoom,
+        redact_style: ui_state.redact_style,
+        active_color_idx: ui_state.active_color_idx,
+        stroke_width: ui_state.stroke_width,
+        privacy_shield: ui_state.privacy_shield,
+        auto_redact_active: doc.auto_redact_active,
+        annotations: move anns,
+        auto_redacts: move autos,
+        crop: doc.crop,
+        beautify: doc.beautify,
+        next_step: doc.next_step,
+    }
+}
+
+pub fn encode_session_json(snap: SessionSnapshot) -> Option<str> {
+    .Some(std.json.encode<SessionSnapshot>(snap))
+}
+
+pub fn decode_session_json(raw: str) -> Option<SessionSnapshot> {
+    try {
+        let s = std.json.decode<SessionSnapshot>(raw)?
+        .Some(move s)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+pub fn restore_document_from_session(
+    move base: image.Image,
+    snap: SessionSnapshot,
+    settings: spattershot.core.AppSettings,
+) -> spattershot.core.Document {
+    let doc = spattershot.core.Document.new(move base)
+    doc.redact_style = snap.redact_style
+    doc.blur_radius = settings.blur_radius
+    doc.pixelate_block = settings.pixelate_block
+    doc.auto_redact_active = snap.auto_redact_active
+    doc.crop = snap.crop
+    doc.beautify = snap.beautify
+    doc.next_step = if snap.next_step == 0u32 { 1u32 } else { snap.next_step }
+    for i in 0..snap.annotations.len() {
+        doc.annotations.push(spattershot.core.clone_annotation(snap.annotations[i]))
+    }
+    for i in 0..snap.auto_redacts.len() {
+        doc.auto_redacts.push(spattershot.core.clone_auto_item(snap.auto_redacts[i]))
+    }
+    doc.bump_gen()
+    doc
+}
+
+priv fn session_dir_paths() -> Option<(str, str)> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let c0 = "${home}/.cache"
+    let c1 = "${c0}/spattershot"
+    let c2 = "${c1}/session"
+    let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
+    .Some(("${c2}/session.json", "${c2}/base.png"))
+}
+
+pub fn clear_resume_session() needs { std.sys.Fs, std.sys.Env } {
+    if session_dir_paths() is .Some((meta_path, img_path)) {
+        let _ = try std.sys.Fs.remove(meta_path)
+        let _ = try std.sys.Fs.remove(img_path)
+    }
+}
+
+pub fn save_resume_session(
+    doc: spattershot.core.Document,
+    ui_state: UiState,
+    pending_capture: bool,
+    pending_window_capture: bool,
+    waiting_permission: bool,
+) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let .Some((meta_path, img_path)) = session_dir_paths() else { return false }
+    let snap = build_session_snapshot(doc, ui_state, pending_capture, pending_window_capture, waiting_permission)
+    if snap.had_image {
+        match try image.png_encode(doc.base) {
+            .Ok(png) => {
+                match try std.sys.Fs.write(img_path, png) {
+                    .Ok(_) => {}
+                    .Err(_) => { return false }
+                }
+            }
+            .Err(_) => { return false }
+        }
+    } else {
+        let _ = try std.sys.Fs.remove(img_path)
+    }
+    let .Some(json_str) = encode_session_json(snap) else { return false }
+    let bytes: Vec<u8> = Vec.with_capacity_u8(json_str.len())
+    for i in 0..json_str.len() {
+        bytes.push(json_str.byte(i))
+    }
+    let tmp_meta = "${meta_path}.tmp"
+    match try std.sys.Fs.write(tmp_meta, bytes) {
+        .Ok(_) => {
+            match try std.sys.Fs.rename(tmp_meta, meta_path) {
+                .Ok(_) => true
+                .Err(_) => false
+            }
+        }
+        .Err(_) => false
+    }
+}
+
+/// Loads any pending one-shot resume session and immediately deletes its files from disk
+/// so unredacted screenshot pixels never remain on disk after restore.
+pub fn consume_resume_session() -> Option<(SessionSnapshot, Option<image.Image>)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some((meta_path, img_path)) = session_dir_paths() else { return .None }
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(meta_path)
+    let .Some(raw) = raw_opt else { return .None }
+    let snap_opt = decode_session_json(raw)
+    let img_opt: Option<image.Image> = match snap_opt {
+        .Some(snap) => {
+            if snap.had_image {
+                match try std.sys.Fs.read(img_path) {
+                    .Ok(bytes) => load_image_from_bytes(bytes.view_of())
+                    .Err(_) => .None
+                }
+            } else {
+                .None
+            }
+        }
+        .None => .None
+    }
+    // Always wipe one-shot files from disk immediately after reading into memory
+    let _ = try std.sys.Fs.remove(meta_path)
+    let _ = try std.sys.Fs.remove(img_path)
+    match move snap_opt {
+        .Some(snap) => .Some((move snap, move img_opt))
+        .None => .None
+    }
+}

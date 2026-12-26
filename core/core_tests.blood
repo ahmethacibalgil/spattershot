@@ -1,0 +1,788 @@
+/// Unit tests for secret detection, Vision OCR coordinate matching, settings JSON, O(W*H) blur,
+/// SDF anti-aliased annotations, incremental stamping, and clean metadata-free PNG export.
+namespace spattershot.core
+
+priv fn make_test_image(w: u32, h: u32) -> image.Image {
+    let px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0..h {
+        for x in 0..w {
+            px.push(((x * 7u32) % 256u32).to_u8())
+            px.push(((y * 13u32) % 256u32).to_u8())
+            px.push((((x + y) * 5u32) % 256u32).to_u8())
+            px.push(255u8)
+        }
+    }
+    image.Image { w, h, pixels: px }
+}
+
+priv fn has_png_chunk(png: [u8], tag: [u8]) -> bool {
+    if png.len() < 16 || tag.len() != 4 { return false }
+    let pos: u64 = 8
+    while pos + 12 <= png.len() {
+        let len = (png[pos].to_u64() << 24)
+            | (png[pos + 1].to_u64() << 16)
+            | (png[pos + 2].to_u64() << 8)
+            | png[pos + 3].to_u64()
+        if png[pos + 4] == tag[0] && png[pos + 5] == tag[1] && png[pos + 6] == tag[2] && png[pos + 7] == tag[3] {
+            return true
+        }
+        if pos + 12 + len > png.len() { break }
+        pos += 12 + len
+    }
+    false
+}
+
+test "secret detector catches API keys, JWTs, emails, IPs, URL creds, and Luhn cards without false positives" {
+    assert classify_token("AKIAIOSFODNN7EXAMPLE") == .Some(.ApiKey)
+    assert classify_token("ghp_1234567890abcdefghijklmnopQRST") == .Some(.ApiKey)
+    assert classify_token("sk-proj-abc123def456ghi789jkl012") == .Some(.ApiKey)
+    assert classify_token("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV") == .Some(.Jwt)
+    assert classify_token("alice.dev@company.io") == .Some(.Email)
+    assert classify_token("203.0.113.42:5432") == .Some(.IpAddress)
+    assert classify_token("postgres://admin:supersecret@db.internal:5432/prod") == .Some(.UrlSecret)
+    assert classify_token("4532-1488-0343-6464") == .Some(.CreditCard)
+    assert classify_token("DATABASE_PASSWORD=myRealSecret99") == .Some(.AuthToken)
+    assert classify_token("TR330006100519786457841326") == .Some(.Iban)
+    assert classify_token("+905321234567") == .Some(.Phone)
+    assert classify_token("05321234567") == .Some(.Phone)
+    assert classify_token("/Users/ahmet/secrets/prod.env") == .Some(.LocalPath)
+
+    // Negative cases: versions, loopback, invalid Luhn, normal words, placeholders
+    assert classify_token("v1.2.3.4") == .None
+    assert classify_token("127.0.0.1") == .None
+    assert classify_token("0.0.0.0") == .None
+    assert classify_token("4532-1488-0343-6468") == .None
+    assert classify_token("hello_world_function") == .None
+    assert classify_token("API_KEY=your_api_key_here") == .None
+}
+
+test "Vision OCR JSON maps bottom-left normalized coords to top-left pixels and respects SecretFilter" {
+    let sample_json = "[{\"text\":\"Authorization: Bearer tok_Live9988776655\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[{\"text\":\"Authorization:\",\"x\":0.1,\"y\":0.8,\"w\":0.15,\"h\":0.05},{\"text\":\"Bearer\",\"x\":0.26,\"y\":0.8,\"w\":0.1,\"h\":0.05},{\"text\":\"tok_Live9988776655\",\"x\":0.37,\"y\":0.8,\"w\":0.3,\"h\":0.05}]},{\"text\":\"4532 1488 0343 6464\",\"x\":0.1,\"y\":0.2,\"w\":0.4,\"h\":0.05,\"tokens\":[{\"text\":\"4532\",\"x\":0.1,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"1488\",\"x\":0.2,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"0343\",\"x\":0.3,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"6464\",\"x\":0.4,\"y\":0.2,\"w\":0.08,\"h\":0.05}]}]"
+
+    let lines = parse_ocr_lines(sample_json)
+    let hits = detect_redactions_from_lines(lines, 1000u32, 1000u32)
+    assert hits.len() == 2
+    assert hits[0].kind == .AuthToken
+    assert hits[0].rect.x == 366u32
+    assert hits[0].rect.y == 146u32
+    assert !hits[0].preview.contains("Live9988")
+    assert hits[1].kind == .CreditCard
+    assert hits[1].rect.w > 300u32
+
+    // Disabling credit_cards filters out card while keeping Bearer token
+    let no_cards = SecretFilter { credit_cards: false, ..SecretFilter {} }
+    let filtered = detect_redactions_from_lines_filtered(lines, 1000u32, 1000u32, no_cards)
+    assert filtered.len() == 1
+    assert filtered[0].kind == .AuthToken
+}
+
+test "AppSettings JSON round-trip preserves values, fills missing keys from defaults, and clamps ranges" {
+    let custom = AppSettings {
+        default_redact_style: .Blur,
+        blur_radius: 18u32,
+        pixelate_block: 22u32,
+        auto_redact_on_capture: false,
+        ocr_accurate: false,
+        filter: SecretFilter { emails: false, ip_addresses: false, ..SecretFilter {} },
+        annotation_color_idx: 3u32,
+        stroke_thickness: 7u32,
+        beautify_preset: .Ocean,
+        beautify_padding: 64u32,
+        beautify_radius: 24u32,
+        beautify_shadow: false,
+        high_quality_preview: true,
+        privacy_shield_default: true,
+        hide_after_copy: true,
+        auto_copy_on_save: true,
+        save_dir: .Downloads,
+    }
+    let encoded = custom.to_json()
+    let decoded = AppSettings.from_json_or_default(encoded)
+    assert decoded == custom
+
+    // Partial JSON must NOT zero out missing boolean/radius defaults
+    let partial = AppSettings.from_json_or_default("{\"blur_radius\":999,\"stroke_thickness\":1}")
+    assert partial.blur_radius == 32u32
+    assert partial.stroke_thickness == 2u32
+    assert partial.auto_redact_on_capture == true
+    assert partial.ocr_accurate == true
+    assert partial.beautify_padding == 48u32
+    assert partial.filter.api_keys == true
+
+    // Low blur/pixelate radii are clamped up to safe >=16px minimums
+    let unsafe_low = AppSettings.from_json_or_default("{\"blur_radius\":4,\"pixelate_block\":6}")
+    assert unsafe_low.blur_radius == 16u32
+    assert unsafe_low.pixelate_block == 16u32
+
+    // Corrupt JSON falls back cleanly to defaults
+    assert AppSettings.from_json_or_default("{not valid json") == AppSettings.defaults()
+}
+
+test "solid, pixelate, O(W*H) blur, SDF arrow/badge, incremental stamp, undo/redo, beautify, and clean PNG export" {
+    let base = make_test_image(120u32, 80u32)
+    let doc = Document.new(move base)
+    let box1 = PxRect.new(10u32, 10u32, 32u32, 24u32)
+    doc.set_suggestions([RedactSuggestion { rect: box1, kind: .ApiKey, preview: "API Key (sk-p***)" }])
+    assert doc.active_auto_count() == 1u64
+
+    // Solid redact replaces region uniformly with dark fill (18, 18, 24)
+    let solid_img = render_document(doc, false)
+    let off = (15u64 * 120u64 + 15u64) * 4u64
+    assert solid_img.pixels[off] == 18u8
+    assert solid_img.pixels[off + 1] == 18u8
+    assert solid_img.pixels[off + 2] == 24u8
+
+    // Pixelate makes every pixel inside a 14x14 cell identical
+    doc.redact_style = .Pixelate
+    let pix_img = render_document(doc, false)
+    let p0 = (10u64 * 120u64 + 10u64) * 4u64
+    let p1 = (18u64 * 120u64 + 18u64) * 4u64
+    assert pix_img.pixels[p0] == pix_img.pixels[p1]
+    assert pix_img.pixels[p0 + 1] == pix_img.pixels[p1 + 1]
+
+    // O(W*H) Blur smooths pixels inside box while preserving untouched pixels outside
+    doc.redact_style = .Blur
+    let blur_img = render_document(doc, false)
+    let outside_off = (70u64 * 120u64 + 100u64) * 4u64
+    assert blur_img.pixels[outside_off] == doc.base.pixels[outside_off]
+    assert blur_img.pixels[off + 3] == 255u8
+
+    // Toggle auto-redact off at click point bumps render_gen
+    let gen_before = doc.render_gen
+    assert doc.toggle_auto_at(15u32, 15u32)
+    assert doc.active_auto_count() == 0u64
+    assert doc.render_gen > gen_before
+
+    // Incremental stamp_annotation matches full render_document byte-for-byte
+    let base_before = render_base_layer(doc, false)
+    let arrow = Annotation.Arrow {
+        x0: 15, y0: 20, x1: 95, y1: 60, color: annotation_color(0u32), thickness: 5u32
+    }
+    let badge = Annotation.StepBadge {
+        cx: 60, cy: 40, number: 1u32, color: annotation_color(0u32), radius: 18u32
+    }
+    let stamped_px = clone_pixels(base_before.pixels.view_of())
+    stamp_annotation(mut stamped_px, base_before.w, base_before.h, clone_annotation(arrow), doc.pixelate_block, doc.blur_radius)
+    stamp_annotation(mut stamped_px, base_before.w, base_before.h, clone_annotation(badge), doc.pixelate_block, doc.blur_radius)
+
+    doc.push_annotation(move arrow)
+    doc.push_annotation(move badge)
+    let full_after = render_base_layer(doc, false)
+    assert stamped_px.len() == full_after.pixels.len()
+    for i in 0..stamped_px.len() {
+        assert stamped_px[i] == full_after.pixels[i]
+    }
+
+    // Undo / Redo / Clear
+    assert doc.annotations.len() == 2
+    assert doc.undo()
+    assert doc.annotations.len() == 1
+    assert doc.can_redo()
+    assert doc.redo()
+    assert doc.annotations.len() == 2
+
+    // Beautify framing
+    doc.beautify = BeautifyConfig { enabled: true, preset: .Crimson, padding: 20u32, radius: 10u32, shadow: true }
+    let framed = render_document(doc, false)
+    assert framed.w == 160u32
+    assert framed.h == 120u32
+
+    // Clean PNG export must not contain EXIF or text metadata chunks
+    let png = export_clean_png(doc)?
+    assert png.len() > 64
+    assert !has_png_chunk(png.view_of(), b"tEXt")
+    assert !has_png_chunk(png.view_of(), b"iTXt")
+    assert !has_png_chunk(png.view_of(), b"zTXt")
+    assert !has_png_chunk(png.view_of(), b"eXIf")
+}
+
+test "interactive hit-testing, per-item redact mutation, move/resize, delete, and snapshot undo/redo" {
+    let base = make_test_image(200u32, 160u32)
+    let doc = Document.new(move base)
+
+    let r1 = Annotation.ManualRedact {
+        rect: PxRect.new(20u32, 20u32, 60u32, 40u32),
+        style: .Solid,
+        color: default_solid_redact_color(),
+        blur_radius: 10u32,
+        pixelate_block: 14u32,
+    }
+    let a1 = Annotation.Arrow {
+        x0: 100, y0: 40, x1: 170, y1: 120,
+        color: annotation_color(0u32),
+        thickness: 5u32,
+    }
+    doc.push_annotation(clone_annotation(r1))
+    doc.push_annotation(clone_annotation(a1))
+
+    // Hit-testing selects manual redact and arrow accurately
+    assert doc.hit_test(40, 35, 8.0) == .Some(.Manual { idx: 0u64 })
+    assert doc.hit_test(135, 80, 8.0) == .Some(.Manual { idx: 1u64 })
+    assert doc.hit_test(5, 5, 4.0) == .None
+
+    // Handle hit-test distinguishes corner resize vs body move and arrow endpoints
+    assert doc.hit_test_selection_handle(.Manual { idx: 0u64 }, 80, 60, 8.0) == .Some(.BottomRight)
+    assert doc.hit_test_selection_handle(.Manual { idx: 0u64 }, 45, 35, 8.0) == .Some(.Body)
+    assert doc.hit_test_selection_handle(.Manual { idx: 1u64 }, 170, 120, 8.0) == .Some(.ArrowEnd)
+    assert doc.hit_test_selection_handle(.Manual { idx: 1u64 }, 100, 40, 8.0) == .Some(.ArrowStart)
+
+    // Mutate placed redact from Solid dark -> Solid Sky color, verify rendered pixel changes
+    let sky = annotation_color(5u32)
+    let moved = transform_annotation(clone_annotation(r1), .Body, 10, 5, 200u32, 160u32)
+    let updated = match move moved {
+        .ManualRedact { rect, .. } => Annotation.ManualRedact {
+            rect,
+            style: .Solid,
+            color: sky,
+            blur_radius: 14u32,
+            pixelate_block: 16u32,
+        }
+        other => move other
+    }
+    assert doc.update_annotation(0u64, clone_annotation(updated))
+    let img1 = render_document(doc, false)
+    let off = (35u64 * 200u64 + 45u64) * 4u64
+    assert img1.pixels[off] == sky.r && img1.pixels[off + 1] == sky.g && img1.pixels[off + 2] == sky.b
+
+    // Crop & Beautify are included in Undo/Redo snapshots!
+    doc.set_crop(PxRect.new(10u32, 10u32, 100u32, 80u32))
+    assert doc.crop is .Some(_)
+    assert doc.undo()
+    assert doc.crop is .None
+    doc.toggle_beautify()
+    assert doc.beautify.enabled == true
+    assert doc.undo()
+    assert doc.beautify.enabled == false
+
+    // Z-order bring_forward / send_backward & Duplicate
+    assert doc.bring_forward(0u64) == .Some(1u64)
+    assert doc.send_backward(1u64) == .Some(0u64)
+    assert doc.duplicate_selection(.Manual { idx: 0u64 }) == .Some(.Manual { idx: 2u64 })
+    assert doc.annotations.len() == 3u64
+    assert doc.undo()
+    assert doc.annotations.len() == 2u64
+
+    // Delete first annotation and undo brings it right back!
+    assert doc.delete_selection(.Manual { idx: 0u64 })
+    assert doc.annotations.len() == 1u64
+    assert doc.undo()
+    assert doc.annotations.len() == 2u64
+}
+
+test "IBAN Mod-97 rejects bogus codes, detects EU spaced IBAN, Amex 4-6-5, multi-prefix tokens, and push_annotation bumps render_gen" {
+    // Valid Turkish & German IBANs pass Mod-97
+    assert classify_token("TR330006100519786457841326") == .Some(.Iban)
+    assert classify_token("DE89370400440532013000") == .Some(.Iban)
+    // Bogus checksums MUST be rejected
+    assert classify_token("TR330006100519786457841327") == .None
+    assert classify_token("DE12345678901234567890") == .None
+
+    // Multi-prefix key stripping (`foo:bar:sk-proj-...`)
+    assert classify_token("foo:bar:sk-proj-abc123def456ghi789jkl012") == .Some(.ApiKey)
+
+    // Space-separated German IBAN + Amex 4-6-5 card in OCR line
+    let ocr_json = "[{\"text\":\"DE89 3704 0044 0532 0130 00\",\"x\":0.1,\"y\":0.7,\"w\":0.5,\"h\":0.05,\"tokens\":[{\"text\":\"DE89\",\"x\":0.1,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"3704\",\"x\":0.19,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0044\",\"x\":0.28,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0532\",\"x\":0.37,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0130\",\"x\":0.46,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"00\",\"x\":0.55,\"y\":0.7,\"w\":0.04,\"h\":0.05}]},{\"text\":\"3782 822463 10005\",\"x\":0.1,\"y\":0.3,\"w\":0.4,\"h\":0.05,\"tokens\":[{\"text\":\"3782\",\"x\":0.1,\"y\":0.3,\"w\":0.08,\"h\":0.05},{\"text\":\"822463\",\"x\":0.19,\"y\":0.3,\"w\":0.12,\"h\":0.05},{\"text\":\"10005\",\"x\":0.32,\"y\":0.3,\"w\":0.1,\"h\":0.05}]}]"
+    let lines = parse_ocr_lines(ocr_json)
+    let hits = detect_redactions_from_lines(lines, 1000u32, 1000u32)
+    assert hits.len() == 2u64
+    assert hits[0].kind == .Iban
+    assert hits[1].kind == .CreditCard
+
+    // push_annotation strictly increments render_gen
+    let doc = Document.new(make_test_image(64u32, 64u32))
+    let g0 = doc.render_gen
+    doc.push_annotation(.RectOutline {
+        rect: PxRect.new(4u32, 4u32, 20u32, 20u32),
+        color: annotation_color(0u32),
+        thickness: 3u32,
+    })
+    assert doc.render_gen > g0
+
+    // No-op update_auto_item does not push undo snapshot
+    doc.set_suggestions([RedactSuggestion {
+        rect: PxRect.new(10u32, 10u32, 20u32, 12u32),
+        kind: .ApiKey,
+        preview: "API Key",
+    }])
+    let u0 = doc.undo_stack.len()
+    let same = clone_auto_item(doc.auto_redacts[0])
+    assert !doc.update_auto_item(0u64, move same)
+    assert doc.undo_stack.len() == u0
+}
+
+test "AppSettings quick-access, beautify_aspect, and ScreenRect JSON round-trip and clamping" {
+    let custom = AppSettings {
+        quick_access_enabled: false,
+        quick_access_timeout_s: 15u32,
+        beautify_aspect: .Ratio16x9,
+        last_capture_rect: .Some(ScreenRect { x: -120, y: 40, w: 640u32, h: 480u32 }),
+        ..AppSettings.defaults()
+    }
+    let decoded = AppSettings.from_json_or_default(custom.to_json())
+    assert decoded == custom
+
+    // Clamps quick_access_timeout_s to 0..=60 and fills missing M1 defaults cleanly
+    let clamped = AppSettings.from_json_or_default("{\"quick_access_timeout_s\":999}")
+    assert clamped.quick_access_timeout_s == 60u32
+    assert clamped.quick_access_enabled == true
+    assert clamped.beautify_aspect == .Auto
+    assert clamped.last_capture_rect == .None
+}
+
+test "extract_ocr_plain_text sorts top-to-bottom, groups visual rows left-to-right, and converts Vision crop coords" {
+    // Vision bottom-left coords: top row has larger y (0.85), bottom row has smaller y (0.15)
+    let json = "[{\"text\":\"World\",\"x\":0.45,\"y\":0.848,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"Bottom\",\"x\":0.1,\"y\":0.15,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"Hello\",\"x\":0.1,\"y\":0.85,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"   \",\"x\":0.7,\"y\":0.5,\"w\":0.1,\"h\":0.05,\"tokens\":[]}]"
+    let lines = parse_ocr_lines(json)
+
+    // Full image text: visual row 1 ("Hello World") then row 2 ("Bottom")
+    let full = extract_ocr_plain_text(lines.view_of(), .None, 1000u32, 1000u32)
+    assert full == "Hello World\nBottom"
+
+    // Top-left crop covering only top half (y: 0..400 in top-left pixels -> Vision y > 0.6)
+    let top_crop = PxRect.new(0u32, 0u32, 1000u32, 400u32)
+    let cropped_top = extract_ocr_plain_text(lines.view_of(), .Some(top_crop), 1000u32, 1000u32)
+    assert cropped_top == "Hello World"
+
+    // Top-left crop covering only bottom half (y: 600..1000)
+    let bot_crop = PxRect.new(0u32, 600u32, 1000u32, 400u32)
+    let cropped_bot = extract_ocr_plain_text(lines.view_of(), .Some(bot_crop), 1000u32, 1000u32)
+    assert cropped_bot == "Bottom"
+}
+
+test "Beautify aspect presets, >12288px stitch safety cap, custom cover background, and fallback on undo" {
+    let (cw16, ch16, ox16, oy16) = compute_beautify_canvas_size(1000u32, 1000u32, 48u32, .Ratio16x9)
+    assert cw16 >= 1096u32 && ch16 >= 1096u32
+    assert cw16 > ch16
+    assert ox16 == (cw16 - 1000u32) / 2u32
+    assert oy16 == (ch16 - 1000u32) / 2u32
+
+    let (cw43, ch43, _, _) = compute_beautify_canvas_size(400u32, 800u32, 20u32, .Ratio4x3)
+    assert cw43 * 3u32 >= ch43 * 4u32 - 4u32
+
+    let (cw11, ch11, ox11, oy11) = compute_beautify_canvas_size(600u32, 300u32, 20u32, .Ratio1x1)
+    assert cw11 == ch11 && cw11 == 640u32
+    assert ox11 == 20u32 && oy11 == 170u32
+
+    // 16000px tall stitched image must stay <= 16384 and never underflow off_x / off_y
+    let (scw, sch, sox, soy) = compute_beautify_canvas_size(1000u32, 16000u32, 48u32, .Ratio16x9)
+    assert scw <= 16384u32 && sch <= 16384u32
+    assert scw >= 1000u32 && sch >= 16000u32
+    assert sox == (scw - 1000u32) / 2u32
+    assert soy == (sch - 16000u32) / 2u32
+
+    // Custom background cover-fill & gradient fallback when bg_mode == .CustomImage with empty bg
+    let fg = make_test_image(60u32, 40u32)
+    let bg_px: Vec<u8> = Vec.with_capacity_u8(80u64 * 40u64 * 4u64)
+    for _i in 0..(80u64 * 40u64) {
+        bg_px.push(30u8)
+        bg_px.push(140u8)
+        bg_px.push(220u8)
+        bg_px.push(255u8)
+    }
+    let bg_img = image.Image { w: 80u32, h: 40u32, pixels: bg_px }
+    let doc = Document.new(move fg)
+    doc.set_beautify_aspect(.Ratio16x9, true)
+    doc.set_beautify_bg(move bg_img)
+    let rendered_bg = render_document(doc, false)
+    // Corner pixel at (2, 2) comes from custom blue background (30, 140, 220)
+    let corner_off = (2u64 * rendered_bg.w.to_u64() + 2u64) * 4u64
+    assert rendered_bg.pixels[corner_off] == 30u8
+    assert rendered_bg.pixels[corner_off + 1] == 140u8
+    assert rendered_bg.pixels[corner_off + 2] == 220u8
+
+    // If bg_mode is CustomImage but beautify_bg is None (e.g. session restore / undo), fallback cleanly to Gradient
+    let cfg_fallback = BeautifyConfig {
+        enabled: true,
+        preset: .Midnight,
+        padding: 20u32,
+        radius: 8u32,
+        shadow: false,
+        aspect: .Ratio1x1,
+        bg_mode: .CustomImage,
+    }
+    let fb_img = apply_beautify_with_bg(make_test_image(40u32, 40u32), cfg_fallback, .None)
+    assert fb_img.w == 80u32 && fb_img.h == 80u32
+    assert fb_img.pixels[0] == 18u8 && fb_img.pixels[1] == 24u8 && fb_img.pixels[2] == 46u8
+
+    doc.clear_beautify_bg()
+    assert doc.beautify_bg is .None && doc.beautify.bg_mode == .Gradient
+    assert doc.undo()
+    assert doc.beautify.bg_mode == .CustomImage
+    let after_undo = render_document(doc, false)
+    assert after_undo.w > 60u32 && after_undo.h > 40u32
+}
+
+test "Spotlight brightness preservation and Freehand smooth rendering, hit-test, and uniform transform clamping" {
+    let base = make_test_image(120u32, 100u32)
+    let orig_px = clone_pixels(base.pixels.view_of())
+    let doc = Document.new(move base)
+
+    let spot_rect = PxRect.new(30u32, 25u32, 50u32, 40u32)
+    let spot = Annotation.Spotlight { rect: spot_rect, dim_opacity: 180u8 }
+    let pts: Vec<StrokePt> = [
+        StrokePt { x: 10, y: 15 },
+        StrokePt { x: 35, y: 20 },
+        StrokePt { x: 60, y: 45 },
+        StrokePt { x: 90, y: 35 },
+    ]
+    let stroke = Annotation.Freehand {
+        points: pts,
+        color: annotation_color(3u32),
+        thickness: 5u32,
+    }
+
+    doc.push_annotation(move spot)
+    let out_spot = render_document(doc, false)
+    // Interior of spotlight (50, 45) must remain 100% identical to original pixels
+    let in_off = (45u64 * 120u64 + 50u64) * 4u64
+    assert out_spot.pixels[in_off] == orig_px[in_off]
+    assert out_spot.pixels[in_off + 1] == orig_px[in_off + 1]
+    assert out_spot.pixels[in_off + 2] == orig_px[in_off + 2]
+    // Exterior of spotlight (5, 5) must be dimmed
+    let out_off = (5u64 * 120u64 + 5u64) * 4u64
+    assert out_spot.pixels[out_off] <= orig_px[out_off]
+    assert out_spot.pixels[out_off + 1] <= orig_px[out_off + 1]
+    assert out_spot.pixels[out_off + 2] <= orig_px[out_off + 2]
+
+    // Freehand draw + hit-test + uniform clamped move (must preserve relative shape at edge)
+    doc.push_annotation(clone_annotation(stroke))
+    assert doc.hit_test(35, 20, 6.0) == .Some(.Manual { idx: 1u64 })
+    assert doc.hit_test_selection_handle(.Manual { idx: 1u64 }, 60, 45, 8.0) == .Some(.Body)
+
+    let out_both = render_document(doc, false)
+    let em = annotation_color(3u32)
+    // Start endpoint (10, 15) and Bezier curve midpoint (35, 23) both match stroke color
+    let end_off = (15u64 * 120u64 + 10u64) * 4u64
+    assert out_both.pixels[end_off] == em.r
+    assert out_both.pixels[end_off + 1] == em.g
+    assert out_both.pixels[end_off + 2] == em.b
+    let stroke_off = (23u64 * 120u64 + 35u64) * 4u64
+    assert out_both.pixels[stroke_off] == em.r
+    assert out_both.pixels[stroke_off + 1] == em.g
+    assert out_both.pixels[stroke_off + 2] == em.b
+
+    // Duplicate Spotlight & Freehand + undo
+    assert doc.duplicate_selection(.Manual { idx: 0u64 }) == .Some(.Manual { idx: 2u64 })
+    assert doc.duplicate_selection(.Manual { idx: 1u64 }) == .Some(.Manual { idx: 3u64 })
+    assert doc.annotations.len() == 4u64
+    assert doc.undo()
+    assert doc.annotations.len() == 3u64
+
+    // Pushing right by +100px must clamp max_x (90) to 119 -> cdx = 29 across ALL points!
+    let moved = transform_annotation(move stroke, .Body, 100, -50, 120u32, 100u32)
+    match moved {
+        .Freehand { points: mp, .. } => {
+            assert mp[0].x == 10 + 29 && mp[0].y == 0
+            assert mp[3].x == 119 && mp[3].y == 20
+            assert mp[2].x - mp[0].x == 50
+            assert mp[2].y - mp[0].y == 30
+        }
+        _ => assert false
+    }
+}
+
+test "Multi-Spotlight union cutout preserves all bright cutouts and dims outside only once" {
+    let base = make_test_image(120u32, 100u32)
+    let orig_px = clone_pixels(base.pixels.view_of())
+    let doc = Document.new(move base)
+
+    doc.push_annotation(.Spotlight { rect: PxRect.new(10u32, 15u32, 30u32, 30u32), dim_opacity: 140u8 })
+    doc.push_annotation(.Spotlight { rect: PxRect.new(30u32, 30u32, 40u32, 35u32), dim_opacity: 180u8 })
+    doc.push_annotation(.Spotlight { rect: PxRect.new(85u32, 60u32, 25u32, 25u32), dim_opacity: 120u8 })
+
+    let rendered = render_document(doc, false)
+
+    // Cutout 1 center (20, 25), overlapping center (35, 38), cutout 2 center (55, 50), disjoint cutout 3 center (97, 72)
+    // MUST ALL remain 100% unchanged original pixel RGB
+    let c1 = (25u64 * 120u64 + 20u64) * 4u64
+    assert rendered.pixels[c1] == orig_px[c1]
+    assert rendered.pixels[c1 + 1] == orig_px[c1 + 1]
+    assert rendered.pixels[c1 + 2] == orig_px[c1 + 2]
+
+    let c_ov = (38u64 * 120u64 + 35u64) * 4u64
+    assert rendered.pixels[c_ov] == orig_px[c_ov]
+    assert rendered.pixels[c_ov + 1] == orig_px[c_ov + 1]
+    assert rendered.pixels[c_ov + 2] == orig_px[c_ov + 2]
+
+    let c2 = (50u64 * 120u64 + 55u64) * 4u64
+    assert rendered.pixels[c2] == orig_px[c2]
+    assert rendered.pixels[c2 + 1] == orig_px[c2 + 1]
+    assert rendered.pixels[c2 + 2] == orig_px[c2 + 2]
+
+    let c3 = (72u64 * 120u64 + 97u64) * 4u64
+    assert rendered.pixels[c3] == orig_px[c3]
+    assert rendered.pixels[c3 + 1] == orig_px[c3 + 1]
+    assert rendered.pixels[c3 + 2] == orig_px[c3 + 2]
+
+    // Outside pixel (5, 5) must be dimmed ONCE with max_dim = 180 (inv = 75), NOT double-dimmed!
+    let out_off = (5u64 * 120u64 + 5u64) * 4u64
+    let inv: u64 = 255u64 - 180u64
+    let exp_r = ((orig_px[out_off].to_u64() * inv + 127u64) / 255u64).to_u8()
+    let exp_g = ((orig_px[out_off + 1].to_u64() * inv + 127u64) / 255u64).to_u8()
+    let exp_b = ((orig_px[out_off + 2].to_u64() * inv + 127u64) / 255u64).to_u8()
+    assert rendered.pixels[out_off] == exp_r
+    assert rendered.pixels[out_off + 1] == exp_g
+    assert rendered.pixels[out_off + 2] == exp_b
+
+    // Skipping spotlight 2 dims its region while preserving spotlight 0 & 1
+    let skipped = render_base_layer_skip(doc, false, .Some(.Manual { idx: 2u64 }))
+    assert skipped.pixels[c1] == orig_px[c1]
+    assert skipped.pixels[c3] == ((orig_px[c3].to_u64() * inv + 127u64) / 255u64).to_u8()
+}
+
+priv fn make_scroll_document(w: u32, h: u32, header_h: u32, footer_h: u32) -> image.Image {
+    let px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0..h {
+        for x in 0..w {
+            if y < header_h {
+                // Non-uniform patterned sticky header
+                let stripe = if (x / 6u32) % 2u32 == 0u32 { 210u8 } else { 40u8 }
+                px.push(stripe)
+                px.push(60u8)
+                px.push(180u8)
+                px.push(255u8)
+            } else if y >= h - footer_h {
+                // Non-uniform patterned sticky footer
+                let fstripe = if (x / 5u32) % 2u32 == 0u32 { 190u8 } else { 30u8 }
+                px.push(50u8)
+                px.push(fstripe)
+                px.push(90u8)
+                px.push(255u8)
+            } else {
+                // Unique varied scrolling body per row (non-periodic even past 16000 rows)
+                let hi = (y >> 8) * 37u32 + (y >> 11) * 73u32
+                let r = (((y * 17u32 + x * 7u32 + hi) ^ (y * 3u32)) % 256u32).to_u8()
+                let g = (((y * 29u32 + x * 11u32 + hi * 3u32) ^ (x * 5u32)) % 256u32).to_u8()
+                let b = (((y * 43u32 + x * 13u32 + hi * 7u32)) % 256u32).to_u8()
+                px.push(r)
+                px.push(g)
+                px.push(b)
+                px.push(255u8)
+            }
+        }
+    }
+    image.Image { w, h, pixels: px }
+}
+
+priv fn slice_scroll_viewport(
+    full: image.Image,
+    scroll_y: u32,
+    frame_h: u32,
+    header_h: u32,
+    footer_h: u32,
+) -> image.Image {
+    let px: Vec<u8> = Vec.with_capacity_u8(full.w.to_u64() * frame_h.to_u64() * 4u64)
+    let row_bytes = full.w.to_u64() * 4u64
+    let view = full.pixels.view_of()
+    for y in 0..frame_h {
+        let src_y = if y < header_h {
+            y
+        } else if y >= frame_h - footer_h {
+            full.h - (frame_h - y)
+        } else {
+            scroll_y + y
+        }
+        let off = src_y.to_u64() * row_bytes
+        px.push_bytes(view[off..(off + row_bytes)])
+    }
+    image.Image { w: full.w, h: frame_h, pixels: px }
+}
+
+test "StitchState handles multi-frame overlap, sticky header/footer, uniform margin safety, duplicate, no-match, and limits" {
+    let w: u32 = 80u32
+    let frame_h: u32 = 120u32
+    let hdr: u32 = 16u32
+    let ftr: u32 = 12u32
+    let doc_h: u32 = 240u32
+    let full = make_scroll_document(w, doc_h, hdr, ftr)
+
+    let f0 = slice_scroll_viewport(full, 0u32, frame_h, hdr, ftr)
+    let f1 = slice_scroll_viewport(full, 40u32, frame_h, hdr, ftr)
+    let f2 = slice_scroll_viewport(full, 85u32, frame_h, hdr, ftr)
+    let dup = slice_scroll_viewport(full, 85u32, frame_h, hdr, ftr)
+
+    let st = StitchState.new()
+    assert st.push_frame(f0) == .Added { delta_rows: 120u32, total_h: 120u32 }
+    // Duplicate frame detection
+    assert st.push_frame(clone_image_copy(f0)) == .Duplicate
+
+    // Unrelated frame returns .NoMatch without corrupting state
+    let bogus = make_test_image(w, frame_h)
+    assert st.push_frame(bogus) == .NoMatch
+    assert st.frames_stitched == 1u32
+
+    // Frame 1 detects sticky header + footer and stitches delta_rows = 40
+    assert st.push_frame(f1) == .Added { delta_rows: 40u32, total_h: 160u32 }
+    assert st.header_h == hdr
+    assert st.footer_h == ftr
+
+    // Duplicate of f1
+    assert st.push_frame(slice_scroll_viewport(full, 40u32, frame_h, hdr, ftr)) == .Duplicate
+
+    // Frame 2 stitches delta_rows = 45
+    assert st.push_frame(f2) == .Added { delta_rows: 45u32, total_h: 205u32 }
+    assert st.push_frame(dup) == .Duplicate
+
+    let stitched = st.finalize()
+    assert stitched.w == w
+    assert stitched.h == 205u32
+    // Verify stitched header, scrolled body, and bottom footer match full source document
+    let row_bytes = w.to_u64() * 4u64
+    for y in 0..193u32 {
+        let a_off = y.to_u64() * row_bytes + 20u64 * 4u64
+        assert stitched.pixels[a_off] == full.pixels[a_off]
+        assert stitched.pixels[a_off + 1] == full.pixels[a_off + 1]
+        assert stitched.pixels[a_off + 2] == full.pixels[a_off + 2]
+    }
+    // Bottom footer row matches full document's last row
+    let st_last = (stitched.h - 1u32).to_u64() * row_bytes + 10u64 * 4u64
+    let full_last = (full.h - 1u32).to_u64() * row_bytes + 10u64 * 4u64
+    assert stitched.pixels[st_last] == full.pixels[full_last]
+
+    // Uniform solid top margin must NOT be misclassified as sticky header
+    let margin_full = make_scroll_document(w, 200u32, 0u32, 0u32)
+    // Paint top 30 rows of viewport solid white in two scrolled frames
+    let mf0 = slice_scroll_viewport(margin_full, 0u32, 100u32, 0u32, 0u32)
+    let mf1 = slice_scroll_viewport(margin_full, 30u32, 100u32, 0u32, 0u32)
+    for y in 0..24u32 {
+        let roff = y.to_u64() * row_bytes
+        for x in 0..w {
+            let off = roff + x.to_u64() * 4u64
+            mf0.pixels[off] = 250u8
+            mf0.pixels[off + 1] = 250u8
+            mf0.pixels[off + 2] = 250u8
+            mf1.pixels[off] = 250u8
+            mf1.pixels[off + 1] = 250u8
+            mf1.pixels[off + 2] = 250u8
+        }
+    }
+    let st_margin = StitchState.new()
+    let _ = st_margin.push_frame(mf0)
+    let _ = st_margin.push_frame(mf1)
+    assert st_margin.header_h == 0u32
+    assert st_margin.footer_h == 0u32
+
+    // MAX_STITCH_FRAMES limit test (30 frames -> 31st returns .LimitReached)
+    let tall_doc = make_scroll_document(32u32, 1000u32, 0u32, 0u32)
+    let st_lim = StitchState.new()
+    for fi in 0..MAX_STITCH_FRAMES {
+        let fr = slice_scroll_viewport(tall_doc, fi * 12u32, 60u32, 0u32, 0u32)
+        let res = st_lim.push_frame(fr)
+        assert res is .Added { .. }
+    }
+    let extra = slice_scroll_viewport(tall_doc, MAX_STITCH_FRAMES * 12u32, 60u32, 0u32, 0u32)
+    assert st_lim.push_frame(extra) == .LimitReached
+
+    // MAX_STITCH_HEIGHT limit test (16000px cap clamps appended rows and returns .LimitReached)
+    let h_doc = make_scroll_document(16u32, 18000u32, 0u32, 0u32)
+    let st_h = StitchState.new()
+    assert st_h.push_frame(slice_scroll_viewport(h_doc, 0u32, 8000u32, 0u32, 0u32)) == .Added { delta_rows: 8000u32, total_h: 8000u32 }
+    assert st_h.push_frame(slice_scroll_viewport(h_doc, 4500u32, 8000u32, 0u32, 0u32)) == .Added { delta_rows: 4500u32, total_h: 12500u32 }
+    assert st_h.push_frame(slice_scroll_viewport(h_doc, 9000u32, 8000u32, 0u32, 0u32)) == .LimitReached
+    let final_h = st_h.finalize()
+    assert final_h.h == MAX_STITCH_HEIGHT
+}
+
+priv fn clone_image_copy(img: image.Image) -> image.Image {
+    image.Image { w: img.w, h: img.h, pixels: clone_pixels(img.pixels.view_of()) }
+}
+
+test "global hotkey presets cycle, format labels, and round-trip JSON with forward-compatible defaults" {
+    assert HotkeyPreset.CmdOptShift4.next() == .CmdShift2
+    assert HotkeyPreset.CmdShift2.next() == .CtrlShift4
+    assert HotkeyPreset.CtrlShift4.next() == .Disabled
+    assert HotkeyPreset.Disabled.next() == .CmdOptShift4
+
+    assert FullHotkeyPreset.Disabled.next() == .CmdOptShift3
+    assert FullHotkeyPreset.CmdOptShift3.next() == .CmdShiftF
+    assert FullHotkeyPreset.CmdShiftF.next() == .CtrlShift3
+    assert FullHotkeyPreset.CtrlShift3.next() == .Disabled
+
+    assert PrevHotkeyPreset.Disabled.next() == .CmdOptShiftR
+    assert PrevHotkeyPreset.CmdOptShiftR.next() == .CtrlShiftR
+    assert PrevHotkeyPreset.CtrlShiftR.next() == .Disabled
+
+    assert ScrollHotkeyPreset.Disabled.next() == .CmdOptShiftL
+    assert ScrollHotkeyPreset.CmdOptShiftL.next() == .CtrlShiftL
+    assert ScrollHotkeyPreset.CtrlShiftL.next() == .Disabled
+
+    let s = AppSettings {
+        hotkey_preset: .CtrlShift4,
+        hotkey_fullscreen: .CmdShiftF,
+        hotkey_prev_area: .CmdOptShiftR,
+        hotkey_scrolling: .CtrlShiftL,
+        ..AppSettings.defaults()
+    }
+    let dec = AppSettings.from_json_or_default(s.to_json())
+    assert dec.hotkey_preset == .CtrlShift4
+    assert dec.hotkey_fullscreen == .CmdShiftF
+    assert dec.hotkey_prev_area == .CmdOptShiftR
+    assert dec.hotkey_scrolling == .CtrlShiftL
+
+    // Old settings.json without the new hotkey keys must default them safely to Disabled
+    let old = AppSettings.from_json_or_default("{\"hotkey_preset\":\"CmdShift2\"}")
+    assert old.hotkey_preset == .CmdShift2
+    assert old.hotkey_fullscreen == .Disabled
+    assert old.hotkey_prev_area == .Disabled
+    assert old.hotkey_scrolling == .Disabled
+}
+
+test "phone, home path, IBAN edge cases, apply_blur 1x1 safety, apply_highlight, MAX_UNDO_STEPS, and clear_annotations" {
+    // False positives that MUST be rejected
+    assert classify_token("2026-12-27") == .None
+    assert classify_token("1234567890") == .None
+    assert classify_token("/var/log/system.log") == .None
+    assert classify_token("/Users/a") == .None
+    assert classify_token("TR33000610051978645784132") == .None   // 25 chars
+    assert classify_token("TR3300061005197864578413260") == .None // 27 chars
+    assert classify_token("TR33000610051978645784132A") == .None  // non-digit
+
+    // Valid edge cases
+    assert classify_token("/home/dev/.env") == .Some(.LocalPath)
+    assert classify_token("0532-123-45-67") == .Some(.Phone)
+
+    // 1x1 image blur must not panic or underflow
+    let tiny_doc = Document.new(image.Image { w: 1u32, h: 1u32, pixels: [100u8, 120u8, 140u8, 255u8] })
+    tiny_doc.redact_style = .Blur
+    tiny_doc.blur_radius = 24u32
+    tiny_doc.push_annotation(.ManualRedact {
+        rect: PxRect.new(0u32, 0u32, 1u32, 1u32),
+        style: .Blur,
+        color: default_solid_redact_color(),
+        blur_radius: 24u32,
+        pixelate_block: 16u32,
+    })
+    let tiny_out = render_document(tiny_doc, false)
+    assert tiny_out.w == 1u32 && tiny_out.h == 1u32 && tiny_out.pixels[3] == 255u8
+
+    // Highlight tints pixels while keeping underlying alpha opaque
+    let hl_doc = Document.new(image.Image { w: 32u32, h: 32u32, pixels: Vec.filled<u8>(32u64 * 32u64 * 4u64, 255u8) })
+    hl_doc.push_annotation(.Highlight {
+        rect: PxRect.new(4u32, 4u32, 20u32, 12u32),
+        color: RgbaColor.rgb(250u8, 204u8, 21u8),
+        opacity: 120u8,
+    })
+    let hl_out = render_document(hl_doc, false)
+    let h_off = (8u64 * 32u64 + 10u64) * 4u64
+    assert hl_out.pixels[h_off] > hl_out.pixels[h_off + 2]
+    assert hl_out.pixels[h_off + 3] == 255u8
+
+    // reset_crop is a no-op when empty, returns true when crop exists
+    assert !hl_doc.reset_crop()
+    hl_doc.set_crop(PxRect.new(2u32, 2u32, 20u32, 20u32))
+    assert hl_doc.reset_crop()
+    assert hl_doc.crop is .None
+
+    // MAX_UNDO_STEPS caps stack at 40 and clear_annotations resets next_step to 1
+    let step_doc = Document.new(make_test_image(40u32, 40u32))
+    for i in 0..45u32 {
+        step_doc.push_annotation(.StepBadge {
+            cx: 10, cy: 10, number: i + 1u32, color: annotation_color(0u32), radius: 8u32
+        })
+    }
+    assert step_doc.undo_stack.len() == MAX_UNDO_STEPS
+    let g_before = step_doc.render_gen
+    assert step_doc.clear_annotations()
+    assert step_doc.next_step == 1u32
+    assert step_doc.render_gen > g_before
+}

@@ -1,0 +1,403 @@
+/// Parses Apple Vision OCR JSON output and converts matched secret tokens into pixel rects.
+namespace spattershot.core
+
+@derive(std.Json, Show)
+pub struct OcrToken {
+    pub text: str
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+@derive(std.Json, Show)
+pub struct OcrLine {
+    pub text: str
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub tokens: Vec<OcrToken>
+}
+
+@derive(Eq, Show)
+pub struct RedactSuggestion {
+    pub rect: PxRect
+    pub kind: SecretKind
+    pub preview: str
+}
+
+priv fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Converts Apple Vision normalized bottom-left `[0..1]` rect to top-left pixel rect with padding.
+pub fn vision_norm_to_px(nx: f64, ny: f64, nw: f64, nh: f64, img_w: u32, img_h: u32, pad_px: u32) -> PxRect {
+    if img_w == 0u32 || img_h == 0u32 {
+        return PxRect.new(0u32, 0u32, 0u32, 0u32)
+    }
+    let wf = img_w.to_f64()
+    let hf = img_h.to_f64()
+    let x0 = clamp_f64(nx, 0.0, 1.0) * wf
+    let y0 = clamp_f64(1.0 - ny - nh, 0.0, 1.0) * hf
+    let rw = clamp_f64(nw, 0.0, 1.0) * wf
+    let rh = clamp_f64(nh, 0.0, 1.0) * hf
+    let rx = (x0 + 0.5).to_u32()
+    let ry = (y0 + 0.5).to_u32()
+    let cw = if rw < 1.0 { 1u32 } else { (rw + 0.5).to_u32() }
+    let ch = if rh < 1.0 { 1u32 } else { (rh + 0.5).to_u32() }
+    let base = PxRect {
+        x: if rx > img_w { img_w } else { rx },
+        y: if ry > img_h { img_h } else { ry },
+        w: if rx + cw > img_w { img_w - rx } else { cw },
+        h: if ry + ch > img_h { img_h - ry } else { ch },
+    }
+    base.expand(pad_px, img_w, img_h)
+}
+
+/// Builds a masked label such as `API Key (sk-p***)` so raw secrets are never shown in UI logs.
+pub fn redact_preview(kind: SecretKind, raw: str) -> str {
+    let s = strip_ocr_wrappers(raw)
+    if s.len() <= 4 {
+        return "${kind.label()} (***)"
+    }
+    let head = std.bytes.Bytes.with_capacity(4)
+    for i in 0..4 {
+        let b = s.byte(i)
+        if b >= 32u8 && b <= 126u8 {
+            head.push_byte(b)
+        }
+    }
+    let prefix = try { std.text.from_utf8_slice(head.view_of())? } catch { std.Malformed { .. } => "****" }
+    "${kind.label()} (${prefix}***)"
+}
+
+/// Parses raw Vision OCR JSON into reusable `OcrLine` records for instant category re-filtering.
+pub fn parse_ocr_lines(json_text: str) -> Vec<OcrLine> {
+    try { std.json.decode<Vec<OcrLine>>(json_text)? } catch {
+        std.json.Bad { .. } => []
+    }
+}
+
+/// Decodes Vision JSON and extracts pixel redaction suggestions using all categories.
+pub fn detect_redactions_from_ocr_json(json_text: str, img_w: u32, img_h: u32) -> Vec<RedactSuggestion> {
+    let lines = parse_ocr_lines(json_text)
+    detect_redactions_from_lines_filtered(lines, img_w, img_h, SecretFilter {})
+}
+
+pub fn detect_redactions_from_lines(lines: Vec<OcrLine>, img_w: u32, img_h: u32) -> Vec<RedactSuggestion> {
+    detect_redactions_from_lines_filtered(lines, img_w, img_h, SecretFilter {})
+}
+
+pub fn detect_redactions_from_lines_filtered(
+    lines: Vec<OcrLine>,
+    img_w: u32,
+    img_h: u32,
+    filter: SecretFilter,
+) -> Vec<RedactSuggestion> {
+    let out: Vec<RedactSuggestion> = []
+    // DPI-aware padding: 4px on 1x (<=1050px), ~8-10px on 2x Retina screenshots so glyph edges never peek out
+    let pad: u32 = (4.0 * resolution_scale(img_w, img_h) + 0.5).to_u32()
+
+    for li in 0..lines.len() {
+        let line = lines[li]
+        let toks = line.tokens
+        let i: u64 = 0
+        while i < toks.len() {
+            let t = toks[i]
+
+            // Case 1: 4 space-separated 4-digit credit card groups (`4532 1488 0343 6467`)
+            if i + 3 < toks.len() {
+                let joined = "${toks[i].text} ${toks[i + 1].text} ${toks[i + 2].text} ${toks[i + 3].text}"
+                if is_luhn_card(joined) {
+                    if filter.allows(.CreditCard) {
+                        let r0 = vision_norm_to_px(toks[i].x, toks[i].y, toks[i].w, toks[i].h, img_w, img_h, pad)
+                        let r1 = vision_norm_to_px(toks[i + 1].x, toks[i + 1].y, toks[i + 1].w, toks[i + 1].h, img_w, img_h, pad)
+                        let r2 = vision_norm_to_px(toks[i + 2].x, toks[i + 2].y, toks[i + 2].w, toks[i + 2].h, img_w, img_h, pad)
+                        let r3 = vision_norm_to_px(toks[i + 3].x, toks[i + 3].y, toks[i + 3].w, toks[i + 3].h, img_w, img_h, pad)
+                        let merged = r0.union(r1).union(r2).union(r3)
+                        out.push(RedactSuggestion {
+                            rect: merged,
+                            kind: .CreditCard,
+                            preview: redact_preview(.CreditCard, joined),
+                        })
+                    }
+                    i += 4
+                    continue
+                }
+            }
+
+            // Case 1a: 3-group Amex 4-6-5 credit card (`3782 822463 10005`)
+            if i + 2 < toks.len() && toks[i].text.len() == 4 && toks[i + 1].text.len() == 6 && toks[i + 2].text.len() == 5 {
+                let joined_amex = "${toks[i].text} ${toks[i + 1].text} ${toks[i + 2].text}"
+                if is_luhn_card(joined_amex) {
+                    if filter.allows(.CreditCard) {
+                        let r0 = vision_norm_to_px(toks[i].x, toks[i].y, toks[i].w, toks[i].h, img_w, img_h, pad)
+                        let r1 = vision_norm_to_px(toks[i + 1].x, toks[i + 1].y, toks[i + 1].w, toks[i + 1].h, img_w, img_h, pad)
+                        let r2 = vision_norm_to_px(toks[i + 2].x, toks[i + 2].y, toks[i + 2].w, toks[i + 2].h, img_w, img_h, pad)
+                        out.push(RedactSuggestion {
+                            rect: r0.union(r1).union(r2),
+                            kind: .CreditCard,
+                            preview: redact_preview(.CreditCard, joined_amex),
+                        })
+                    }
+                    i += 3
+                    continue
+                }
+            }
+
+            // Case 1b: Space-separated IBAN (TR 7-group or EU 4..9-group, validated with Mod-97 checksum)
+            if i + 3 < toks.len() && toks[i].text.len() == 4 {
+                let b0 = toks[i].text.byte(0)
+                let b1 = toks[i].text.byte(1)
+                let b2 = toks[i].text.byte(2)
+                let b3 = toks[i].text.byte(3)
+                if b0 >= 65u8 && b0 <= 90u8 && b1 >= 65u8 && b1 <= 90u8 && b2 >= 48u8 && b2 <= 57u8 && b3 >= 48u8 && b3 <= 57u8 {
+                    let matched_k: u64 = 0u64
+                    let joined_iban = toks[i].text.clone()
+                    let max_k: u64 = if i + 9 < toks.len() { 9u64 } else { toks.len() - i }
+                    for k in 1..max_k {
+                        joined_iban = "${joined_iban} ${toks[i + k].text}"
+                        if k >= 3u64 && is_iban(joined_iban) {
+                            matched_k = k + 1u64
+                            break
+                        }
+                    }
+                    if matched_k > 0u64 {
+                        if filter.allows(.Iban) {
+                            let merged = vision_norm_to_px(toks[i].x, toks[i].y, toks[i].w, toks[i].h, img_w, img_h, pad)
+                            for k in 1..matched_k {
+                                let rk = vision_norm_to_px(toks[i + k].x, toks[i + k].y, toks[i + k].w, toks[i + k].h, img_w, img_h, pad)
+                                merged = merged.union(rk)
+                            }
+                            out.push(RedactSuggestion {
+                                rect: merged,
+                                kind: .Iban,
+                                preview: redact_preview(.Iban, joined_iban),
+                            })
+                        }
+                        i += matched_k
+                        continue
+                    }
+                }
+            }
+
+            // Case 1c: Space-separated international/Turkish phone (`+90 532 123 45 67` or `0532 123 45 67`)
+            if i + 4 < toks.len() && toks[i].text.starts_with("+") {
+                let joined_ph = "${toks[i].text} ${toks[i + 1].text} ${toks[i + 2].text} ${toks[i + 3].text} ${toks[i + 4].text}"
+                if is_phone(joined_ph) {
+                    if filter.allows(.Phone) {
+                        let merged = vision_norm_to_px(toks[i].x, toks[i].y, toks[i].w, toks[i].h, img_w, img_h, pad)
+                        for k in 1..5u64 {
+                            let rk = vision_norm_to_px(toks[i + k].x, toks[i + k].y, toks[i + k].w, toks[i + k].h, img_w, img_h, pad)
+                            merged = merged.union(rk)
+                        }
+                        out.push(RedactSuggestion {
+                            rect: merged,
+                            kind: .Phone,
+                            preview: redact_preview(.Phone, joined_ph),
+                        })
+                    }
+                    i += 5
+                    continue
+                }
+            } else if i + 3 < toks.len() && (toks[i].text.starts_with("+") || toks[i].text.starts_with("05")) {
+                let joined_ph4 = "${toks[i].text} ${toks[i + 1].text} ${toks[i + 2].text} ${toks[i + 3].text}"
+                if is_phone(joined_ph4) {
+                    if filter.allows(.Phone) {
+                        let merged = vision_norm_to_px(toks[i].x, toks[i].y, toks[i].w, toks[i].h, img_w, img_h, pad)
+                        for k in 1..4u64 {
+                            let rk = vision_norm_to_px(toks[i + k].x, toks[i + k].y, toks[i + k].w, toks[i + k].h, img_w, img_h, pad)
+                            merged = merged.union(rk)
+                        }
+                        out.push(RedactSuggestion {
+                            rect: merged,
+                            kind: .Phone,
+                            preview: redact_preview(.Phone, joined_ph4),
+                        })
+                    }
+                    i += 4
+                    continue
+                }
+            }
+
+            // Case 2: `Bearer <token>` / `Basic <token>` — redact only the secret token box
+            if is_auth_scheme_keyword(t.text) && i + 1 < toks.len() {
+                let next_tok = toks[i + 1]
+                if looks_like_opaque_token(next_tok.text) {
+                    let kind = match classify_token(next_tok.text) {
+                        .Some(k) => k
+                        .None => SecretKind.AuthToken
+                    }
+                    if filter.allows(kind) {
+                        let rect = vision_norm_to_px(next_tok.x, next_tok.y, next_tok.w, next_tok.h, img_w, img_h, pad)
+                        out.push(RedactSuggestion {
+                            rect,
+                            kind,
+                            preview: redact_preview(kind, next_tok.text),
+                        })
+                    }
+                    i += 2
+                    continue
+                }
+            }
+
+            // Case 3: Single token match
+            if classify_token(t.text) is .Some(kind) {
+                if filter.allows(kind) {
+                    let rect = vision_norm_to_px(t.x, t.y, t.w, t.h, img_w, img_h, pad)
+                    if !rect.is_empty() {
+                        out.push(RedactSuggestion {
+                            rect,
+                            kind,
+                            preview: redact_preview(kind, t.text),
+                        })
+                    }
+                }
+            }
+            i += 1
+        }
+    }
+
+    out
+}
+
+@derive(Copy)
+priv struct OcrSortKey {
+    idx: u64
+    x: f64
+    cy: f64
+    h: f64
+}
+
+priv fn trim_ascii_ws(s: str) -> str {
+    let n = s.len()
+    let start: u64 = 0u64
+    while start < n {
+        let b = s.byte(start)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }
+        start += 1u64
+    }
+    let end = n
+    while end > start {
+        let b = s.byte(end - 1u64)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }
+        end -= 1u64
+    }
+    if start >= end { return "" }
+    let buf = std.bytes.Bytes.with_capacity(end - start)
+    for i in start..end {
+        buf.push_byte(s.byte(i))
+    }
+    try { std.text.from_utf8_slice(buf.view_of())? } catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Extracts plain text in reading order (top-to-bottom, visual-row left-to-right),
+/// optionally filtered to a top-left pixel `crop` rectangle.
+pub fn extract_ocr_plain_text(lines: [OcrLine], crop: Option<PxRect>, img_w: u32, img_h: u32) -> str {
+    if lines.is_empty() { return "" }
+    if crop is .Some(c) {
+        if img_w == 0u32 || img_h == 0u32 || c.is_empty() {
+            return ""
+        }
+    }
+
+    let texts: Vec<str> = []
+    let keys: Vec<OcrSortKey> = []
+    texts.reserve(lines.len())
+    keys.reserve(lines.len())
+    for i in 0..lines.len() {
+        let cleaned = trim_ascii_ws(lines[i].text)
+        if cleaned.len() == 0u64 { continue }
+        let cx_norm = lines[i].x + lines[i].w * 0.5
+        let cy_norm = lines[i].y + lines[i].h * 0.5
+        if crop is .Some(c) {
+            let px_cx = (clamp_f64(cx_norm, 0.0, 1.0) * img_w.to_f64()).to_u32()
+            let px_cy = (clamp_f64(1.0 - cy_norm, 0.0, 1.0) * img_h.to_f64()).to_u32()
+            if !c.contains(px_cx, px_cy) {
+                continue
+            }
+        }
+        let idx = texts.len()
+        texts.push(move cleaned)
+        keys.push(OcrSortKey {
+            idx,
+            x: lines[i].x,
+            cy: cy_norm,
+            h: if lines[i].h > 0.0 { lines[i].h } else { 0.01 },
+        })
+    }
+
+    if keys.is_empty() { return "" }
+
+    // Sort top-to-bottom (descending Apple Vision bottom-left `cy`), tie-breaking left-to-right (`x`).
+    let n = keys.len()
+    for i in 1..n {
+        let key = keys[i]
+        let j = i
+        while j > 0u64 {
+            let prev = keys[j - 1u64]
+            let should_swap = if key.cy > prev.cy {
+                true
+            } else if key.cy == prev.cy {
+                key.x < prev.x
+            } else {
+                false
+            }
+            if !should_swap { break }
+            keys[j] = prev
+            j -= 1u64
+        }
+        keys[j] = key
+    }
+
+    // Group visual rows within `max(h_a, h_b) * 0.55` vertical band and sort each row left-to-right.
+    let out = std.bytes.Bytes.with_capacity(256u64)
+    let row_start: u64 = 0u64
+    let first_row = true
+    while row_start < n {
+        let row_cy = keys[row_start].cy
+        let row_h = keys[row_start].h
+        let row_end = row_start + 1u64
+        while row_end < n {
+            let cur = keys[row_end]
+            let max_h = if row_h > cur.h { row_h } else { cur.h }
+            let diff = (row_cy - cur.cy).abs()
+            if diff <= max_h * 0.55 {
+                if cur.h > row_h { row_h = cur.h }
+                row_end += 1u64
+            } else {
+                break
+            }
+        }
+
+        // Sort [row_start..row_end) left-to-right by ascending `x`.
+        for i in (row_start + 1u64)..row_end {
+            let key = keys[i]
+            let j = i
+            while j > row_start && key.x < keys[j - 1u64].x {
+                keys[j] = keys[j - 1u64]
+                j -= 1u64
+            }
+            keys[j] = key
+        }
+
+        if !first_row {
+            out.push_byte(10u8) // '\n'
+        }
+        first_row = false
+
+        for k in row_start..row_end {
+            if k > row_start {
+                out.push_byte(32u8) // ' '
+            }
+            let ti = keys[k].idx
+            for bi in 0..texts[ti].len() {
+                out.push_byte(texts[ti].byte(bi))
+            }
+        }
+        row_start = row_end
+    }
+
+    try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => "" }
+}

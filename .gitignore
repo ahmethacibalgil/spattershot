@@ -1,0 +1,8 @@
+target/
+.blood/
+dist/
+app/app
+*.png
+*.webp
+*.app/
+.DS_Store
