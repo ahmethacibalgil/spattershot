@@ -3,6 +3,7 @@ target/
 dist/
 app/app
 *.png
+!assets/AppIcon.png
 *.webp
 *.app/
 .DS_Store

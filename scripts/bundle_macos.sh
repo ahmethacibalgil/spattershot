@@ -37,6 +37,19 @@ echo "==> Generating AppIcon.icns..."
 TMP_ICON_DIR="$(mktemp -d "${TMPDIR:-/tmp}/spattershot_icon.XXXXXX")"
 trap 'rm -rf "$TMP_ICON_DIR"' EXIT
 
+ICONSET_DIR="$TMP_ICON_DIR/AppIcon.iconset"
+mkdir -p "$ICONSET_DIR"
+
+if [[ -f "$ROOT_DIR/assets/AppIcon.png" ]]; then
+  echo "    Using custom artwork: assets/AppIcon.png"
+  SRC_ICON="$ROOT_DIR/assets/AppIcon.png"
+  for spec in "16:icon_16x16.png" "32:icon_16x16@2x.png" "32:icon_32x32.png" "64:icon_32x32@2x.png" "128:icon_128x128.png" "256:icon_128x128@2x.png" "256:icon_256x256.png" "512:icon_256x256@2x.png" "512:icon_512x512.png" "1024:icon_512x512@2x.png"; do
+    sz="${spec%%:*}"
+    name="${spec##*:}"
+    sips -z "$sz" "$sz" "$SRC_ICON" --out "$ICONSET_DIR/$name" >/dev/null
+  done
+  iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
+else
 cat > "$TMP_ICON_DIR/gen_icon.m" <<'OBJC'
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -294,11 +307,10 @@ int main(int argc, const char **argv) {
 }
 OBJC
 
-ICONSET_DIR="$TMP_ICON_DIR/AppIcon.iconset"
-mkdir -p "$ICONSET_DIR"
 clang -O2 -fobjc-arc -framework AppKit -framework CoreGraphics "$TMP_ICON_DIR/gen_icon.m" -o "$TMP_ICON_DIR/gen_icon"
 "$TMP_ICON_DIR/gen_icon" "$ICONSET_DIR"
 iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
+fi
 
 echo "==> Writing Contents/Info.plist..."
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
