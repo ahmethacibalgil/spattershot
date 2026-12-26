@@ -49,7 +49,10 @@ uint32_t spatter_prompt_screen_permission_alert(void) {
         NSAlert *alert = [[NSAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
         alert.messageText = @"Screen Recording Permission Required";
-        alert.informativeText = @"SpatterShot needs macOS Screen Recording permission to capture screenshots. Open System Settings -> Privacy & Security -> Screen Recording and enable SpatterShot. (If you updated the app, toggle it off and back on.)";
+        NSString *bpath = [NSBundle mainBundle].bundlePath ?: @"SpatterShot.app";
+        alert.informativeText = [NSString stringWithFormat:
+            @"SpatterShot needs macOS Screen Recording permission to capture screenshots.\n\nOpen System Settings -> Privacy & Security -> Screen Recording and enable:\n%@\n\n(If you recently updated/rebuilt the app, toggle it off and back on, then click Restart App.)",
+            bpath];
         [alert addButtonWithTitle:@"Open System Settings"];
         [alert addButtonWithTitle:@"Cancel"];
         NSModalResponse resp = [alert runModal];

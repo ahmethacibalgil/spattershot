@@ -180,173 +180,215 @@ pub fn draw_frame_menu_popover(s: UiState, mut v: ui.View<Msg>) {
 
 pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
     let set = s.settings
-    let section_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(156u8, 163u8, 175u8, 1.0)) })
-    let val_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(229u8, 231u8, 235u8, 1.0)) })
-    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(250u8, 204u8, 21u8, 1.0)) })
-    let spec = ui.kit.DrawerSpec { edge: .Right, size: 368.0, dismiss_on_scrim: true, dismiss_on_escape: true }
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(20u8, 23u8, 31u8, 1.0))
+        pad: ui.Insets.all(12.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(42u8, 49u8, 66u8, 1.0))
+    })
+    let section_st = v.style(ui.Style {
+        font: ui.Font.sized(10.5, ui.FACE_BOLD)
+        color: .Some(ui.Color.srgb(138u8, 154u8, 186u8, 1.0))
+    })
+    let val_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(233u8, 237u8, 245u8, 1.0))
+    })
+    let sub_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
+        color: .Some(ui.Color.srgb(154u8, 165u8, 186u8, 1.0))
+    })
+    let key_pill_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(28u8, 33u8, 46u8, 1.0))
+        pad: ui.Insets.xy(7.0, 3.0)
+        radius: 6.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(52u8, 60u8, 82u8, 1.0))
+    })
+    let key_txt_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(212u8, 222u8, 240u8, 1.0))
+    })
+    let warn_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(245u8, 196u8, 105u8, 1.0))
+    })
+    let key_hint_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_REGULAR)
+        color: .Some(ui.Color.srgb(126u8, 138u8, 160u8, 1.0))
+    })
+    let spec = ui.kit.DrawerSpec { edge: .Right, size: 392.0, dismiss_on_scrim: true, dismiss_on_escape: true }
 
-    ui.kit.drawer(mut v, "settings_drawer", s.settings_open, "Settings", .Dark, spec, .CloseSettings) { mut v =>
-        v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-            // ---- Section 1: Capture & Hotkeys ----
-            v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
-            v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hk_lbl", "Area: ${set.hotkey_preset.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hk_btn", "Change", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
-            }
-            if s.hotkey_conflict {
-                v.text("s_hk_warn", "Area hotkey conflict - click Change", warn_st)
-            }
-            v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hkf_lbl", "Fullscreen: ${set.hotkey_fullscreen.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hkf_btn", "Change", action_btn_style(false, false), .Dark, .CycleFullHotkey)
-            }
-            if s.hotkey_full_conflict {
-                v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st)
-            }
-            v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hkp_lbl", "Prev Area: ${set.hotkey_prev_area.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hkp_btn", "Change", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
-            }
-            if s.hotkey_prev_conflict {
-                v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st)
-            }
-            v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hks_lbl", "Scroll Cap: ${set.hotkey_scrolling.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hks_btn", "Change", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
-            }
-            if s.hotkey_scroll_conflict {
-                v.text("s_hks_warn", "Scroll hotkey conflict", warn_st)
-            }
-            v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hko_lbl", "Capture OCR: ${set.hotkey_ocr.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hko_btn", "Change", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
-            }
-            if s.hotkey_ocr_conflict {
-                v.text("s_hko_warn", "OCR hotkey conflict", warn_st)
-            }
-            v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hkc_lbl", "Capture Copy: ${set.hotkey_copy_redacted.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hkc_btn", "Change", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
-            }
-            if s.hotkey_copy_conflict {
-                v.text("s_hkc_warn", "Copy hotkey conflict", warn_st)
-            }
-            v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_hkpin_lbl", "Capture Pin: ${set.hotkey_pin.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_hkpin_btn", "Change", action_btn_style(false, false), .Dark, .CyclePinHotkey)
-            }
-            if s.hotkey_pin_conflict {
-                v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st)
-            }
-            let key_hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(138u8, 146u8, 166u8, 1.0)) })
-            v.text("s_ed_keys1", "Tools: V Select  B Redact  A Arrow  U Box  H Mark", key_hint_st)
-            v.text("s_ed_keys2", "X Text  N Step  S Spotlight  F Pen  C Crop", key_hint_st)
-            v.text("s_ed_keys3", "Cmd+C Copy  Cmd+Shift+C OCR  Cmd+P Pin  Cmd+S Save", key_hint_st)
-            ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
-            v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_qast_lbl", "Quick Access style: ${set.quick_access_style.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_qast_btn", "Switch", action_btn_style(false, false), .Dark, .CycleQuickAccessStyle)
-            }
-            v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
-                v.text("s_qa_lbl", "Quick Access dismiss: ${qa_lbl}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_qa_btn", "Switch", action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
-            }
-            ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
+    ui.kit.drawer(mut v, "settings_drawer", s.settings_open, "Preferences", .Dark, spec, .CloseSettings) { mut v =>
+        v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            // ---- Card 1: Capture & Shortcuts ----
+            v.col("card_cap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
+                v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hk_lbl", "Area", val_st)
+                    v.space()
+                    v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", set.hotkey_preset.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hk_btn", "Change", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
+                }
+                if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - click Change", warn_st) }
 
-            // ---- Section 2: Redaction & Privacy ----
-            v.text("sec_redact", "REDACTION & PRIVACY", section_st)
-            v.row("s_style_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                v.text("s_style_lbl", "Default style", val_st)
-                v.space()
-                ui.kit.button(mut v, "st_solid", "Solid", tool_btn_style(set.default_redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
-                ui.kit.button(mut v, "st_pix", "Pixel", tool_btn_style(set.default_redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
-                ui.kit.button(mut v, "st_blur", "Blur", tool_btn_style(set.default_redact_style == .Blur), .Dark, .SetRedactStyle(.Blur))
-            }
-            v.row("s_blur_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_blur_lbl", "Blur radius: ${set.blur_radius}px", val_st)
-                v.space()
-                ui.kit.slider(mut v, "s_blur_sl", "Blur radius", set.blur_radius.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 32.0, step: 2.0, width: 150.0 }, .Dark, |val| Msg.SetBlurRadius((val + 0.5).to_u32()))
-            }
-            v.row("s_pix_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_pix_lbl", "Mosaic block: ${set.pixelate_block}px", val_st)
-                v.space()
-                ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 150.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
-            }
-            ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
-            ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy Vision OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
-            ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
-            ui.kit.switch_compact(mut v, "sw_shield_def", "Screen-Share Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
-            ui.kit.switch_compact(mut v, "sw_trans_clip", "Hide Copies From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
+                v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hkf_lbl", "Fullscreen", val_st)
+                    v.space()
+                    v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", set.hotkey_fullscreen.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hkf_btn", "Change", action_btn_style(false, false), .Dark, .CycleFullHotkey)
+                }
+                if s.hotkey_full_conflict { v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st) }
 
-            v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
-            v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
-                ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
-                ui.kit.button(mut v, "c_tok", "Tokens", tool_btn_style(set.filter.auth_tokens), .Dark, .ToggleFilterAuthToken)
-            }
-            v.row("cat_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                ui.kit.button(mut v, "c_mail", "Emails", tool_btn_style(set.filter.emails), .Dark, .ToggleFilterEmail)
-                ui.kit.button(mut v, "c_ip", "IPv4", tool_btn_style(set.filter.ip_addresses), .Dark, .ToggleFilterIp)
-                ui.kit.button(mut v, "c_card", "Cards", tool_btn_style(set.filter.credit_cards), .Dark, .ToggleFilterCard)
-                ui.kit.button(mut v, "c_url", "URLs", tool_btn_style(set.filter.url_secrets), .Dark, .ToggleFilterUrlSecret)
-            }
-            v.row("cat_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                ui.kit.button(mut v, "c_ph", "Phones", tool_btn_style(set.filter.phones), .Dark, .ToggleFilterPhone)
-                ui.kit.button(mut v, "c_iban", "IBANs", tool_btn_style(set.filter.ibans), .Dark, .ToggleFilterIban)
-                ui.kit.button(mut v, "c_path", "Home Paths", tool_btn_style(set.filter.local_paths), .Dark, .ToggleFilterLocalPath)
+                v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hkp_lbl", "Prev Area", val_st)
+                    v.space()
+                    v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", set.hotkey_prev_area.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hkp_btn", "Change", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
+                }
+                if s.hotkey_prev_conflict { v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st) }
+
+                v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hks_lbl", "Scroll Cap", val_st)
+                    v.space()
+                    v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", set.hotkey_scrolling.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hks_btn", "Change", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
+                }
+                if s.hotkey_scroll_conflict { v.text("s_hks_warn", "Scroll hotkey conflict", warn_st) }
+
+                v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hko_lbl", "Capture OCR", val_st)
+                    v.space()
+                    v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", set.hotkey_ocr.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hko_btn", "Change", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
+                }
+                if s.hotkey_ocr_conflict { v.text("s_hko_warn", "OCR hotkey conflict", warn_st) }
+
+                v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hkc_lbl", "Capture Copy", val_st)
+                    v.space()
+                    v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", set.hotkey_copy_redacted.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hkc_btn", "Change", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
+                }
+                if s.hotkey_copy_conflict { v.text("s_hkc_warn", "Copy hotkey conflict", warn_st) }
+
+                v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_hkpin_lbl", "Capture Pin", val_st)
+                    v.space()
+                    v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", set.hotkey_pin.label(), key_txt_st) }
+                    ui.kit.button(mut v, "s_hkpin_btn", "Change", action_btn_style(false, false), .Dark, .CyclePinHotkey)
+                }
+                if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
+
+                v.text("s_ed_keys1", "V Select  B Redact  A Arrow  U Box  H Mark  X Text  N Step  C Crop", key_hint_st)
+                ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+                v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_qast_lbl", "Quick Access Style", sub_st)
+                    v.space()
+                    ui.kit.button(mut v, "s_qast_btn", set.quick_access_style.label(), tool_btn_style(set.quick_access_style == .Radial), .Dark, .CycleQuickAccessStyle)
+                }
+                v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
+                    v.text("s_qa_lbl", "Auto-Dismiss", sub_st)
+                    v.space()
+                    ui.kit.button(mut v, "s_qa_btn", qa_lbl, action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
+                }
+                ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
             }
 
-            // ---- Section 3: Annotations & Frame ----
-            v.text("sec_ann", "ANNOTATIONS & FRAME", section_st)
-            v.row("s_stroke_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_stroke_lbl", "Stroke width: ${set.stroke_thickness}", val_st)
-                v.space()
-                ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 150.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
+            // ---- Card 2: Redaction & Privacy ----
+            v.col("card_redact", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("sec_redact", "REDACTION & PRIVACY", section_st)
+                v.row("s_style_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("s_style_lbl", "Default style", sub_st)
+                    v.space()
+                    ui.kit.button(mut v, "st_solid", "Solid", tool_btn_style(set.default_redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
+                    ui.kit.button(mut v, "st_pix", "Pixel", tool_btn_style(set.default_redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
+                    ui.kit.button(mut v, "st_blur", "Blur", tool_btn_style(set.default_redact_style == .Blur), .Dark, .SetRedactStyle(.Blur))
+                }
+                v.row("s_blur_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_blur_lbl", "Blur: ${set.blur_radius}px", sub_st)
+                    v.space()
+                    ui.kit.slider(mut v, "s_blur_sl", "Blur radius", set.blur_radius.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 32.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBlurRadius((val + 0.5).to_u32()))
+                }
+                v.row("s_pix_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_pix_lbl", "Mosaic: ${set.pixelate_block}px", sub_st)
+                    v.space()
+                    ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
+                }
+                ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
+                ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy Vision OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
+                ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
+                ui.kit.switch_compact(mut v, "sw_shield_def", "Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
+                ui.kit.switch_compact(mut v, "sw_trans_clip", "Exclude From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
             }
-            v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
-                ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
-                ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
-                ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
-            }
-            v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_pad_lbl", "Frame padding: ${set.beautify_padding}px", val_st)
-                v.space()
-                ui.kit.slider(mut v, "s_pad_sl", "Frame padding", set.beautify_padding.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 96.0, step: 4.0, width: 140.0 }, .Dark, |val| Msg.SetBeautifyPadding((val + 0.5).to_u32()))
-            }
-            v.row("s_rad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_rad_lbl", "Corner radius: ${set.beautify_radius}px", val_st)
-                v.space()
-                ui.kit.slider(mut v, "s_rad_sl", "Corner radius", set.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 2.0, width: 140.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
-            }
-            ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
 
-            // ---- Section 4: Display & Export ----
-            v.text("sec_disp", "DISPLAY & EXPORT", section_st)
-            v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_fmt_lbl", "Save format: ${set.export_format.label()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_fmt_btn", "Switch", action_btn_style(false, false), .Dark, .CycleExportFormat)
+            // ---- Card 3: Auto-Detect Categories ----
+            v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
+                v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
+                    ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
+                    ui.kit.button(mut v, "c_tok", "Tokens", tool_btn_style(set.filter.auth_tokens), .Dark, .ToggleFilterAuthToken)
+                }
+                v.row("cat_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    ui.kit.button(mut v, "c_mail", "Emails", tool_btn_style(set.filter.emails), .Dark, .ToggleFilterEmail)
+                    ui.kit.button(mut v, "c_ip", "IPv4", tool_btn_style(set.filter.ip_addresses), .Dark, .ToggleFilterIp)
+                    ui.kit.button(mut v, "c_card", "Cards", tool_btn_style(set.filter.credit_cards), .Dark, .ToggleFilterCard)
+                    ui.kit.button(mut v, "c_url", "URLs", tool_btn_style(set.filter.url_secrets), .Dark, .ToggleFilterUrlSecret)
+                }
+                v.row("cat_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                    ui.kit.button(mut v, "c_ph", "Phones", tool_btn_style(set.filter.phones), .Dark, .ToggleFilterPhone)
+                    ui.kit.button(mut v, "c_iban", "IBANs", tool_btn_style(set.filter.ibans), .Dark, .ToggleFilterIban)
+                    ui.kit.button(mut v, "c_path", "Home Paths", tool_btn_style(set.filter.local_paths), .Dark, .ToggleFilterLocalPath)
+                }
             }
-            ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% for Slack/Web)", set.export_1x, .ToggleExport1x, .Dark)
-            ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Retina Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
-            ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
-            ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
 
-            v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                v.text("s_dir_lbl", "Save folder: ~/${set.save_dir.subpath()}", val_st)
-                v.space()
-                ui.kit.button(mut v, "s_dir_btn", "Switch", action_btn_style(false, false), .Dark, .CycleSaveDir)
+            // ---- Card 4: Annotations & Frame ----
+            v.col("card_ann", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("sec_ann", "ANNOTATIONS & FRAME", section_st)
+                v.row("s_stroke_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_stroke_lbl", "Stroke: ${set.stroke_thickness}px", sub_st)
+                    v.space()
+                    ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 160.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
+                }
+                v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
+                    ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
+                    ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
+                    ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
+                }
+                v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_pad_lbl", "Padding: ${set.beautify_padding}px", sub_st)
+                    v.space()
+                    ui.kit.slider(mut v, "s_pad_sl", "Frame padding", set.beautify_padding.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 96.0, step: 4.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyPadding((val + 0.5).to_u32()))
+                }
+                v.row("s_rad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_rad_lbl", "Radius: ${set.beautify_radius}px", sub_st)
+                    v.space()
+                    ui.kit.slider(mut v, "s_rad_sl", "Corner radius", set.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
+                }
+                ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
+            }
+
+            // ---- Card 5: Display & Export ----
+            v.col("card_disp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                v.text("sec_disp", "DISPLAY & EXPORT", section_st)
+                v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_fmt_lbl", "Format", sub_st)
+                    v.space()
+                    ui.kit.button(mut v, "s_fmt_btn", set.export_format.label(), action_btn_style(false, false), .Dark, .CycleExportFormat)
+                }
+                v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("s_dir_lbl", "Save Folder", sub_st)
+                    v.space()
+                    ui.kit.button(mut v, "s_dir_btn", "~/${set.save_dir.subpath()}", action_btn_style(false, false), .Dark, .CycleSaveDir)
+                }
+                ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
+                ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Retina Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
+                ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
+                ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
             }
 
             v.row("s_reset_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
