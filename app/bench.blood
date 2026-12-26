@@ -1,0 +1,232 @@
+/// Opt-in Retina benchmark and headless Metal screenshot harness (gated by SPATTERSHOT_ENABLE_BENCH=1).
+namespace spattershot.app
+
+pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, ui.WindowHost, spattershot.macos.Sys } {
+    let out_dir = match std.sys.Env.var("SPATTERSHOT_BENCH_OUT_DIR") {
+        .Some(d) => {
+            let _ = try std.sys.Fs.create_dir_mode(d, 448u32)
+            d
+        }
+        .None => {
+            let .Some(home) = std.sys.Env.var("HOME") else {
+                write_line("bench error: HOME or SPATTERSHOT_BENCH_OUT_DIR required")
+                return 1u8
+            }
+            let c0 = "${home}/.cache"
+            let c1 = "${c0}/spattershot"
+            let c2 = "${c1}/bench"
+            let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
+            let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
+            let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
+            c2
+        }
+    }
+    let w: u32 = 2880u32
+    let h: u32 = 1800u32
+    let px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0..h {
+        let stripe_y = (y / 24u32) % 2u32 == 0u32
+        for x in 0..w {
+            let is_card = x > 180u32 && x < 2700u32 && y > 160u32 && y < 1640u32
+            if is_card {
+                let is_line = (y % 48u32) < 4u32 && (x > 260u32 && x < 2200u32)
+                if is_line { px.push(220u8); px.push(230u8); px.push(245u8); px.push(255u8) }
+                else if stripe_y { px.push(28u8); px.push(32u8); px.push(44u8); px.push(255u8) }
+                else { px.push(22u8); px.push(25u8); px.push(35u8); px.push(255u8) }
+            } else {
+                px.push(14u8); px.push(16u8); px.push(24u8); px.push(255u8)
+            }
+        }
+    }
+    let img = image.Image { w, h, pixels: px }
+    let doc = spattershot.core.Document.new(move img)
+    doc.redact_style = .Blur
+    doc.set_suggestions([
+        spattershot.core.RedactSuggestion {
+            rect: spattershot.core.PxRect.new(320u32, 260u32, 640u32, 80u32),
+            kind: .ApiKey, preview: "API Key (sk-p***)",
+        },
+        spattershot.core.RedactSuggestion {
+            rect: spattershot.core.PxRect.new(320u32, 460u32, 520u32, 72u32),
+            kind: .Iban, preview: "IBAN (TR33***)",
+        },
+    ])
+
+    let fpx = effective_font_px(24u32, w, h)
+    let (tw, th) = spattershot.macos.measure_text_px("Önemli API Anahtarı!", fpx, true)
+    doc.push_annotation(.Highlight { rect: spattershot.core.PxRect.new(320u32, 620u32, 780u32, 92u32), color: spattershot.core.annotation_color(2u32), opacity: 96u8 })
+    doc.push_annotation(.Arrow { x0: 1500, y0: 900, x1: 1020, y1: 310, color: spattershot.core.annotation_color(0u32), thickness: effective_stroke_px(5u32, w, h) })
+    doc.push_annotation(.StepBadge { cx: 1520, cy: 920, number: 1u32, color: spattershot.core.annotation_color(0u32), radius: effective_badge_radius_px(w, h) })
+    doc.push_annotation(.TextCallout { x: 1580, y: 880, w: tw, h: th, text: "Önemli API Anahtarı!", color: spattershot.core.annotation_color(5u32), font_size: fpx, with_bg: true })
+
+    let t0 = std.perf.now_ns()
+    let rendered = render_doc_native(doc, .None)
+    let t1 = std.perf.now_ns()
+
+    let t_jpg0 = std.perf.now_ns()
+    let jpg_opt = spattershot.macos.encode_clean_jpeg(rendered.pixels.view_of(), rendered.w, rendered.h, 88u32)
+    let t_jpg1 = std.perf.now_ns()
+    let jpg_kb = match jpg_opt { .Some(j) => j.len() / 1024u64, .None => 0u64 }
+
+    let t_png0 = std.perf.now_ns()
+    let png_kb: u64 = match try image.png_encode(rendered) {
+        .Ok(p) => p.len() / 1024u64
+        .Err(_) => 0u64
+    }
+    let t_png1 = std.perf.now_ns()
+
+    // Spotlight + Freehand render benchmark (2880x1800)
+    let sf_px = spattershot.core.clone_pixels(doc.base.pixels.view_of())
+    let free_pts: Vec<spattershot.core.StrokePt> = []
+    for k in 0..120u64 {
+        let ki = k.to_i32()
+        free_pts.push(spattershot.core.StrokePt { x: 420 + ki * 14, y: 500 + ((ki * 17) % 180) })
+    }
+    let t_sf0 = std.perf.now_ns()
+    spattershot.core.apply_spotlight(mut sf_px, w, h, spattershot.core.PxRect.new(300u32, 240u32, 900u32, 540u32), 165u8)
+    spattershot.core.draw_freehand(mut sf_px, w, h, free_pts.view_of(), 8u32, spattershot.core.annotation_color(0u32))
+    let t_sf1 = std.perf.now_ns()
+
+    // Beautify 16:9 + Custom Image Background benchmark
+    let bg_img = image.Image { w: 1920u32, h: 1080u32, pixels: Vec.filled<u8>(1920u64 * 1080u64 * 4u64, 42u8) }
+    let bcfg = spattershot.core.BeautifyConfig {
+        enabled: true,
+        preset: .Ocean,
+        padding: 48u32,
+        radius: 16u32,
+        shadow: true,
+        aspect: .Ratio16x9,
+        bg_mode: .CustomImage,
+    }
+    let fg_img = image.Image { w, h, pixels: sf_px }
+    let t_b160 = std.perf.now_ns()
+    let b_out = spattershot.core.apply_beautify_with_bg_slice(fg_img, bcfg, bg_img.w, bg_img.h, bg_img.pixels.view_of())
+    let t_b161 = std.perf.now_ns()
+
+    // Scrolling Capture 5-frame vertical stitch benchmark (1200x800 scrolled by 280px/step)
+    let sw: u32 = 1200u32
+    let sh_f: u32 = 800u32
+    let total_virt_h: u32 = 2200u32
+    let virt: Vec<u8> = Vec.with_capacity_u8(sw.to_u64() * total_virt_h.to_u64() * 4u64)
+    for y in 0..total_virt_h {
+        let band = (y / 28u32)
+        for x in 0..sw {
+            let v = ((band * 37u32 + x / 16u32) % 210u32 + 25u32).to_u8()
+            virt.push(v); virt.push((v + 17u8)); virt.push((255u8 - v)); virt.push(255u8)
+        }
+    }
+    let stitch_st = spattershot.core.StitchState.new()
+    let t_st0 = std.perf.now_ns()
+    for fi in 0..5u32 {
+        let off_y = fi * 280u32
+        let fpx: Vec<u8> = Vec.with_capacity_u8(sw.to_u64() * sh_f.to_u64() * 4u64)
+        let rbytes = sw.to_u64() * 4u64
+        for y in 0..sh_f {
+            let roff = (off_y + y).to_u64() * rbytes
+            fpx.push_bytes(virt.view_of()[roff..(roff + rbytes)])
+        }
+        let _ = stitch_st.push_frame(image.Image { w: sw, h: sh_f, pixels: fpx })
+    }
+    let stitched_img = stitch_st.finalize()
+    let t_st1 = std.perf.now_ns()
+
+    // Vision OCR + plain text reading-order extraction benchmark
+    let ocr_img_w: u32 = 1280u32
+    let ocr_img_h: u32 = 400u32
+    let ocr_px: Vec<u8> = Vec.filled<u8>(ocr_img_w.to_u64() * ocr_img_h.to_u64() * 4u64, 245u8)
+    let _ = spattershot.macos.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 60, "SpatterShot OCR Benchmark Line 1", 32u32, 16u8, 18u8, 24u8, false)
+    let _ = spattershot.macos.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 140, "Privacy First 0-Network Screenshot Studio", 32u32, 16u8, 18u8, 24u8, false)
+    let t_ocr0 = std.perf.now_ns()
+    let ocr_json = try {
+        spattershot.macos.ocr_rgba_json(ocr_px.view_of(), ocr_img_w.to_u64(), ocr_img_h.to_u64())?
+    } catch {
+        spattershot.macos.BridgeError { .. } => ""
+    }
+    let ocr_lines = spattershot.core.parse_ocr_lines(ocr_json)
+    let ocr_text = spattershot.core.extract_ocr_plain_text(ocr_lines.view_of(), .None, ocr_img_w, ocr_img_h)
+    let t_ocr1 = std.perf.now_ns()
+
+    write_line("BENCH v1.0+ 2880x1800 Retina:")
+    write_line("  render_doc_native (blur+highlight+arrow+badge+CoreText TR): ${(t1 - t0) / 1_000_000u64} ms")
+    write_line("  clean_jpeg_encode: ${(t_jpg1 - t_jpg0) / 1_000_000u64} ms (${jpg_kb} KB)")
+    write_line("  clean_png_encode: ${(t_png1 - t_png0) / 1_000_000u64} ms (${png_kb} KB)")
+    write_line("  spotlight_freehand_render (2880x1800): ${(t_sf1 - t_sf0) / 1_000_000u64} ms")
+    write_line("  beautify_16x9_custom_bg (${b_out.w}x${b_out.h}): ${(t_b161 - t_b160) / 1_000_000u64} ms")
+    write_line("  scroll_stitch_5_frames (${stitched_img.w}x${stitched_img.h}): ${(t_st1 - t_st0) / 1_000_000u64} ms")
+    write_line("  vision_ocr_extract_text (${ocr_text.len()} bytes): ${(t_ocr1 - t_ocr0) / 1_000_000u64} ms")
+
+    let sh = ui.Window.open(1040.0, 720.0, "SpatterShot v1.0 Verify", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
+    if !sh.is_open() { return 1u8 }
+    let slot = ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }
+    let cache = RenderCache {}
+    let ui_state = UiState.new(spattershot.core.AppSettings.defaults())
+    ui_state.backing_scale = 2.0
+    ui_state.has_image = true
+    ui_state.history_count = 3u64
+    ui_state.history_idx = 2u64
+    ui_state.tool = .Text
+    ui_state.selected = .Some(.Manual { idx: 3u64 })
+    ui_state.toast_msg = "Copied clean EXIF-free PNG (142 KB)"
+    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+
+    let scene = ui.Scene.open<Msg>(512, 1040.0, 720.0)
+    scene.set_pixel_scale(2.0)
+
+    // Shot 1: v1.0 full editor with Highlight, CoreText Turkish TextCallout selected, Toast, Capture History
+    scene.invalidate()
+    let k1 = scene.step_host_with(ui_state, mut sh, draw_editor)
+    let _ = sh.present(mut scene, k1, false)
+    let ok1 = sh.screenshot("${out_dir}/spattershot_v1_1_editor.png")
+
+    // Shot 2: Minimum width 860x520 with Text composer bar + Screen Recording permission banner
+    let sh_min = ui.Window.open(860.0, 520.0, "SpatterShot 860", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
+    let ok2 = if sh_min.is_open() {
+        let sc_min = ui.Scene.open<Msg>(512, 860.0, 520.0)
+        sc_min.set_pixel_scale(2.0)
+        ui_state.win_w = 860.0
+        ui_state.win_h = 520.0
+        ui_state.toast_msg = ""
+        ui_state.selected = .None
+        ui_state.screen_perm_ok = false
+        ui_state.perm_banner_dismissed = false
+        ui_state.text_ed = TextEditorState { open: true, draft: "Şifre gizlendi", anchor_lx: 240.0, anchor_ly: 180.0 }
+        refresh_texture(doc, mut cache, mut ui_state, mut sh_min, slot)
+        sc_min.invalidate()
+        let k2 = sc_min.step_host_with(ui_state, mut sh_min, draw_editor)
+        let _ = sh_min.present(mut sc_min, k2, false)
+        let saved = sh_min.screenshot("${out_dir}/spattershot_v1_2_min860_text.png")
+        sh_min.close()
+        saved
+    } else { false }
+
+    // Shot 3: 1040x720 with v1.0 Settings drawer open + hotkey conflict banner
+    ui_state.win_w = 1040.0
+    ui_state.win_h = 720.0
+    ui_state.screen_perm_ok = true
+    ui_state.text_ed.open = false
+    ui_state.settings_open = true
+    ui_state.hotkey_conflict = true
+    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+    scene.invalidate()
+    let k3 = scene.step_host_with(ui_state, mut sh, draw_editor)
+    let _ = sh.present(mut scene, k3, false)
+    let ok3 = sh.screenshot("${out_dir}/spattershot_v1_3_settings.png")
+
+    // Shot 4: First-launch welcome / empty state (no image loaded yet, Screen Recording banner visible)
+    ui_state.has_image = false
+    ui_state.settings_open = false
+    ui_state.hotkey_conflict = false
+    ui_state.screen_perm_ok = false
+    ui_state.perm_banner_dismissed = false
+    ui_state.history_count = 0u64
+    ui_state.toast_msg = ""
+    scene.invalidate()
+    let k4 = scene.step_host_with(ui_state, mut sh, draw_editor)
+    let _ = sh.present(mut scene, k4, false)
+    let ok4 = sh.screenshot("${out_dir}/spattershot_v1_4_welcome.png")
+
+    sh.close()
+    write_line("HEADLESS METAL v1.0 SHOTS (${out_dir}): editor=${ok1} min860_text=${ok2} settings=${ok3} welcome=${ok4}")
+    if ok1 && ok2 && ok3 && ok4 { 0u8 } else { 1u8 }
+}
+

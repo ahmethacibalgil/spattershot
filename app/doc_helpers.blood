@@ -1,0 +1,435 @@
+/// Document lifecycle, selection mutation helpers, history switching, and capture setup.
+namespace spattershot.app
+
+pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
+    ui_state.last_capture_rect = .Some(r)
+    ui_state.settings = spattershot.core.AppSettings { last_capture_rect: .Some(r), ..ui_state.settings }
+    if !save_persisted_settings(ui_state.settings) {
+        ui_state.show_toast("Failed to save settings")
+    }
+}
+
+/// Opens a captured/loaded image INSTANTLY (<40ms), saves prior doc into CaptureHistory, and starts async Vision OCR.
+/// When `allow_qa && settings.quick_access_enabled`, shows the Quick Access Overlay without forcing open the editor.
+pub fn open_captured_document(
+    move img: image.Image,
+    allow_qa: bool,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    mut active_ocr_job: u64,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
+    let w = img.w
+    let h = img.h
+    let new_doc = spattershot.core.Document.new(move img)
+    new_doc.redact_style = ui_state.settings.default_redact_style
+    new_doc.apply_settings(ui_state.settings)
+    new_doc.auto_redact_active = ui_state.settings.auto_redact_on_capture
+
+    let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
+    doc = history.push_new(ui_state.has_image, move prev, move new_doc)
+
+    cache.has_pixels = false
+    ui_state.has_image = true
+    ui_state.history_count = history.len()
+    ui_state.history_idx = history.active_idx
+    ui_state.zoom = .Fit
+    ui_state.pan_x = 0
+    ui_state.pan_y = 0
+    ui_state.selected = .None
+    ui_state.sel_overlay = SelectedOverlay {}
+    ui_state.sel_label = ""
+    ui_state.edit_drag = EditDrag {}
+    ui_state.drag = DragPreview {}
+    ui_state.freehand_pts = []
+    ui_state.sel_freehand_pts = []
+    ui_state.capture_menu_open = false
+    ui_state.frame_menu_open = false
+    ui_state.text_ed = TextEditorState {}
+    ui_state.hover = HoverState {}
+    ui_state.hover_label = ""
+    ui_state.backing_scale = query_backing_scale(sh)
+
+    let use_qa = allow_qa && ui_state.settings.quick_access_enabled
+    if use_qa {
+        if ui_state.window_visible {
+            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+        } else {
+            ui_state.sync_from_doc(doc, w, h)
+        }
+        let (t_px, tw, th) = render_qa_thumbnail(doc)
+        if ui_state.settings.auto_redact_on_capture {
+            let jid = spattershot.macos.ocr_start_async(
+                doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), ui_state.settings.ocr_accurate,
+            )
+            active_ocr_job = jid
+            ui_state.ocr_scanning = jid > 0u64
+        }
+        let badge = if ui_state.ocr_scanning { "Scanning secrets..." } else { "Clean capture" }
+        let _ = spattershot.macos.qa_show(t_px.view_of(), tw, th, badge, ui_state.privacy_shield)
+        let dismiss_at = if ui_state.settings.quick_access_timeout_s > 0u32 {
+            std.perf.now_ns() + ui_state.settings.quick_access_timeout_s.to_u64() * 1_000_000_000u64
+        } else {
+            0u64
+        }
+        ui_state.quick_access = QuickAccessState {
+            active: true,
+            hovered: false,
+            pending_action: .None,
+            auto_dismiss_at_ns: dismiss_at,
+        }
+        ui_state.status_msg = if ui_state.ocr_scanning {
+            "Quick Access (${w}x${h}) - scanning secrets locally..."
+        } else {
+            "Quick Access (${w}x${h})"
+        }
+    } else {
+        spattershot.macos.qa_close()
+        ui_state.quick_access = QuickAccessState {}
+        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+        if ui_state.settings.auto_redact_on_capture {
+            let jid = spattershot.macos.ocr_start_async(
+                doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), ui_state.settings.ocr_accurate,
+            )
+            active_ocr_job = jid
+            ui_state.ocr_scanning = jid > 0u64
+            ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
+        } else {
+            active_ocr_job = 0u64
+            ui_state.ocr_scanning = false
+            ui_state.status_msg = "Loaded ${w}x${h}"
+        }
+        sh.set_visible(true)
+        ui_state.window_visible = true
+    }
+}
+
+pub fn open_document_from_image(
+    move img: image.Image,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    mut active_ocr_job: u64,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    open_captured_document(move img, false, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+}
+
+pub fn open_document_from_path(
+    path: str,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    mut active_ocr_job: u64,
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => {
+            if load_image_from_bytes(bytes.view_of()) is .Some(img) {
+                open_document_from_image(move img, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+            } else {
+                ui_state.status_msg = "Could not decode image: ${path}"
+                sh.set_visible(true)
+                ui_state.window_visible = true
+            }
+        }
+        .Err(_) => {
+            ui_state.status_msg = "Could not read file: ${path}"
+            sh.set_visible(true)
+            ui_state.window_visible = true
+        }
+    }
+}
+
+pub fn apply_settings_change(
+    mut doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    re_filter_ocr: bool,
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    ui_state.settings = ui_state.settings.sanitized()
+    if !save_persisted_settings(ui_state.settings) {
+        ui_state.show_toast("Failed to save settings")
+    }
+    if ui_state.has_image {
+        doc.apply_settings(ui_state.settings)
+        if re_filter_ocr && !doc.ocr_lines.is_empty() {
+            doc.reapply_filter(ui_state.settings.filter)
+        }
+        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+    }
+}
+
+pub fn mutate_selected_color(
+    mut doc: spattershot.core.Document,
+    sel: spattershot.core.Selection,
+    col: spattershot.core.RgbaColor,
+) -> bool {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return false }
+            let cur = spattershot.core.clone_annotation(doc.annotations[idx])
+            let next = match move cur {
+                .ManualRedact { rect, style, blur_radius, pixelate_block, .. } =>
+                    spattershot.core.Annotation.ManualRedact { rect, style, color: col, blur_radius, pixelate_block }
+                .Highlight { rect, opacity, .. } =>
+                    spattershot.core.Annotation.Highlight { rect, color: col, opacity }
+                .TextCallout { x, y, w, h, text, font_size, with_bg, .. } =>
+                    spattershot.core.Annotation.TextCallout { x, y, w, h, text, color: col, font_size, with_bg }
+                .Arrow { x0, y0, x1, y1, thickness, .. } =>
+                    spattershot.core.Annotation.Arrow { x0, y0, x1, y1, color: col, thickness }
+                .RectOutline { rect, thickness, .. } =>
+                    spattershot.core.Annotation.RectOutline { rect, color: col, thickness }
+                .StepBadge { cx, cy, number, radius, .. } =>
+                    spattershot.core.Annotation.StepBadge { cx, cy, number, color: col, radius }
+                .Spotlight { rect, dim_opacity } =>
+                    spattershot.core.Annotation.Spotlight { rect, dim_opacity }
+                .Freehand { points, thickness, .. } =>
+                    spattershot.core.Annotation.Freehand { points, color: col, thickness }
+            }
+            doc.update_annotation(idx, move next)
+        }
+        .Auto { idx } => {
+            if idx >= doc.auto_redacts.len() { return false }
+            let cur = doc.auto_redacts[idx]
+            if cur.solid_color == col { return false }
+            let next = spattershot.core.AutoRedactItem {
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                enabled: cur.enabled, style: cur.style, solid_color: col,
+                blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
+            }
+            doc.update_auto_item(idx, move next)
+        }
+    }
+}
+
+pub fn mutate_selected_redact_style(
+    mut doc: spattershot.core.Document,
+    sel: spattershot.core.Selection,
+    st: spattershot.core.RedactStyle,
+) -> bool {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return false }
+            match doc.annotations[idx] {
+                .ManualRedact { rect, color, blur_radius, pixelate_block, .. } =>
+                    doc.update_annotation(idx, .ManualRedact { rect, style: st, color, blur_radius, pixelate_block })
+                _ => false
+            }
+        }
+        .Auto { idx } => {
+            if idx >= doc.auto_redacts.len() { return false }
+            let cur = doc.auto_redacts[idx]
+            let next = spattershot.core.AutoRedactItem {
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                enabled: true, style: .Some(st), solid_color: cur.solid_color,
+                blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
+            }
+            doc.update_auto_item(idx, move next)
+        }
+    }
+}
+
+pub fn mutate_selected_blur(mut doc: spattershot.core.Document, sel: spattershot.core.Selection, delta: i32) -> Option<u32> {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return .None }
+            match doc.annotations[idx] {
+                .ManualRedact { rect, style, color, blur_radius, pixelate_block } => {
+                    let base = if blur_radius > 0u32 { blur_radius } else { doc.blur_radius }
+                    let raw = base.to_i32() + delta
+                    let next_r = if raw < 16 { 16u32 } else if raw > 32 { 32u32 } else { raw.to_u32() }
+                    if next_r == base { return .None }
+                    if doc.update_annotation(idx, .ManualRedact { rect, style, color, blur_radius: next_r, pixelate_block }) { .Some(next_r) } else { .None }
+                }
+                _ => .None
+            }
+        }
+        .Auto { idx } => {
+            if idx >= doc.auto_redacts.len() { return .None }
+            let cur = doc.auto_redacts[idx]
+            let base = cur.effective_blur(doc.blur_radius)
+            let raw = base.to_i32() + delta
+            let next_r = if raw < 16 { 16u32 } else if raw > 32 { 32u32 } else { raw.to_u32() }
+            if next_r == base { return .None }
+            let next = spattershot.core.AutoRedactItem {
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
+                blur_radius: next_r, pixelate_block: cur.pixelate_block,
+            }
+            if doc.update_auto_item(idx, move next) { .Some(next_r) } else { .None }
+        }
+    }
+}
+
+pub fn mutate_selected_pixelate(mut doc: spattershot.core.Document, sel: spattershot.core.Selection, delta: i32) -> Option<u32> {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return .None }
+            match doc.annotations[idx] {
+                .ManualRedact { rect, style, color, blur_radius, pixelate_block } => {
+                    let base = if pixelate_block > 0u32 { pixelate_block } else { doc.pixelate_block }
+                    let raw = base.to_i32() + delta
+                    let next_b = if raw < 16 { 16u32 } else if raw > 40 { 40u32 } else { raw.to_u32() }
+                    if next_b == base { return .None }
+                    if doc.update_annotation(idx, .ManualRedact { rect, style, color, blur_radius, pixelate_block: next_b }) { .Some(next_b) } else { .None }
+                }
+                _ => .None
+            }
+        }
+        .Auto { idx } => {
+            if idx >= doc.auto_redacts.len() { return .None }
+            let cur = doc.auto_redacts[idx]
+            let base = cur.effective_pixelate(doc.pixelate_block)
+            let raw = base.to_i32() + delta
+            let next_b = if raw < 16 { 16u32 } else if raw > 40 { 40u32 } else { raw.to_u32() }
+            if next_b == base { return .None }
+            let next = spattershot.core.AutoRedactItem {
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
+                blur_radius: cur.blur_radius, pixelate_block: next_b,
+            }
+            if doc.update_auto_item(idx, move next) { .Some(next_b) } else { .None }
+        }
+    }
+}
+
+pub fn mutate_selected_stroke(mut doc: spattershot.core.Document, sel: spattershot.core.Selection, w_setting: u32) -> bool {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return false }
+            let thick = effective_stroke_px(w_setting, doc.base.w, doc.base.h)
+            let cur = spattershot.core.clone_annotation(doc.annotations[idx])
+            match move cur {
+                .Arrow { x0, y0, x1, y1, color, .. } =>
+                    doc.update_annotation(idx, .Arrow { x0, y0, x1, y1, color, thickness: thick })
+                .RectOutline { rect, color, .. } =>
+                    doc.update_annotation(idx, .RectOutline { rect, color, thickness: thick })
+                .Freehand { points, color, .. } =>
+                    doc.update_annotation(idx, .Freehand { points, color, thickness: thick })
+                _ => false
+            }
+        }
+        .Auto { .. } => false
+    }
+}
+
+pub fn mutate_selected_spotlight_dim(mut doc: spattershot.core.Document, sel: spattershot.core.Selection, dim: u8) -> bool {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return false }
+            match doc.annotations[idx] {
+                .Spotlight { rect, .. } =>
+                    doc.update_annotation(idx, .Spotlight { rect, dim_opacity: dim })
+                _ => false
+            }
+        }
+        .Auto { .. } => false
+    }
+}
+
+pub fn mutate_selected_text_style(
+    mut doc: spattershot.core.Document,
+    sel: spattershot.core.Selection,
+    new_font_setting: Option<u32>,
+    toggle_bg: bool,
+) -> bool needs { spattershot.macos.Sys } {
+    match sel {
+        .Manual { idx } => {
+            if idx >= doc.annotations.len() { return false }
+            let cur = spattershot.core.clone_annotation(doc.annotations[idx])
+            match move cur {
+                .TextCallout { x, y, text, color, font_size, with_bg, .. } => {
+                    let nf = match new_font_setting {
+                        .Some(fs) => effective_font_px(fs, doc.base.w, doc.base.h)
+                        .None => font_size
+                    }
+                    let nb = if toggle_bg { !with_bg } else { with_bg }
+                    let (mw, mh) = spattershot.macos.measure_text_px(text, nf, nb)
+                    doc.update_annotation(idx, .TextCallout { x, y, w: mw, h: mh, text, color, font_size: nf, with_bg: nb })
+                }
+                _ => false
+            }
+        }
+        .Auto { .. } => false
+    }
+}
+
+pub fn switch_history_slot(
+    target_idx: u64,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if target_idx >= history.len() || target_idx == history.active_idx { return }
+    let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
+    doc = history.switch_to(move prev, target_idx)
+    cache.has_pixels = false
+    ui_state.history_idx = history.active_idx
+    ui_state.history_count = history.len()
+    ui_state.selected = .None
+    ui_state.edit_drag = EditDrag {}
+    ui_state.drag = DragPreview {}
+    ui_state.text_ed = TextEditorState {}
+    ui_state.zoom = .Fit
+    ui_state.pan_x = 0
+    ui_state.pan_y = 0
+    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+    ui_state.show_toast("Capture ${target_idx + 1u64}/${history.len()}", std.perf.now_ns())
+}
+
+pub fn show_editor_window(
+    doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if needs_texture_refresh(ui_state, cache) {
+        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+    } else if !ui_state.has_image {
+        ui_state.tex = ui.ImageId.none()
+    }
+    sh.set_visible(true)
+    ui_state.window_visible = true
+}
+
+pub fn prepare_for_capture(
+    mut ui_state: UiState,
+    mut timer: TimerState,
+    mut scroll: ScrollSession,
+    mut sh: ui.Window,
+) needs { ui.WindowHost, spattershot.macos.Sys } {
+    let (had_timer, had_scroll) = cancel_active_timer_and_scroll(mut timer, mut scroll)
+    if had_timer { spattershot.macos.countdown_close() }
+    if had_scroll { spattershot.macos.scroll_hud_close() }
+    spattershot.macos.set_cursor_hidden(false)
+    ui_state.last_cursor_hidden = false
+    let _ = sh.set_cursor(.Default)
+    ui_state.last_cursor_pointer = false
+    ui_state.settings_open = false
+    ui_state.color_palette_open = false
+    ui_state.capture_menu_open = false
+    ui_state.frame_menu_open = false
+    ui_state.text_ed.open = false
+    ui_state.drag = DragPreview {}
+    ui_state.edit_drag = EditDrag {}
+    ui_state.freehand_pts = []
+    ui_state.sel_freehand_pts = []
+    spattershot.macos.qa_close()
+    ui_state.quick_access = QuickAccessState {}
+}
+

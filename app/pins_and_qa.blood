@@ -1,0 +1,187 @@
+/// Pin management, OCR text copy, and Quick Access overlay actions.
+namespace spattershot.app
+
+pub fn cancel_ocr_and_qa_pending(mut active_ocr_job: u64, mut ui_state: UiState) {
+    active_ocr_job = 0u64
+    ui_state.ocr_scanning = false
+    ui_state.quick_access = QuickAccessState {
+        pending_action: .None,
+        ..ui_state.quick_access
+    }
+}
+
+pub fn clone_doc_for_pin(doc: spattershot.core.Document) -> spattershot.core.Document {
+    let base_copy = image.Image {
+        w: doc.base.w,
+        h: doc.base.h,
+        pixels: spattershot.core.clone_pixels(doc.base.pixels.view_of()),
+    }
+    let out = spattershot.core.Document.new(move base_copy)
+    out.auto_redact_active = doc.auto_redact_active
+    out.redact_style = doc.redact_style
+    out.blur_radius = doc.blur_radius
+    out.pixelate_block = doc.pixelate_block
+    out.crop = doc.crop
+    out.beautify = doc.beautify
+    out.next_step = doc.next_step
+    out.render_gen = doc.render_gen
+    if doc.beautify_bg is .Some(bg) {
+        out.beautify_bg = .Some(image.Image {
+            w: bg.w,
+            h: bg.h,
+            pixels: spattershot.core.clone_pixels(bg.pixels.view_of()),
+        })
+    }
+    for i in 0..doc.ocr_lines.len() {
+        let l = doc.ocr_lines[i]
+        let toks: Vec<spattershot.core.OcrToken> = []
+        for ti in 0..l.tokens.len() {
+            let t = l.tokens[ti]
+            toks.push(spattershot.core.OcrToken { text: t.text.clone(), x: t.x, y: t.y, w: t.w, h: t.h })
+        }
+        out.ocr_lines.push(spattershot.core.OcrLine {
+            text: l.text.clone(), x: l.x, y: l.y, w: l.w, h: l.h, tokens: move toks,
+        })
+    }
+    for i in 0..doc.auto_redacts.len() {
+        out.auto_redacts.push(spattershot.core.clone_auto_item(doc.auto_redacts[i]))
+    }
+    for i in 0..doc.annotations.len() {
+        out.annotations.push(spattershot.core.clone_annotation(doc.annotations[i]))
+    }
+    out
+}
+
+pub fn find_pin_idx(pins: [PinEntry], id: u64) -> Option<u64> {
+    for i in 0..pins.len() {
+        if pins[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn remove_pin_by_idx(mut pins: Vec<PinEntry>, drop_idx: u64) -> Option<PinEntry> {
+    if drop_idx >= pins.len() { return .None }
+    let kept: Vec<PinEntry> = []
+    let found: Option<PinEntry> = .None
+    let moved = std.mem.replace(mut pins, [])
+    let idx: u64 = 0u64
+    moved.drain_with(|move entry| {
+        if idx == drop_idx {
+            found = .Some(move entry)
+        } else {
+            kept.push(move entry)
+        }
+        idx += 1u64
+    })
+    pins = move kept
+    move found
+}
+
+pub fn create_pin_from_doc(
+    doc: spattershot.core.Document,
+    mut pins: Vec<PinEntry>,
+    mut ui_state: UiState,
+) needs { spattershot.macos.Sys } {
+    if pins.len() >= MAX_PINS {
+        ui_state.show_toast("Max 8 pinned screenshots open - close one first", std.perf.now_ns())
+        return
+    }
+    let rendered = render_doc_native(doc, .None)
+    let id = spattershot.macos.pin_create(
+        rendered.pixels.view_of(), rendered.w, rendered.h, ui_state.privacy_shield,
+    )
+    if id > 0u64 {
+        pins.push(PinEntry { id, doc: clone_doc_for_pin(doc) })
+        ui_state.pin_count = spattershot.macos.pin_count()
+        ui_state.status_msg = "Pinned floating screenshot (#${ui_state.pin_count})"
+        ui_state.show_toast("Pinned floating screenshot", std.perf.now_ns())
+    } else {
+        ui_state.show_toast("Could not create pinned screenshot", std.perf.now_ns())
+    }
+}
+
+pub fn perform_copy_ocr_text(
+    mut doc: spattershot.core.Document,
+    mut ui_state: UiState,
+) needs { spattershot.macos.Sys } {
+    if !ui_state.has_image || doc.base.w == 0u32 || doc.base.h == 0u32 { return }
+    if ui_state.ocr_scanning {
+        let msg = "Scanning secrets... wait before copying OCR text"
+        ui_state.status_msg = msg.clone()
+        ui_state.show_toast(msg, std.perf.now_ns())
+        return
+    }
+    if doc.ocr_lines.is_empty() {
+        let json = try {
+            spattershot.macos.ocr_rgba_json(doc.base.pixels.view_of(), doc.base.w.to_u64(), doc.base.h.to_u64())?
+        } catch {
+            spattershot.macos.BridgeError { .. } => ""
+        }
+        if !json.is_empty() {
+            let lines = spattershot.core.parse_ocr_lines(json)
+            doc.ocr_lines = move lines
+        }
+    }
+    let text = spattershot.core.extract_ocr_plain_text(doc.ocr_lines.view_of(), doc.crop, doc.base.w, doc.base.h)
+    if text.is_empty() {
+        ui_state.status_msg = "No text detected in image"
+        ui_state.show_toast("No text detected in image", std.perf.now_ns())
+        return
+    }
+    let ok = spattershot.macos.clipboard_write_text_privacy(text, ui_state.settings.transient_clipboard)
+    if ok {
+        let m = "Copied OCR text (${text.len()} bytes)"
+        ui_state.status_msg = m.clone()
+        ui_state.show_toast(m, std.perf.now_ns())
+    } else {
+        ui_state.status_msg = "Failed to copy OCR text"
+    }
+}
+
+pub fn execute_qa_action(
+    act: QaPendingAction,
+    mut doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut pins: Vec<PinEntry>,
+) needs { spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    match act {
+        .None => {}
+        .Copy => {
+            if export_clean_png_native(doc, cache, ui_state.settings.export_1x) is .Some(png) {
+                let ok = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
+                let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
+                if ok {
+                    ui_state.status_msg = "Copied clean EXIF-free PNG (${kb} KB)"
+                    ui_state.show_toast(ui_state.status_msg.clone(), std.perf.now_ns())
+                }
+            }
+            spattershot.macos.qa_close()
+            ui_state.quick_access = QuickAccessState {}
+        }
+        .Save => {
+            if save_clean_export_to_dir(doc, cache, ui_state.settings) is .Some((saved, kb, ext)) {
+                if ui_state.settings.auto_copy_on_save {
+                    if export_clean_png_native(doc, cache, ui_state.settings.export_1x) is .Some(png) {
+                        let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
+                    }
+                }
+                ui_state.status_msg = "Saved: ${saved}"
+                ui_state.show_toast("Saved .${ext} (${kb} KB)", std.perf.now_ns())
+            }
+            spattershot.macos.qa_close()
+            ui_state.quick_access = QuickAccessState {}
+        }
+        .Pin => {
+            spattershot.macos.qa_close()
+            ui_state.quick_access = QuickAccessState {}
+            create_pin_from_doc(doc, mut pins, mut ui_state)
+        }
+        .CopyOcr => {
+            spattershot.macos.qa_close()
+            ui_state.quick_access = QuickAccessState {}
+            perform_copy_ocr_text(mut doc, mut ui_state)
+        }
+    }
+}
+
