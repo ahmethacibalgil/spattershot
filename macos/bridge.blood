@@ -145,6 +145,7 @@ pub shareable extern service Sys {
     ) -> u64 = "spatter_qa_update";
     priv fn qa_close() = "spatter_qa_close";
     priv fn qa_set_privacy(privacy_shield: u32) = "spatter_qa_set_privacy";
+    priv fn qa_set_style(style: u32) = "spatter_qa_set_style";
     priv fn select_screen_rect() -> u32 = "spatter_select_screen_rect";
     priv fn picker_smoke_test() -> u32 = "spatter_picker_smoke_test";
     priv fn selected_x() -> i32 = "spatter_selected_x";
@@ -458,6 +459,10 @@ pub fn qa_close() needs { Sys } { Sys.qa_close() }
 
 pub fn qa_set_privacy(privacy_shield: bool) needs { Sys } {
     Sys.qa_set_privacy(if privacy_shield { 1u32 } else { 0u32 })
+}
+
+pub fn qa_set_style_radial(radial: bool) needs { Sys } {
+    Sys.qa_set_style(if radial { 1u32 } else { 0u32 })
 }
 
 // ---- F2: Region Picker, Display Index, Sleep & Countdown Timer HUD ----

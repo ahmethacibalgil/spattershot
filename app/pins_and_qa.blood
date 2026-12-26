@@ -122,7 +122,14 @@ pub fn perform_copy_ocr_text(
             doc.ocr_lines = move lines
         }
     }
-    let text = spattershot.core.extract_ocr_plain_text(doc.ocr_lines.view_of(), doc.crop, doc.base.w, doc.base.h)
+    let (text, masked_n) = spattershot.core.extract_ocr_text_with_privacy(
+        doc.ocr_lines.view_of(),
+        doc.crop,
+        doc.base.w,
+        doc.base.h,
+        ui_state.settings.filter,
+        ui_state.settings.ocr_mask_secrets,
+    )
     if text.is_empty() {
         ui_state.status_msg = "No text detected in image"
         ui_state.show_toast("No text detected in image", std.perf.now_ns())
@@ -130,7 +137,11 @@ pub fn perform_copy_ocr_text(
     }
     let ok = spattershot.macos.clipboard_write_text_privacy(text, ui_state.settings.transient_clipboard)
     if ok {
-        let m = "Copied OCR text (${text.len()} bytes)"
+        let m = if masked_n > 0u32 {
+            "Copied OCR text (${masked_n} masked)"
+        } else {
+            "Copied OCR text (${text.len()} bytes)"
+        }
         ui_state.status_msg = m.clone()
         ui_state.show_toast(m, std.perf.now_ns())
     } else {

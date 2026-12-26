@@ -432,3 +432,78 @@ pub fn extract_ocr_plain_text(lines: [OcrLine], crop: Option<PxRect>, img_w: u32
 
     try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => "" }
 }
+
+priv fn push_str_bytes(mut dst: std.bytes.Bytes, s: str) {
+    for i in 0..s.len() {
+        dst.push_byte(s.byte(i))
+    }
+}
+
+/// Replaces sensitive tokens (matching `filter`) inside extracted OCR text with `[REDACTED:<kind>]`.
+pub fn mask_sensitive_ocr_text(text: str, filter: SecretFilter) -> (str, u32) {
+    let n = text.len()
+    if n == 0u64 { return ("", 0u32) }
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    let masked_count: u32 = 0u32
+    let i: u64 = 0u64
+    let prev_tok = ""
+
+    while i < n {
+        let b = text.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            out.push_byte(b)
+            if b == 10u8 || b == 13u8 {
+                prev_tok = ""
+            }
+            i += 1u64
+            continue
+        }
+        let start = i
+        while i < n {
+            let c = text.byte(i)
+            if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { break }
+            i += 1u64
+        }
+        let tok_buf = std.bytes.Bytes.with_capacity(i - start)
+        for j in start..i {
+            tok_buf.push_byte(text.byte(j))
+        }
+        let tok = try { std.text.from_utf8_slice(tok_buf.view_of())? } catch { std.Malformed { .. } => "" }
+        let kind_opt: Option<SecretKind> = match classify_token(tok) {
+            .Some(k) => .Some(k)
+            .None => {
+                if is_auth_scheme_keyword(prev_tok) && looks_like_opaque_token(tok) {
+                    .Some(.AuthToken)
+                } else {
+                    .None
+                }
+            }
+        }
+        if kind_opt is .Some(kind) && filter.allows(kind) {
+            push_str_bytes(mut out, "[REDACTED:${kind.label()}]")
+            masked_count += 1u32
+        } else {
+            push_str_bytes(mut out, tok)
+        }
+        prev_tok = tok
+    }
+
+    let final_str = try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => text.clone() }
+    (final_str, masked_count)
+}
+
+/// Extracts plain OCR text and optionally masks detected secrets according to `filter`.
+pub fn extract_ocr_text_with_privacy(
+    lines: [OcrLine],
+    crop: Option<PxRect>,
+    img_w: u32,
+    img_h: u32,
+    filter: SecretFilter,
+    mask_secrets: bool,
+) -> (str, u32) {
+    let raw = extract_ocr_plain_text(lines, crop, img_w, img_h)
+    if !mask_secrets || raw.len() == 0u64 {
+        return (raw, 0u32)
+    }
+    mask_sensitive_ocr_text(raw, filter)
+}

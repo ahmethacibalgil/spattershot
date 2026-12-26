@@ -158,6 +158,98 @@ pub fn ScrollHotkeyPreset.next(h: ScrollHotkeyPreset) -> ScrollHotkeyPreset {
 }
 
 @derive(Copy, Eq, Show, std.Json)
+pub enum QuickAccessStyle {
+    Radial
+    CornerCard
+}
+
+pub fn QuickAccessStyle.label(st: QuickAccessStyle) -> str {
+    match st {
+        .Radial => "Radial"
+        .CornerCard => "Corner Card"
+    }
+}
+
+pub fn QuickAccessStyle.next(st: QuickAccessStyle) -> QuickAccessStyle {
+    match st {
+        .Radial => .CornerCard
+        .CornerCard => .Radial
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum OcrHotkeyPreset {
+    Disabled
+    CmdOptShiftO
+    CtrlShiftO
+    CmdShiftO
+}
+
+pub fn OcrHotkeyPreset.label(h: OcrHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShiftO => "Cmd+Opt+Shift+O"
+        .CtrlShiftO => "Ctrl+Shift+O"
+        .CmdShiftO => "Cmd+Shift+O"
+    }
+}
+
+pub fn OcrHotkeyPreset.next(h: OcrHotkeyPreset) -> OcrHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShiftO
+        .CmdOptShiftO => .CtrlShiftO
+        .CtrlShiftO => .CmdShiftO
+        .CmdShiftO => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CopyHotkeyPreset {
+    Disabled
+    CmdOptShiftC
+    CtrlShiftC
+}
+
+pub fn CopyHotkeyPreset.label(h: CopyHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShiftC => "Cmd+Opt+Shift+C"
+        .CtrlShiftC => "Ctrl+Shift+C"
+    }
+}
+
+pub fn CopyHotkeyPreset.next(h: CopyHotkeyPreset) -> CopyHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShiftC
+        .CmdOptShiftC => .CtrlShiftC
+        .CtrlShiftC => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PinHotkeyPreset {
+    Disabled
+    CmdOptShiftP
+    CtrlShiftP
+}
+
+pub fn PinHotkeyPreset.label(h: PinHotkeyPreset) -> str {
+    match h {
+        .Disabled => "Disabled"
+        .CmdOptShiftP => "Cmd+Opt+Shift+P"
+        .CtrlShiftP => "Ctrl+Shift+P"
+    }
+}
+
+pub fn PinHotkeyPreset.next(h: PinHotkeyPreset) -> PinHotkeyPreset {
+    match h {
+        .Disabled => .CmdOptShiftP
+        .CmdOptShiftP => .CtrlShiftP
+        .CtrlShiftP => .Disabled
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
 pub struct AppSettings {
     pub default_redact_style: RedactStyle = .Solid
     pub blur_radius: u32 = 18u32
@@ -184,8 +276,13 @@ pub struct AppSettings {
     pub hotkey_fullscreen: FullHotkeyPreset = .Disabled
     pub hotkey_prev_area: PrevHotkeyPreset = .Disabled
     pub hotkey_scrolling: ScrollHotkeyPreset = .Disabled
+    pub hotkey_ocr: OcrHotkeyPreset = .Disabled
+    pub hotkey_copy_redacted: CopyHotkeyPreset = .Disabled
+    pub hotkey_pin: PinHotkeyPreset = .Disabled
     pub quick_access_enabled: bool = true
+    pub quick_access_style: QuickAccessStyle = .Radial
     pub quick_access_timeout_s: u32 = 0u32
+    pub ocr_mask_secrets: bool = true
     pub beautify_aspect: BeautifyAspect = .Auto
     pub last_capture_rect: Option<ScreenRect> = .None
 }
@@ -231,8 +328,13 @@ priv struct AppSettingsWire {
     @std.Json(default: true) hotkey_fullscreen: Option<FullHotkeyPreset>
     @std.Json(default: true) hotkey_prev_area: Option<PrevHotkeyPreset>
     @std.Json(default: true) hotkey_scrolling: Option<ScrollHotkeyPreset>
+    @std.Json(default: true) hotkey_ocr: Option<OcrHotkeyPreset>
+    @std.Json(default: true) hotkey_copy_redacted: Option<CopyHotkeyPreset>
+    @std.Json(default: true) hotkey_pin: Option<PinHotkeyPreset>
     @std.Json(default: true) quick_access_enabled: Option<bool>
+    @std.Json(default: true) quick_access_style: Option<QuickAccessStyle>
     @std.Json(default: true) quick_access_timeout_s: Option<u32>
+    @std.Json(default: true) ocr_mask_secrets: Option<bool>
     @std.Json(default: true) beautify_aspect: Option<BeautifyAspect>
     @std.Json(default: true) last_capture_rect: Option<ScreenRect>
 }
@@ -272,8 +374,13 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         hotkey_fullscreen: s.hotkey_fullscreen,
         hotkey_prev_area: s.hotkey_prev_area,
         hotkey_scrolling: s.hotkey_scrolling,
+        hotkey_ocr: s.hotkey_ocr,
+        hotkey_copy_redacted: s.hotkey_copy_redacted,
+        hotkey_pin: s.hotkey_pin,
         quick_access_enabled: s.quick_access_enabled,
+        quick_access_style: s.quick_access_style,
         quick_access_timeout_s: clamp_u32(s.quick_access_timeout_s, 0u32, 60u32),
+        ocr_mask_secrets: s.ocr_mask_secrets,
         beautify_aspect: s.beautify_aspect,
         last_capture_rect: s.last_capture_rect,
     }
@@ -329,8 +436,13 @@ pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings {
         hotkey_fullscreen: wire.hotkey_fullscreen ?? def.hotkey_fullscreen,
         hotkey_prev_area: wire.hotkey_prev_area ?? def.hotkey_prev_area,
         hotkey_scrolling: wire.hotkey_scrolling ?? def.hotkey_scrolling,
+        hotkey_ocr: wire.hotkey_ocr ?? def.hotkey_ocr,
+        hotkey_copy_redacted: wire.hotkey_copy_redacted ?? def.hotkey_copy_redacted,
+        hotkey_pin: wire.hotkey_pin ?? def.hotkey_pin,
         quick_access_enabled: wire.quick_access_enabled ?? def.quick_access_enabled,
+        quick_access_style: wire.quick_access_style ?? def.quick_access_style,
         quick_access_timeout_s: wire.quick_access_timeout_s ?? def.quick_access_timeout_s,
+        ocr_mask_secrets: wire.ocr_mask_secrets ?? def.ocr_mask_secrets,
         beautify_aspect: wire.beautify_aspect ?? def.beautify_aspect,
         last_capture_rect: match wire.last_capture_rect {
             .Some(r) => .Some(r)

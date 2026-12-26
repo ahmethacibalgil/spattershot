@@ -824,3 +824,21 @@ test "secret detect ignores doc IPv4 and placeholder home paths and catches wrap
     assert hits[0u64].kind == .ApiKey
     assert hits[1u64].kind == .ApiKey
 }
+
+test "OCR text masking and Radial Quick Access default settings" {
+    let def = AppSettings.defaults()
+    assert def.quick_access_style == .Radial
+    assert def.ocr_mask_secrets
+
+    let wire_rt = AppSettings.from_json_or_default("{\"quick_access_style\":\"CornerCard\",\"ocr_mask_secrets\":false,\"hotkey_ocr\":\"CmdOptShiftO\"}")
+    assert wire_rt.quick_access_style == .CornerCard
+    assert !wire_rt.ocr_mask_secrets
+    assert wire_rt.hotkey_ocr == .CmdOptShiftO
+
+    let (masked, count) = mask_sensitive_ocr_text("mail alice.dev@company.io key sk-proj-abc123def456ghi789jkl012 ok", SecretFilter {})
+    assert count == 2u32
+    assert masked.contains("[REDACTED:Email]")
+    assert masked.contains("[REDACTED:API Key]")
+    assert masked.contains("ok")
+    assert !masked.contains("alice.dev@company.io")
+}

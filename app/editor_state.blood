@@ -145,11 +145,19 @@ pub enum Msg {
     CycleExportFormat
     ToggleTransientClipboard
     ToggleQuickAccessEnabled
+    CycleQuickAccessStyle
     CycleQuickAccessTimeout
+    ToggleOcrMaskSecrets
     CycleHotkeyPreset
     CycleFullHotkey
     CyclePrevHotkey
     CycleScrollHotkey
+    CycleOcrHotkey
+    CycleCopyHotkey
+    CyclePinHotkey
+    CaptureAreaOcr
+    CaptureAreaCopy
+    CaptureAreaPin
     ToggleLaunchAtLogin
     ToggleFilterApiKey
     ToggleFilterJwt
@@ -633,6 +641,9 @@ pub struct UiState {
     pub hotkey_full_conflict: bool = false
     pub hotkey_prev_conflict: bool = false
     pub hotkey_scroll_conflict: bool = false
+    pub hotkey_ocr_conflict: bool = false
+    pub hotkey_copy_conflict: bool = false
+    pub hotkey_pin_conflict: bool = false
     pub launch_at_login: bool = false
     pub history_count: u64 = 0u64
     pub history_idx: u64 = 0u64

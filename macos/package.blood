@@ -60,6 +60,7 @@ Package {
             "spatter_qa_update",
             "spatter_qa_close",
             "spatter_qa_set_privacy",
+            "spatter_qa_set_style",
             "spatter_select_screen_rect",
             "spatter_picker_smoke_test",
             "spatter_selected_x",

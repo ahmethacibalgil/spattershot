@@ -6,12 +6,18 @@ pub const HOTKEY_CAPTURE_AREA: u32 = 1u32
 pub const HOTKEY_CAPTURE_FULLSCREEN: u32 = 2u32
 pub const HOTKEY_CAPTURE_PREV: u32 = 3u32
 pub const HOTKEY_CAPTURE_SCROLL: u32 = 4u32
+pub const HOTKEY_CAPTURE_OCR: u32 = 5u32
+pub const HOTKEY_CAPTURE_COPY: u32 = 6u32
+pub const HOTKEY_CAPTURE_PIN: u32 = 7u32
 pub const MAC_KEYCODE_4: u32 = 21u32
 pub const MAC_KEYCODE_3: u32 = 20u32
 pub const MAC_KEYCODE_2: u32 = 19u32
 pub const MAC_KEYCODE_F: u32 = 3u32
 pub const MAC_KEYCODE_R: u32 = 15u32
 pub const MAC_KEYCODE_L: u32 = 37u32
+pub const MAC_KEYCODE_O: u32 = 31u32
+pub const MAC_KEYCODE_C: u32 = 8u32
+pub const MAC_KEYCODE_P: u32 = 35u32
 
 priv fn settings_paths() -> Option<(str, str, str)> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
@@ -319,11 +325,51 @@ pub fn apply_scroll_hotkey_preset(
     }
 }
 
+pub fn apply_ocr_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.OcrHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_OCR)
+    match preset {
+        .Disabled => true
+        .CmdOptShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, opt: true, shift: true })
+        .CtrlShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { ctrl: true, shift: true })
+        .CmdShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, shift: true })
+    }
+}
+
+pub fn apply_copy_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.CopyHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_COPY)
+    match preset {
+        .Disabled => true
+        .CmdOptShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { cmd: true, opt: true, shift: true })
+        .CtrlShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
+pub fn apply_pin_hotkey_preset(
+    mut sh: ui.Window,
+    preset: spattershot.core.PinHotkeyPreset,
+) -> bool needs { ui.WindowHost } {
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PIN)
+    match preset {
+        .Disabled => true
+        .CmdOptShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { cmd: true, opt: true, shift: true })
+        .CtrlShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { ctrl: true, shift: true })
+    }
+}
+
 pub fn unregister_all_hotkeys(mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_AREA)
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_FULLSCREEN)
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PREV)
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_SCROLL)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_OCR)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_COPY)
+    let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PIN)
 }
 
 /// One-shot session snapshot saved in user-private `0700` `~/.cache/spattershot/session/`

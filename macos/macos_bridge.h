@@ -159,6 +159,8 @@ uint64_t spatter_qa_update(
 );
 void spatter_qa_close(void);
 void spatter_qa_set_privacy(uint32_t privacy_shield);
+// 0 = Corner Card, 1 = Radial menu centered at cursor (default)
+void spatter_qa_set_style(uint32_t style);
 
 // F2: Interactive Region Picker, Display Index, Sleep, and Countdown Timer HUD
 uint32_t spatter_select_screen_rect(void);

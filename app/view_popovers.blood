@@ -221,11 +221,40 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
             if s.hotkey_scroll_conflict {
                 v.text("s_hks_warn", "Scroll hotkey conflict", warn_st)
             }
+            v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hko_lbl", "Capture OCR: ${set.hotkey_ocr.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hko_btn", "Change", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
+            }
+            if s.hotkey_ocr_conflict {
+                v.text("s_hko_warn", "OCR hotkey conflict", warn_st)
+            }
+            v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hkc_lbl", "Capture Copy: ${set.hotkey_copy_redacted.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hkc_btn", "Change", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
+            }
+            if s.hotkey_copy_conflict {
+                v.text("s_hkc_warn", "Copy hotkey conflict", warn_st)
+            }
+            v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hkpin_lbl", "Capture Pin: ${set.hotkey_pin.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hkpin_btn", "Change", action_btn_style(false, false), .Dark, .CyclePinHotkey)
+            }
+            if s.hotkey_pin_conflict {
+                v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st)
+            }
             let key_hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(138u8, 146u8, 166u8, 1.0)) })
             v.text("s_ed_keys1", "Tools: V Select  B Redact  A Arrow  U Box  H Mark", key_hint_st)
             v.text("s_ed_keys2", "X Text  N Step  S Spotlight  F Pen  C Crop", key_hint_st)
             v.text("s_ed_keys3", "Cmd+C Copy  Cmd+Shift+C OCR  Cmd+P Pin  Cmd+S Save", key_hint_st)
-            ui.kit.switch_compact(mut v, "sw_qa", "Quick Access Card After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+            ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+            v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_qast_lbl", "Quick Access style: ${set.quick_access_style.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_qast_btn", "Switch", action_btn_style(false, false), .Dark, .CycleQuickAccessStyle)
+            }
             v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                 let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
                 v.text("s_qa_lbl", "Quick Access dismiss: ${qa_lbl}", val_st)
@@ -255,6 +284,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
             }
             ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
             ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy Vision OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
+            ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
             ui.kit.switch_compact(mut v, "sw_shield_def", "Screen-Share Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
             ui.kit.switch_compact(mut v, "sw_trans_clip", "Hide Copies From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
 

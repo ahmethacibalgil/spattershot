@@ -95,6 +95,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let hkf_ok = apply_full_hotkey_preset(mut sh, persisted.hotkey_fullscreen)
         let hkp_ok = apply_prev_hotkey_preset(mut sh, persisted.hotkey_prev_area)
         let hks_ok = apply_scroll_hotkey_preset(mut sh, persisted.hotkey_scrolling)
+        let hko_ok = apply_ocr_hotkey_preset(mut sh, persisted.hotkey_ocr)
+        let hkc_ok = apply_copy_hotkey_preset(mut sh, persisted.hotkey_copy_redacted)
+        let hkpin_ok = apply_pin_hotkey_preset(mut sh, persisted.hotkey_pin)
+        spattershot.macos.qa_set_style_radial(persisted.quick_access_style == .Radial)
 
         let slot = ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }
         let doc = spattershot.core.Document.empty()
@@ -109,6 +113,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         ui_state.hotkey_full_conflict = !hkf_ok
         ui_state.hotkey_prev_conflict = !hkp_ok
         ui_state.hotkey_scroll_conflict = !hks_ok
+        ui_state.hotkey_ocr_conflict = !hko_ok
+        ui_state.hotkey_copy_conflict = !hkc_ok
+        ui_state.hotkey_pin_conflict = !hkpin_ok
         if !hk_ok {
             ui_state.status_msg = "Hotkey conflict (${persisted.hotkey_preset.label()}) - change in Settings"
         }
@@ -299,6 +306,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                         continue
                     } else if hk_id == HOTKEY_CAPTURE_SCROLL {
                         handle_editor_action(.CaptureScrolling, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                        dirty = true
+                        continue
+                    } else if hk_id == HOTKEY_CAPTURE_OCR {
+                        handle_editor_action(.CaptureAreaOcr, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                        dirty = true
+                        continue
+                    } else if hk_id == HOTKEY_CAPTURE_COPY {
+                        handle_editor_action(.CaptureAreaCopy, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                        dirty = true
+                        continue
+                    } else if hk_id == HOTKEY_CAPTURE_PIN {
+                        handle_editor_action(.CaptureAreaPin, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
                         dirty = true
                         continue
                     }

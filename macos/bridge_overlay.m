@@ -225,9 +225,11 @@ void spatter_overlay_destroy(void) {
     if (rfd >= 0) close(rfd);
 }
 
-// ---- F1: Quick Access Overlay ----
+// ---- F1: Quick Access Overlay (Radial default + Corner Card option) ----
 
 static NSPanel *g_qa_panel = nil;
+static NSPanel *g_qa_radial_panel = nil;
+static uint32_t g_qa_style = 1u; // 1 = Radial (default), 0 = Corner Card
 static uint64_t g_qa_id = 0ULL;
 static uint64_t g_qa_next_id = 0ULL;
 
@@ -241,6 +243,188 @@ static uint64_t g_qa_next_id = 0ULL;
         spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id);
     }
 }
+@end
+
+@interface SpatterRadialQaPanel : NSPanel
+@end
+
+@implementation SpatterRadialQaPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface SpatterRadialQaView : NSView
+@property (nonatomic, strong) SpatterQaThumbView *thumbView;
+@property (nonatomic, strong) NSTextField *badgeLabel;
+@property (nonatomic, strong) NSView *badgePill;
+@property (nonatomic, strong) NSTrackingArea *hoverArea;
+- (void)applyBadgeText:(NSString *)badge;
+- (void)onQaCopy:(id)sender;
+- (void)onQaSave:(id)sender;
+- (void)onQaEdit:(id)sender;
+- (void)onQaPin:(id)sender;
+- (void)onQaOcr:(id)sender;
+- (void)onQaDel:(id)sender;
+@end
+
+@implementation SpatterRadialQaView
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.wantsLayer = YES;
+        CGFloat size = frame.size.width;
+        CGFloat cx = size * 0.5;
+        CGFloat cy = size * 0.5;
+
+        // Translucent outer ring backdrop
+        NSView *ring = [[NSView alloc] initWithFrame:NSMakeRect(10.0, 10.0, size - 20.0, size - 20.0)];
+        ring.wantsLayer = YES;
+        ring.layer.cornerRadius = (size - 20.0) * 0.5;
+        ring.layer.backgroundColor = [NSColor colorWithSRGBRed:0.06 green:0.07 blue:0.10 alpha:0.86].CGColor;
+        ring.layer.borderWidth = 1.2;
+        ring.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16].CGColor;
+        [self addSubview:ring];
+
+        // Center circular thumbnail preview (96x96)
+        CGFloat thumbSize = 96.0;
+        self.thumbView = [[SpatterQaThumbView alloc] initWithFrame:NSMakeRect(cx - thumbSize * 0.5, cy - thumbSize * 0.5 + 8.0, thumbSize, thumbSize)];
+        self.thumbView.imageScaling = NSImageScaleProportionallyUpOrDown;
+        self.thumbView.wantsLayer = YES;
+        self.thumbView.layer.cornerRadius = thumbSize * 0.5;
+        self.thumbView.layer.masksToBounds = YES;
+        self.thumbView.layer.borderWidth = 2.0;
+        self.thumbView.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.28].CGColor;
+        self.thumbView.layer.backgroundColor = [NSColor colorWithSRGBRed:0.05 green:0.055 blue:0.075 alpha:1.0].CGColor;
+        self.thumbView.toolTip = @"Click or press E to edit";
+        [self addSubview:self.thumbView];
+
+        // Compact status badge pill under center thumbnail
+        self.badgePill = [[NSView alloc] initWithFrame:NSMakeRect(cx - 54.0, cy - thumbSize * 0.5 - 14.0, 108.0, 20.0)];
+        self.badgePill.wantsLayer = YES;
+        self.badgePill.layer.cornerRadius = 10.0;
+        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.14 green:0.20 blue:0.28 alpha:0.95].CGColor;
+        [self addSubview:self.badgePill];
+
+        self.badgeLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(6.0, 2.0, 96.0, 15.0)];
+        self.badgeLabel.bezeled = NO;
+        self.badgeLabel.drawsBackground = NO;
+        self.badgeLabel.editable = NO;
+        self.badgeLabel.selectable = NO;
+        self.badgeLabel.alignment = NSTextAlignmentCenter;
+        self.badgeLabel.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
+        self.badgeLabel.textColor = [NSColor colorWithSRGBRed:0.86 green:0.92 blue:0.99 alpha:1.0];
+        self.badgeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.badgePill addSubview:self.badgeLabel];
+
+        // 6 radial action nodes around center (hexagonal orbit)
+        NSArray<NSString *> *titles = @[@"Copy\nC", @"Save\nS", @"OCR\nO", @"Edit\nE", @"Pin\nP", @"Del\n⌫"];
+        SEL actions[6] = {
+            @selector(onQaCopy:),
+            @selector(onQaSave:),
+            @selector(onQaOcr:),
+            @selector(onQaEdit:),
+            @selector(onQaPin:),
+            @selector(onQaDel:)
+        };
+        CGFloat anglesDeg[6] = { 90.0, 30.0, -30.0, -90.0, -150.0, 150.0 };
+        CGFloat orbitR = 104.0;
+        CGFloat nodeSize = 54.0;
+
+        for (int i = 0; i < 6; i++) {
+            double rad = anglesDeg[i] * M_PI / 180.0;
+            CGFloat bx = cx + (CGFloat)cos(rad) * orbitR - nodeSize * 0.5;
+            CGFloat by = cy + (CGFloat)sin(rad) * orbitR - nodeSize * 0.5;
+            NSColor *bg = (i == 0)
+                ? [NSColor colorWithSRGBRed:0.20 green:0.46 blue:0.96 alpha:0.96]
+                : (i == 5
+                    ? [NSColor colorWithSRGBRed:0.62 green:0.16 blue:0.20 alpha:0.92]
+                    : [NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.24 alpha:0.94]);
+
+            NSButton *btn = spatter_make_hud_button(titles[i], NSMakeRect(bx, by, nodeSize, nodeSize), self, actions[i], bg, [NSColor whiteColor], 10.5);
+            btn.layer.cornerRadius = nodeSize * 0.5;
+            btn.layer.borderWidth = 1.0;
+            btn.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20].CGColor;
+            [self addSubview:btn];
+        }
+    }
+    return self;
+}
+
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)keyDown:(NSEvent *)event {
+    if (g_qa_id == 0ULL) return;
+    unsigned short keyCode = event.keyCode;
+    if (keyCode == 53u) { // Esc
+        spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_id);
+        return;
+    }
+    if (keyCode == 51u || keyCode == 117u) { // Backspace / Forward Delete
+        spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_id);
+        return;
+    }
+    NSString *ch = [event.charactersIgnoringModifiers lowercaseString];
+    if ([ch isEqualToString:@"c"]) spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_id);
+    else if ([ch isEqualToString:@"s"]) spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_id);
+    else if ([ch isEqualToString:@"o"]) spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_id);
+    else if ([ch isEqualToString:@"e"]) spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id);
+    else if ([ch isEqualToString:@"p"]) spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_id);
+    else [super keyDown:event];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    if (g_qa_id > 0ULL) {
+        spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_id);
+    }
+}
+
+- (void)applyBadgeText:(NSString *)badge {
+    NSString *txt = (badge && badge.length > 0) ? badge : @"Clean";
+    self.badgeLabel.stringValue = txt;
+    NSString *lower = [txt lowercaseString];
+    if ([lower containsString:@"scan"]) {
+        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.45 green:0.30 blue:0.06 alpha:0.95].CGColor;
+        self.badgeLabel.textColor = [NSColor colorWithSRGBRed:1.0 green:0.86 blue:0.45 alpha:1.0];
+    } else if ([lower containsString:@"redact"]) {
+        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.08 green:0.35 blue:0.20 alpha:0.95].CGColor;
+        self.badgeLabel.textColor = [NSColor colorWithSRGBRed:0.58 green:0.96 blue:0.72 alpha:1.0];
+    } else {
+        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.14 green:0.20 blue:0.28 alpha:0.95].CGColor;
+        self.badgeLabel.textColor = [NSColor colorWithSRGBRed:0.78 green:0.88 blue:0.98 alpha:1.0];
+    }
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.hoverArea) {
+        [self removeTrackingArea:self.hoverArea];
+        self.hoverArea = nil;
+    }
+    self.hoverArea = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:self.hoverArea];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    (void)event;
+    if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_HOVER_ENTER, g_qa_id);
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_HOVER_EXIT, g_qa_id);
+}
+
+- (void)onQaCopy:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_id); }
+- (void)onQaSave:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_id); }
+- (void)onQaEdit:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id); }
+- (void)onQaPin:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_id); }
+- (void)onQaOcr:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_id); }
+- (void)onQaDel:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_id); }
 @end
 
 @interface SpatterQaCardView : NSView
@@ -393,40 +577,87 @@ uint64_t spatter_qa_show(
     NSData *imgCopy = [NSData dataWithBytes:rgba_ptr length:(NSUInteger)(w * h * 4ULL)];
     NSString *badgeStr = (badge_ptr && badge_len > 0)
         ? [[NSString alloc] initWithBytes:badge_ptr length:(NSUInteger)badge_len encoding:NSUTF8StringEncoding]
-        : @"Clean capture";
+        : @"Clean";
 
     spatter_run_on_main_sync(^{
         spatter_ensure_app_initialized_on_main();
         NSImage *img = spatter_rgba_to_nsimage((const uint8_t *)imgCopy.bytes, (uint64_t)imgCopy.length, w, h);
         if (!img) return;
 
-        NSScreen *scr = spatter_active_cocoa_screen();
-        NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0.0, 0.0, 1440.0, 900.0);
-        NSRect frame = NSMakeRect(vis.origin.x + 20.0, vis.origin.y + 20.0, 320.0, 244.0);
+        NSWindowSharingType sharing = (privacy_shield != 0u) ? NSWindowSharingNone : NSWindowSharingReadOnly;
 
-        if (!g_qa_panel) {
-            g_qa_panel = [[NSPanel alloc]
-                initWithContentRect:frame
-                          styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
-                            backing:NSBackingStoreBuffered
-                              defer:NO];
-            g_qa_panel.level = NSFloatingWindowLevel;
-            g_qa_panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
-            g_qa_panel.opaque = NO;
-            g_qa_panel.backgroundColor = [NSColor clearColor];
-            g_qa_panel.hasShadow = YES;
-            g_qa_panel.hidesOnDeactivate = NO;
-            g_qa_panel.releasedWhenClosed = NO;
-            g_qa_panel.contentView = [[SpatterQaCardView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 320.0, 244.0)];
+        if (g_qa_style == 1u) {
+            // Radial menu centered at current mouse location, clamped inside active screen's visibleFrame.
+            if (g_qa_panel) [g_qa_panel orderOut:nil];
+            const CGFloat dim = 300.0;
+            NSPoint mouse = [NSEvent mouseLocation];
+            NSScreen *targetScr = spatter_active_cocoa_screen();
+            for (NSScreen *s in [NSScreen screens]) {
+                if (NSPointInRect(mouse, s.frame)) { targetScr = s; break; }
+            }
+            NSRect vis = targetScr ? targetScr.visibleFrame : NSMakeRect(0.0, 0.0, 1440.0, 900.0);
+            CGFloat fx = mouse.x - dim * 0.5;
+            CGFloat fy = mouse.y - dim * 0.5;
+            if (fx < vis.origin.x + 8.0) fx = vis.origin.x + 8.0;
+            if (fx + dim > vis.origin.x + vis.size.width - 8.0) fx = vis.origin.x + vis.size.width - dim - 8.0;
+            if (fy < vis.origin.y + 8.0) fy = vis.origin.y + 8.0;
+            if (fy + dim > vis.origin.y + vis.size.height - 8.0) fy = vis.origin.y + vis.size.height - dim - 8.0;
+            NSRect frame = NSMakeRect(fx, fy, dim, dim);
+
+            if (!g_qa_radial_panel) {
+                g_qa_radial_panel = [[SpatterRadialQaPanel alloc]
+                    initWithContentRect:frame
+                              styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                backing:NSBackingStoreBuffered
+                                  defer:NO];
+                g_qa_radial_panel.level = NSFloatingWindowLevel;
+                g_qa_radial_panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
+                g_qa_radial_panel.opaque = NO;
+                g_qa_radial_panel.backgroundColor = [NSColor clearColor];
+                g_qa_radial_panel.hasShadow = YES;
+                g_qa_radial_panel.hidesOnDeactivate = NO;
+                g_qa_radial_panel.releasedWhenClosed = NO;
+                g_qa_radial_panel.contentView = [[SpatterRadialQaView alloc] initWithFrame:NSMakeRect(0.0, 0.0, dim, dim)];
+            } else {
+                [g_qa_radial_panel setFrame:frame display:NO];
+            }
+
+            g_qa_radial_panel.sharingType = sharing;
+            SpatterRadialQaView *rv = (SpatterRadialQaView *)g_qa_radial_panel.contentView;
+            rv.thumbView.image = img;
+            [rv applyBadgeText:badgeStr];
+            [g_qa_radial_panel makeKeyAndOrderFront:nil];
+            [g_qa_radial_panel makeFirstResponder:rv];
         } else {
-            [g_qa_panel setFrame:frame display:NO];
-        }
+            if (g_qa_radial_panel) [g_qa_radial_panel orderOut:nil];
+            NSScreen *scr = spatter_active_cocoa_screen();
+            NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0.0, 0.0, 1440.0, 900.0);
+            NSRect frame = NSMakeRect(vis.origin.x + 20.0, vis.origin.y + 20.0, 320.0, 244.0);
 
-        g_qa_panel.sharingType = (privacy_shield != 0u) ? NSWindowSharingNone : NSWindowSharingReadOnly;
-        SpatterQaCardView *card = (SpatterQaCardView *)g_qa_panel.contentView;
-        card.thumbView.image = img;
-        [card applyBadgeText:badgeStr];
-        [g_qa_panel orderFrontRegardless];
+            if (!g_qa_panel) {
+                g_qa_panel = [[NSPanel alloc]
+                    initWithContentRect:frame
+                              styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+                                backing:NSBackingStoreBuffered
+                                  defer:NO];
+                g_qa_panel.level = NSFloatingWindowLevel;
+                g_qa_panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
+                g_qa_panel.opaque = NO;
+                g_qa_panel.backgroundColor = [NSColor clearColor];
+                g_qa_panel.hasShadow = YES;
+                g_qa_panel.hidesOnDeactivate = NO;
+                g_qa_panel.releasedWhenClosed = NO;
+                g_qa_panel.contentView = [[SpatterQaCardView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 320.0, 244.0)];
+            } else {
+                [g_qa_panel setFrame:frame display:NO];
+            }
+
+            g_qa_panel.sharingType = sharing;
+            SpatterQaCardView *card = (SpatterQaCardView *)g_qa_panel.contentView;
+            card.thumbView.image = img;
+            [card applyBadgeText:badgeStr];
+            [g_qa_panel orderFrontRegardless];
+        }
 
         g_qa_id = ++g_qa_next_id;
         out_id = g_qa_id;
@@ -447,16 +678,23 @@ uint64_t spatter_qa_update(
     NSData *imgCopy = [NSData dataWithBytes:rgba_ptr length:(NSUInteger)(w * h * 4ULL)];
     NSString *badgeStr = (badge_ptr && badge_len > 0)
         ? [[NSString alloc] initWithBytes:badge_ptr length:(NSUInteger)badge_len encoding:NSUTF8StringEncoding]
-        : @"Clean capture";
+        : @"Clean";
 
     spatter_run_on_main_sync(^{
-        if (!g_qa_panel || g_qa_id == 0ULL) return;
+        if (g_qa_id == 0ULL) return;
         NSImage *img = spatter_rgba_to_nsimage((const uint8_t *)imgCopy.bytes, (uint64_t)imgCopy.length, w, h);
         if (!img) return;
-        SpatterQaCardView *card = (SpatterQaCardView *)g_qa_panel.contentView;
-        card.thumbView.image = img;
-        [card applyBadgeText:badgeStr];
-        out_id = g_qa_id;
+        if (g_qa_radial_panel && g_qa_radial_panel.isVisible) {
+            SpatterRadialQaView *rv = (SpatterRadialQaView *)g_qa_radial_panel.contentView;
+            rv.thumbView.image = img;
+            [rv applyBadgeText:badgeStr];
+            out_id = g_qa_id;
+        } else if (g_qa_panel && g_qa_panel.isVisible) {
+            SpatterQaCardView *card = (SpatterQaCardView *)g_qa_panel.contentView;
+            card.thumbView.image = img;
+            [card applyBadgeText:badgeStr];
+            out_id = g_qa_id;
+        }
     });
     return out_id;
 }
@@ -467,14 +705,27 @@ void spatter_qa_close(void) {
         if (g_qa_panel) {
             [g_qa_panel orderOut:nil];
         }
+        if (g_qa_radial_panel) {
+            [g_qa_radial_panel orderOut:nil];
+        }
     });
 }
 
 void spatter_qa_set_privacy(uint32_t privacy_shield) {
     spatter_run_on_main_sync(^{
+        NSWindowSharingType sharing = (privacy_shield != 0u) ? NSWindowSharingNone : NSWindowSharingReadOnly;
         if (g_qa_panel) {
-            g_qa_panel.sharingType = (privacy_shield != 0u) ? NSWindowSharingNone : NSWindowSharingReadOnly;
+            g_qa_panel.sharingType = sharing;
         }
+        if (g_qa_radial_panel) {
+            g_qa_radial_panel.sharingType = sharing;
+        }
+    });
+}
+
+void spatter_qa_set_style(uint32_t style) {
+    spatter_run_on_main_sync(^{
+        g_qa_style = (style == 0u) ? 0u : 1u;
     });
 }
 

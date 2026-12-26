@@ -875,6 +875,17 @@ pub fn handle_editor_action(
             ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !ui_state.settings.quick_access_enabled, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
         }
+        .CycleQuickAccessStyle => {
+            let next_st = ui_state.settings.quick_access_style.next()
+            ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..ui_state.settings }
+            spattershot.macos.qa_set_style_radial(next_st == .Radial)
+            persist_settings_or_toast(mut ui_state)
+            ui_state.show_toast("Quick Access: ${next_st.label()}", std.perf.now_ns())
+        }
+        .ToggleOcrMaskSecrets => {
+            ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !ui_state.settings.ocr_mask_secrets, ..ui_state.settings }
+            persist_settings_or_toast(mut ui_state)
+        }
         .CycleQuickAccessTimeout => {
             let cur = ui_state.settings.quick_access_timeout_s
             let next_t = if cur == 0u32 { 5u32 } else if cur <= 5u32 { 10u32 } else if cur <= 10u32 { 15u32 } else { 0u32 }
@@ -912,6 +923,96 @@ pub fn handle_editor_action(
             let ok = apply_scroll_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_scroll_conflict = !ok
             ui_state.show_toast(if ok { "Scroll hotkey: ${next_hk.label()}" } else { "Scroll hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+        }
+        .CycleOcrHotkey => {
+            let next_hk = ui_state.settings.hotkey_ocr.next()
+            ui_state.settings = spattershot.core.AppSettings { hotkey_ocr: next_hk, ..ui_state.settings }
+            persist_settings_or_toast(mut ui_state)
+            let ok = apply_ocr_hotkey_preset(mut sh, next_hk)
+            ui_state.hotkey_ocr_conflict = !ok
+            ui_state.show_toast(if ok { "OCR hotkey: ${next_hk.label()}" } else { "OCR hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+        }
+        .CycleCopyHotkey => {
+            let next_hk = ui_state.settings.hotkey_copy_redacted.next()
+            ui_state.settings = spattershot.core.AppSettings { hotkey_copy_redacted: next_hk, ..ui_state.settings }
+            persist_settings_or_toast(mut ui_state)
+            let ok = apply_copy_hotkey_preset(mut sh, next_hk)
+            ui_state.hotkey_copy_conflict = !ok
+            ui_state.show_toast(if ok { "Copy hotkey: ${next_hk.label()}" } else { "Copy hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+        }
+        .CyclePinHotkey => {
+            let next_hk = ui_state.settings.hotkey_pin.next()
+            ui_state.settings = spattershot.core.AppSettings { hotkey_pin: next_hk, ..ui_state.settings }
+            persist_settings_or_toast(mut ui_state)
+            let ok = apply_pin_hotkey_preset(mut sh, next_hk)
+            ui_state.hotkey_pin_conflict = !ok
+            ui_state.show_toast(if ok { "Pin hotkey: ${next_hk.label()}" } else { "Pin hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+        }
+        .CaptureAreaOcr => {
+            let perm = spattershot.macos.check_screen_permission()
+            ui_state.screen_perm_ok = perm
+            if !perm {
+                ui_state.perm_banner_dismissed = false
+                ui_state.status_msg = "Screen Recording permission required"
+                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
+                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+                return
+            }
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            sh.set_visible(false)
+            ui_state.window_visible = false
+            if run_screencapture(false) is .Some(img) {
+                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+                if ui_state.ocr_scanning {
+                    ui_state.quick_access = QuickAccessState { pending_action: .CopyOcr, ..ui_state.quick_access }
+                } else {
+                    perform_copy_ocr_text(mut doc, mut ui_state)
+                }
+            }
+        }
+        .CaptureAreaCopy => {
+            let perm = spattershot.macos.check_screen_permission()
+            ui_state.screen_perm_ok = perm
+            if !perm {
+                ui_state.perm_banner_dismissed = false
+                ui_state.status_msg = "Screen Recording permission required"
+                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
+                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+                return
+            }
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            sh.set_visible(false)
+            ui_state.window_visible = false
+            if run_screencapture(false) is .Some(img) {
+                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+                if ui_state.ocr_scanning {
+                    ui_state.quick_access = QuickAccessState { pending_action: .Copy, ..ui_state.quick_access }
+                } else {
+                    execute_qa_action(.Copy, mut doc, mut cache, mut ui_state, mut pins)
+                }
+            }
+        }
+        .CaptureAreaPin => {
+            let perm = spattershot.macos.check_screen_permission()
+            ui_state.screen_perm_ok = perm
+            if !perm {
+                ui_state.perm_banner_dismissed = false
+                ui_state.status_msg = "Screen Recording permission required"
+                ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
+                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+                return
+            }
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            sh.set_visible(false)
+            ui_state.window_visible = false
+            if run_screencapture(false) is .Some(img) {
+                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+                if ui_state.ocr_scanning {
+                    ui_state.quick_access = QuickAccessState { pending_action: .Pin, ..ui_state.quick_access }
+                } else {
+                    execute_qa_action(.Pin, mut doc, mut cache, mut ui_state, mut pins)
+                }
+            }
         }
         .ToggleLaunchAtLogin => {
             let target = !ui_state.launch_at_login
@@ -1004,10 +1105,14 @@ pub fn handle_editor_action(
             let _ = sh.set_screen_share_private(def.privacy_shield_default)
             spattershot.macos.pins_set_privacy(def.privacy_shield_default)
             spattershot.macos.qa_set_privacy(def.privacy_shield_default)
+            spattershot.macos.qa_set_style_radial(def.quick_access_style == .Radial)
             ui_state.hotkey_conflict = !apply_hotkey_preset(mut sh, def.hotkey_preset)
             ui_state.hotkey_full_conflict = !apply_full_hotkey_preset(mut sh, def.hotkey_fullscreen)
             ui_state.hotkey_prev_conflict = !apply_prev_hotkey_preset(mut sh, def.hotkey_prev_area)
             ui_state.hotkey_scroll_conflict = !apply_scroll_hotkey_preset(mut sh, def.hotkey_scrolling)
+            ui_state.hotkey_ocr_conflict = !apply_ocr_hotkey_preset(mut sh, def.hotkey_ocr)
+            ui_state.hotkey_copy_conflict = !apply_copy_hotkey_preset(mut sh, def.hotkey_copy_redacted)
+            ui_state.hotkey_pin_conflict = !apply_pin_hotkey_preset(mut sh, def.hotkey_pin)
             apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
             ui_state.show_toast("Settings reset to defaults", std.perf.now_ns())
         }
