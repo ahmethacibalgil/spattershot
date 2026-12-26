@@ -168,125 +168,98 @@ static void render_icon(int px, NSString *outPath) {
         }
     }
 
-    // Subtle microscope glass slide behind the blood spatter (Dexter analysis slide motif)
+    // Clean Dexter-style microscope glass slide inside police VHS viewfinder
     CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, s * 0.50, s * 0.475);
-    CGContextRotateCTM(ctx, -0.09);
-    CGRect slideRect = CGRectMake(-s * 0.245, -s * 0.115, s * 0.49, s * 0.23);
-    NSBezierPath *slide = [NSBezierPath bezierPathWithRoundedRect:slideRect xRadius:s * 0.020 yRadius:s * 0.020];
-    [[NSColor colorWithSRGBRed:0.78 green:0.88 blue:0.98 alpha:0.10] setFill];
-    [slide fill];
-    [[NSColor colorWithSRGBRed:0.88 green:0.94 blue:1.0 alpha:0.32] setStroke];
-    [slide setLineWidth:fmax(1.0, s * 0.012)];
-    [slide stroke];
-    // Slide glass specular streak
-    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.07);
-    CGContextFillRect(ctx, CGRectMake(-s * 0.20, s * 0.035, s * 0.40, s * 0.028));
+    CGContextTranslateCTM(ctx, s * 0.50, s * 0.465);
+    CGContextRotateCTM(ctx, -0.075);
+
+    // Soft glass slide shadow
+    CGFloat slShCol[4] = {0.0, 0.0, 0.0, 0.52};
+    CGColorRef slSh = CGColorCreate(cs, slShCol);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -s * 0.014), s * 0.028, slSh);
+    CGColorRelease(slSh);
+
+    CGRect slideRect = CGRectMake(-s * 0.265, -s * 0.125, s * 0.53, s * 0.25);
+    NSBezierPath *slide = [NSBezierPath bezierPathWithRoundedRect:slideRect xRadius:s * 0.022 yRadius:s * 0.022];
+    CGContextSaveGState(ctx);
+    [slide addClip];
+    CGFloat glassComps[8] = {
+        0.86, 0.93, 1.0, 0.18,
+        0.65, 0.78, 0.94, 0.09
+    };
+    CGGradientRef gGrad = CGGradientCreateWithColorComponents(cs, glassComps, locs, 2);
+    CGContextDrawLinearGradient(ctx, gGrad,
+        CGPointMake(slideRect.origin.x, CGRectGetMaxY(slideRect)),
+        CGPointMake(CGRectGetMaxX(slideRect), slideRect.origin.y), 0);
+    CGGradientRelease(gGrad);
+    // Subtle glossy glass reflection streak
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.08);
+    CGContextFillRect(ctx, CGRectMake(-s * 0.265, s * 0.045, s * 0.53, s * 0.040));
+    // Frosted label area on left end of microscope slide
+    CGContextSetRGBFillColor(ctx, 0.92, 0.95, 1.0, 0.13);
+    CGContextFillRect(ctx, CGRectMake(-s * 0.265, -s * 0.125, s * 0.115, s * 0.25));
+    CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 0.20);
+    CGContextFillRect(ctx, CGRectMake(-s * 0.150, -s * 0.125, s * 0.004, s * 0.25));
     CGContextRestoreGState(ctx);
 
-    // Subtle forensic crosshair behind spatter
-    if (s >= 64.0) {
-        CGContextSaveGState(ctx);
-        [[NSColor colorWithSRGBRed:0.90 green:0.94 blue:1.0 alpha:0.16] setStroke];
-        CGContextSetLineWidth(ctx, fmax(1.0, s * 0.007));
-        CGFloat ch = s * 0.215;
-        CGContextBeginPath(ctx);
-        CGContextMoveToPoint(ctx, s * 0.50 - ch, s * 0.48);
-        CGContextAddLineToPoint(ctx, s * 0.50 + ch, s * 0.48);
-        CGContextMoveToPoint(ctx, s * 0.50, s * 0.48 - ch);
-        CGContextAddLineToPoint(ctx, s * 0.50, s * 0.48 + ch);
-        CGContextStrokePath(ctx);
-        CGContextRestoreGState(ctx);
-    }
+    // Crisp slide glass border
+    CGContextSetShadowWithColor(ctx, CGSizeZero, 0, NULL);
+    [[NSColor colorWithSRGBRed:0.90 green:0.95 blue:1.0 alpha:0.46] setStroke];
+    [slide setLineWidth:fmax(1.2, s * 0.012)];
+    [slide stroke];
 
-    // Organic arterial blood spatter + satellite cast-off droplets (Dexter analysis slide motif)
-    CGContextSaveGState(ctx);
-    CGFloat spShadowCol[4] = {0.0, 0.0, 0.0, 0.55};
-    CGColorRef spShadow = CGColorCreate(cs, spShadowCol);
-    CGContextSetShadowWithColor(ctx, CGSizeMake(0, -s * 0.010), s * 0.022, spShadow);
-    CGColorRelease(spShadow);
-
-    NSBezierPath *spatter = [NSBezierPath bezierPath];
-    CGPoint spCenter = CGPointMake(s * 0.495, s * 0.48);
-    // Asymmetric, natural blood pool with stretched cast-off fingers
-    const int lobes = 16;
-    CGFloat radii[16] = {
-        0.102, 0.148, 0.088, 0.118, 0.094, 0.172, 0.092, 0.124,
-        0.084, 0.156, 0.096, 0.132, 0.086, 0.162, 0.095, 0.112
-    };
-    CGFloat angleJitter[16] = {
-        0.00, 0.08, -0.05, 0.10, -0.06, 0.05, -0.09, 0.04,
-        -0.04, 0.11, -0.07, 0.06, -0.08, 0.09, -0.04, 0.05
-    };
-    CGPoint pts[16];
-    for (int i = 0; i < lobes; i++) {
-        double a = (double)i * (2.0 * M_PI / (double)lobes) + angleJitter[i] - 0.25;
-        CGFloat rr = radii[i] * s;
-        pts[i] = CGPointMake(spCenter.x + (CGFloat)cos(a) * rr, spCenter.y + (CGFloat)sin(a) * rr);
+    // Slightly flattened, organic blood specimen resting cleanly inside the clear glass area
+    CGPoint dc = CGPointMake(s * 0.048, -s * 0.004);
+    CGFloat rx = s * 0.098;
+    CGFloat ry = s * 0.072;
+    const int dLobes = 12;
+    CGFloat dScale[12] = { 1.04, 0.96, 1.02, 0.95, 1.05, 0.97, 1.03, 0.96, 1.06, 0.98, 1.01, 0.95 };
+    CGPoint dPts[12];
+    for (int i = 0; i < dLobes; i++) {
+        double a = (double)i * (2.0 * M_PI / (double)dLobes) + 0.14;
+        dPts[i] = CGPointMake(dc.x + (CGFloat)cos(a) * rx * dScale[i], dc.y + (CGFloat)sin(a) * ry * dScale[i]);
     }
-    CGPoint firstMid = CGPointMake((pts[lobes - 1].x + pts[0].x) * 0.5, (pts[lobes - 1].y + pts[0].y) * 0.5);
-    [spatter moveToPoint:firstMid];
-    for (int i = 0; i < lobes; i++) {
-        CGPoint p = pts[i];
-        CGPoint next = pts[(i + 1) % lobes];
+    NSBezierPath *drop = [NSBezierPath bezierPath];
+    CGPoint dFirstMid = CGPointMake((dPts[dLobes - 1].x + dPts[0].x) * 0.5, (dPts[dLobes - 1].y + dPts[0].y) * 0.5);
+    [drop moveToPoint:dFirstMid];
+    for (int i = 0; i < dLobes; i++) {
+        CGPoint p = dPts[i];
+        CGPoint next = dPts[(i + 1) % dLobes];
         CGPoint mid = CGPointMake((p.x + next.x) * 0.5, (p.y + next.y) * 0.5);
-        [spatter curveToPoint:mid controlPoint1:p controlPoint2:p];
+        [drop curveToPoint:mid controlPoint1:p controlPoint2:p];
     }
-    [spatter closePath];
+    [drop closePath];
 
-    // Tear-shaped / elongated satellite droplets fanning out radially
-    struct { CGFloat dx, dy, rx, ry, rot; } drops[] = {
-        {  0.195,  0.145, 0.032, 0.017,  0.64 },
-        {  0.250,  0.185, 0.014, 0.009,  0.64 },
-        {  0.232,  0.058, 0.018, 0.011,  0.24 },
-        {  0.178, -0.132, 0.034, 0.018, -0.64 },
-        {  0.242, -0.182, 0.015, 0.010, -0.64 },
-        { -0.186,  0.105, 0.029, 0.016, -0.52 },
-        { -0.240,  0.145, 0.013, 0.009, -0.52 },
-        { -0.168, -0.142, 0.031, 0.017,  0.72 },
-        { -0.220, -0.192, 0.013, 0.009,  0.72 },
-        { -0.052,  0.212, 0.022, 0.012,  1.32 },
-        {  0.048, -0.215, 0.026, 0.013, -1.36 },
-        {  0.128,  0.198, 0.015, 0.010,  0.96 },
-        { -0.112, -0.212, 0.014, 0.010,  1.02 },
-        {  0.255, -0.018, 0.011, 0.009, -0.08 }
-    };
-    for (size_t i = 0; i < sizeof(drops)/sizeof(drops[0]); i++) {
-        CGFloat dx = drops[i].dx * s, dy = drops[i].dy * s;
-        CGFloat rx = drops[i].rx * s, ry = drops[i].ry * s;
-        NSAffineTransform *tx = [NSAffineTransform transform];
-        [tx translateXBy:spCenter.x + dx yBy:spCenter.y + dy];
-        [tx rotateByRadians:drops[i].rot];
-        NSBezierPath *dPath = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(-rx, -ry, rx * 2.0, ry * 2.0)];
-        [dPath transformUsingAffineTransform:tx];
-        [spatter appendBezierPath:dPath];
-    }
-
-    // Fill spatter with wet deep crimson-to-arterial-ruby radial gradient (startRadius 0.0!)
     CGContextSaveGState(ctx);
-    [spatter addClip];
+    [drop addClip];
+    // Flat wet specimen gradient: deep meniscus rim, richer ruby center
     CGFloat bloodComps[12] = {
-        0.96, 0.16, 0.25, 1.0,
-        0.74, 0.05, 0.12, 1.0,
-        0.34, 0.015, 0.05, 1.0
+        0.92, 0.14, 0.22, 0.98,
+        0.70, 0.04, 0.11, 0.98,
+        0.34, 0.012, 0.045, 0.99
     };
-    CGFloat bloodLocs[3] = {0.0, 0.56, 1.0};
+    CGFloat bloodLocs[3] = {0.0, 0.62, 1.0};
     CGGradientRef bloodGrad = CGGradientCreateWithColorComponents(cs, bloodComps, bloodLocs, 3);
     CGContextDrawRadialGradient(ctx, bloodGrad,
-        CGPointMake(spCenter.x - s * 0.032, spCenter.y + s * 0.035), 0.0,
-        spCenter, s * 0.26, kCGGradientDrawsAfterEndLocation);
+        CGPointMake(dc.x - rx * 0.24, dc.y + ry * 0.22), 0.0,
+        dc, rx * 1.12, kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(bloodGrad);
 
-    // Subtle wet specular highlight (no hole artifact)
-    CGContextSetRGBFillColor(ctx, 1.0, 0.86, 0.88, 0.22);
-    NSBezierPath *gloss = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(spCenter.x - s * 0.070, spCenter.y + s * 0.018, s * 0.064, s * 0.030)];
+    // Subtle flattened wet sheen (avoids glassy sphere look)
+    CGContextSetRGBFillColor(ctx, 1.0, 0.86, 0.88, 0.26);
+    NSBezierPath *gloss = [NSBezierPath bezierPathWithOvalInRect:CGRectMake(dc.x - rx * 0.56, dc.y + ry * 0.22, rx * 0.58, ry * 0.26)];
     NSAffineTransform *gt = [NSAffineTransform transform];
-    [gt translateXBy:spCenter.x - s * 0.038 yBy:spCenter.y + s * 0.033];
-    [gt rotateByRadians:-0.48];
-    [gt translateXBy:-(spCenter.x - s * 0.038) yBy:-(spCenter.y + s * 0.033)];
+    [gt translateXBy:dc.x - rx * 0.27 yBy:dc.y + ry * 0.35];
+    [gt rotateByRadians:-0.26];
+    [gt translateXBy:-(dc.x - rx * 0.27) yBy:-(dc.y + ry * 0.35)];
     [gloss transformUsingAffineTransform:gt];
     [gloss fill];
     CGContextRestoreGState(ctx);
+
+    // Crisp dark capillary meniscus rim
+    [[NSColor colorWithSRGBRed:0.24 green:0.01 blue:0.04 alpha:0.68] setStroke];
+    [drop setLineWidth:fmax(1.0, s * 0.006)];
+    [drop stroke];
     CGContextRestoreGState(ctx);
 
     CGColorSpaceRelease(cs);
