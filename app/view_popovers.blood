@@ -1,0 +1,329 @@
+/// Color palette, capture menu, frame menu popovers, and Settings drawer UI.
+namespace spattershot.app
+
+pub fn draw_palette_swatch(mut v: ui.View<Msg>, idx: u32, active: bool) {
+    let col = swatch_ui_color(idx)
+    let st = v.style(ui.Style {
+        bg: .Some(col)
+        radius: 11.0
+        border_w: if active { 2.5 } else { 1.0 }
+        border: .Some(if active { ui.Color.srgb(255u8, 255u8, 255u8, 0.98) } else { ui.Color.srgb(90u8, 96u8, 118u8, 0.85) })
+    })
+    v.rect("pal_sw_${idx}", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 24.0 }, style: st })
+    v.on_click(.SelectColor(idx))
+}
+
+pub fn draw_color_trigger(mut v: ui.View<Msg>, color_idx: u32, open: bool) {
+    let col = swatch_ui_color(color_idx)
+    let wrap_st = v.style(ui.Style {
+        bg: .Some(if open { ui.Color.srgb(46u8, 50u8, 66u8, 1.0) } else { ui.Color.srgb(30u8, 33u8, 44u8, 1.0) })
+        pad: ui.Insets.xy(8.0, 4.0)
+        radius: 7.0
+        border_w: 1.0
+        border: .Some(if open { ui.Color.srgb(239u8, 68u8, 68u8, 0.9) } else { ui.Color.srgb(52u8, 56u8, 74u8, 1.0) })
+    })
+    let dot_st = v.style(ui.Style {
+        bg: .Some(col)
+        radius: 7.0
+        border_w: 1.5
+        border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.85))
+    })
+    let lbl_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(236u8, 238u8, 244u8, 1.0))
+    })
+    v.row("color_trigger", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center, style: wrap_st }) { mut v =>
+        v.rect("c_dot", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: dot_st })
+        v.text("c_lbl", spattershot.core.annotation_color_name(color_idx), lbl_st)
+    }
+    v.on_click(.ToggleColorPalette)
+}
+
+pub fn draw_color_palette_popover(s: UiState, mut v: ui.View<Msg>) {
+    if !s.color_palette_open { return }
+    let shown_idx = if s.sel_overlay.kind != .None { s.sel_overlay.color_idx } else { s.active_color_idx }
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.16)) })
+    let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26u8, 28u8, 38u8, 0.98))
+        pad: ui.Insets.all(12.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(60u8, 65u8, 86u8, 1.0))
+    })
+    let hdr_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(156u8, 163u8, 175u8, 1.0)) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0)) })
+
+    v.stack("color_palette_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseColorPalette)
+        v.rect("pal_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(.CloseColorPalette)
+        v.decorative()
+
+        v.col("pal_pos", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("pal_top_sp", .Fixed { pt: 0.0 }, .Fixed { pt: 86.0 })
+            v.row("pal_row_pos", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("pal_left_sp", .Fixed { pt: 14.0 }, .Fixed { pt: 0.0 })
+                v.col("pal_card", ui.Box { w: .Hug, h: .Hug, gap: 10.0, style: card_st }) { mut v =>
+                    v.row("pal_hdr", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        v.text("pal_title", "COLOR PALETTE", hdr_st)
+                        v.space()
+                        v.text("pal_sel", spattershot.core.annotation_color_name(shown_idx), name_st)
+                    }
+                    v.row("pal_r1", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                        for ci in 0..5u32 { draw_palette_swatch(mut v, ci, shown_idx == ci) }
+                    }
+                    v.row("pal_r2", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                        for ci in 5..10u32 { draw_palette_swatch(mut v, ci, shown_idx == ci) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_capture_menu_popover(s: UiState, mut v: ui.View<Msg>) {
+    if !s.capture_menu_open { return }
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.16)) })
+    let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26u8, 28u8, 38u8, 0.98))
+        pad: ui.Insets.all(10.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(60u8, 65u8, 86u8, 1.0))
+    })
+    let hdr_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(156u8, 163u8, 175u8, 1.0)) })
+
+    v.stack("cap_menu_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseCaptureMenu)
+        v.rect("cap_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(.CloseCaptureMenu)
+        v.decorative()
+
+        v.col("cap_pos", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("cap_top_sp", .Fixed { pt: 0.0 }, .Fixed { pt: 46.0 })
+            v.row("cap_row_pos", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("cap_left_sp", .Fixed { pt: 78.0 }, .Fixed { pt: 0.0 })
+                v.col("cap_card", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+                    v.text("cap_hdr", "CAPTURE MODE", hdr_st)
+                    ui.kit.button(mut v, "cm_area", "Area (${s.settings.hotkey_preset.label()})", action_btn_style(true, false), .Dark, .CaptureArea)
+                    ui.kit.button(mut v, "cm_win", "Window", action_btn_style(false, false), .Dark, .CaptureWindow)
+                    ui.kit.button(mut v, "cm_full", "Fullscreen (Cmd+Shift+F)", action_btn_style(false, false), .Dark, .CaptureFullscreen)
+                    ui.kit.button(mut v, "cm_prev", "Prev Area (Cmd+Shift+R)", action_btn_style(false, s.last_capture_rect is .None), .Dark, .CapturePreviousArea)
+                    ui.kit.button(mut v, "cm_t3", "Timer 3s Area (Cmd+Opt+3)", action_btn_style(false, false), .Dark, .CaptureTimerArea(3u32))
+                    ui.kit.button(mut v, "cm_t5", "Timer 5s Area (Cmd+Opt+5)", action_btn_style(false, false), .Dark, .CaptureTimerArea(5u32))
+                    ui.kit.button(mut v, "cm_t3f", "Timer 3s Fullscreen", action_btn_style(false, false), .Dark, .CaptureTimerFullscreen(3u32))
+                    ui.kit.button(mut v, "cm_scr", "Scroll Capture (Cmd+Shift+L)", action_btn_style(false, false), .Dark, .CaptureScrolling)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_frame_menu_popover(s: UiState, mut v: ui.View<Msg>) {
+    if !s.frame_menu_open { return }
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.16)) })
+    let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26u8, 28u8, 38u8, 0.98))
+        pad: ui.Insets.all(12.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(60u8, 65u8, 86u8, 1.0))
+    })
+    let hdr_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(156u8, 163u8, 175u8, 1.0)) })
+
+    v.stack("frame_menu_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseFrameMenu)
+        v.rect("frm_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(.CloseFrameMenu)
+        v.decorative()
+
+        v.col("frm_pos", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.spacer("frm_top_sp", .Fixed { pt: 0.0 }, .Fixed { pt: 84.0 })
+            v.row("frm_row_pos", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.space()
+                v.col("frm_card", ui.Box { w: .Hug, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.row("frm_hdr_r", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                        v.text("frm_hdr", "BEAUTIFY FRAME", hdr_st)
+                        v.space()
+                        ui.kit.button(mut v, "frm_tog", if s.beautify_enabled { "ON" } else { "OFF" }, tool_btn_style(s.beautify_enabled), .Dark, .ToggleBeautify)
+                    }
+                    v.text("frm_asp_lbl", "ASPECT RATIO", hdr_st)
+                    v.row("frm_asp_r", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        ui.kit.button(mut v, "fa_auto", "Auto", tool_btn_style(s.beautify_aspect == .Auto), .Dark, .SetBeautifyAspect(.Auto))
+                        ui.kit.button(mut v, "fa_169", "16:9", tool_btn_style(s.beautify_aspect == .Ratio16x9), .Dark, .SetBeautifyAspect(.Ratio16x9))
+                        ui.kit.button(mut v, "fa_43", "4:3", tool_btn_style(s.beautify_aspect == .Ratio4x3), .Dark, .SetBeautifyAspect(.Ratio4x3))
+                        ui.kit.button(mut v, "fa_11", "1:1", tool_btn_style(s.beautify_aspect == .Ratio1x1), .Dark, .SetBeautifyAspect(.Ratio1x1))
+                    }
+                    v.text("frm_thm_lbl", "THEME", hdr_st)
+                    v.row("frm_thm_r", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        ui.kit.button(mut v, "ft_mid", "Midnight", tool_btn_style(s.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
+                        ui.kit.button(mut v, "ft_sun", "Sunset", tool_btn_style(s.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
+                        ui.kit.button(mut v, "ft_oce", "Ocean", tool_btn_style(s.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
+                        ui.kit.button(mut v, "ft_cri", "Crimson", tool_btn_style(s.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
+                    }
+                    v.text("frm_bg_lbl", "BACKGROUND IMAGE", hdr_st)
+                    v.row("frm_bg_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        ui.kit.button(mut v, "fbg_pick", "Choose Bg...", action_btn_style(false, !s.has_image), .Dark, .PickBeautifyBg)
+                        if s.beautify_has_bg {
+                            ui.kit.button(mut v, "fbg_clr", "Clear Bg", action_btn_style(false, false), .Dark, .ClearBeautifyBg)
+                        }
+                    }
+                }
+                v.spacer("frm_right_sp", .Fixed { pt: 16.0 }, .Fixed { pt: 0.0 })
+            }
+        }
+    }
+}
+
+pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
+    let set = s.settings
+    let section_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(156u8, 163u8, 175u8, 1.0)) })
+    let val_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(229u8, 231u8, 235u8, 1.0)) })
+    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(250u8, 204u8, 21u8, 1.0)) })
+    let spec = ui.kit.DrawerSpec { edge: .Right, size: 368.0, dismiss_on_scrim: true, dismiss_on_escape: true }
+
+    ui.kit.drawer(mut v, "settings_drawer", s.settings_open, "Settings", .Dark, spec, .CloseSettings) { mut v =>
+        v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            // ---- Section 1: Capture & Hotkeys ----
+            v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
+            v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hk_lbl", "Area: ${set.hotkey_preset.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hk_btn", "Change", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
+            }
+            if s.hotkey_conflict {
+                v.text("s_hk_warn", "Area hotkey conflict - click Change", warn_st)
+            }
+            v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hkf_lbl", "Fullscreen: ${set.hotkey_fullscreen.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hkf_btn", "Change", action_btn_style(false, false), .Dark, .CycleFullHotkey)
+            }
+            if s.hotkey_full_conflict {
+                v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st)
+            }
+            v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hkp_lbl", "Prev Area: ${set.hotkey_prev_area.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hkp_btn", "Change", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
+            }
+            if s.hotkey_prev_conflict {
+                v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st)
+            }
+            v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_hks_lbl", "Scroll Cap: ${set.hotkey_scrolling.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_hks_btn", "Change", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
+            }
+            if s.hotkey_scroll_conflict {
+                v.text("s_hks_warn", "Scroll hotkey conflict", warn_st)
+            }
+            let key_hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(138u8, 146u8, 166u8, 1.0)) })
+            v.text("s_ed_keys1", "Tools: V Select  B Redact  A Arrow  U Box  H Mark", key_hint_st)
+            v.text("s_ed_keys2", "X Text  N Step  S Spotlight  F Pen  C Crop", key_hint_st)
+            v.text("s_ed_keys3", "Cmd+C Copy  Cmd+Shift+C OCR  Cmd+P Pin  Cmd+S Save", key_hint_st)
+            ui.kit.switch_compact(mut v, "sw_qa", "Quick Access Card After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+            v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
+                v.text("s_qa_lbl", "Quick Access dismiss: ${qa_lbl}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_qa_btn", "Switch", action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
+            }
+            ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
+
+            // ---- Section 2: Redaction & Privacy ----
+            v.text("sec_redact", "REDACTION & PRIVACY", section_st)
+            v.row("s_style_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                v.text("s_style_lbl", "Default style", val_st)
+                v.space()
+                ui.kit.button(mut v, "st_solid", "Solid", tool_btn_style(set.default_redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
+                ui.kit.button(mut v, "st_pix", "Pixel", tool_btn_style(set.default_redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
+                ui.kit.button(mut v, "st_blur", "Blur", tool_btn_style(set.default_redact_style == .Blur), .Dark, .SetRedactStyle(.Blur))
+            }
+            v.row("s_blur_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_blur_lbl", "Blur radius: ${set.blur_radius}px", val_st)
+                v.space()
+                ui.kit.slider(mut v, "s_blur_sl", "Blur radius", set.blur_radius.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 32.0, step: 2.0, width: 150.0 }, .Dark, |val| Msg.SetBlurRadius((val + 0.5).to_u32()))
+            }
+            v.row("s_pix_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_pix_lbl", "Mosaic block: ${set.pixelate_block}px", val_st)
+                v.space()
+                ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 150.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
+            }
+            ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
+            ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy Vision OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
+            ui.kit.switch_compact(mut v, "sw_shield_def", "Screen-Share Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
+            ui.kit.switch_compact(mut v, "sw_trans_clip", "Hide Copies From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
+
+            v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
+            v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
+                ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
+                ui.kit.button(mut v, "c_tok", "Tokens", tool_btn_style(set.filter.auth_tokens), .Dark, .ToggleFilterAuthToken)
+            }
+            v.row("cat_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                ui.kit.button(mut v, "c_mail", "Emails", tool_btn_style(set.filter.emails), .Dark, .ToggleFilterEmail)
+                ui.kit.button(mut v, "c_ip", "IPv4", tool_btn_style(set.filter.ip_addresses), .Dark, .ToggleFilterIp)
+                ui.kit.button(mut v, "c_card", "Cards", tool_btn_style(set.filter.credit_cards), .Dark, .ToggleFilterCard)
+                ui.kit.button(mut v, "c_url", "URLs", tool_btn_style(set.filter.url_secrets), .Dark, .ToggleFilterUrlSecret)
+            }
+            v.row("cat_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                ui.kit.button(mut v, "c_ph", "Phones", tool_btn_style(set.filter.phones), .Dark, .ToggleFilterPhone)
+                ui.kit.button(mut v, "c_iban", "IBANs", tool_btn_style(set.filter.ibans), .Dark, .ToggleFilterIban)
+                ui.kit.button(mut v, "c_path", "Home Paths", tool_btn_style(set.filter.local_paths), .Dark, .ToggleFilterLocalPath)
+            }
+
+            // ---- Section 3: Annotations & Frame ----
+            v.text("sec_ann", "ANNOTATIONS & FRAME", section_st)
+            v.row("s_stroke_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_stroke_lbl", "Stroke width: ${set.stroke_thickness}", val_st)
+                v.space()
+                ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 150.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
+            }
+            v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
+                ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
+                ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
+                ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
+            }
+            v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_pad_lbl", "Frame padding: ${set.beautify_padding}px", val_st)
+                v.space()
+                ui.kit.slider(mut v, "s_pad_sl", "Frame padding", set.beautify_padding.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 96.0, step: 4.0, width: 140.0 }, .Dark, |val| Msg.SetBeautifyPadding((val + 0.5).to_u32()))
+            }
+            v.row("s_rad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_rad_lbl", "Corner radius: ${set.beautify_radius}px", val_st)
+                v.space()
+                ui.kit.slider(mut v, "s_rad_sl", "Corner radius", set.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 2.0, width: 140.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
+            }
+            ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
+
+            // ---- Section 4: Display & Export ----
+            v.text("sec_disp", "DISPLAY & EXPORT", section_st)
+            v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_fmt_lbl", "Save format: ${set.export_format.label()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_fmt_btn", "Switch", action_btn_style(false, false), .Dark, .CycleExportFormat)
+            }
+            ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% for Slack/Web)", set.export_1x, .ToggleExport1x, .Dark)
+            ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Retina Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
+            ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
+            ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
+
+            v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("s_dir_lbl", "Save folder: ~/${set.save_dir.subpath()}", val_st)
+                v.space()
+                ui.kit.button(mut v, "s_dir_btn", "Switch", action_btn_style(false, false), .Dark, .CycleSaveDir)
+            }
+
+            v.row("s_reset_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                ui.kit.button(mut v, "s_reset_btn", "Reset Defaults", action_btn_style(false, false), .Dark, .ResetSettings)
+                v.space()
+                ui.kit.button(mut v, "s_done_btn", "Done", action_btn_style(true, false), .Dark, .CloseSettings)
+            }
+        }
+    }
+}

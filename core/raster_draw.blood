@@ -1,0 +1,485 @@
+/// SDF anti-aliased vector annotation drawing (arrow, rounded box, step badge, freehand).
+namespace spattershot.core
+
+/// Distance from point `(px, py)` to line segment `(ax, ay) -> (bx, by)`.
+pub fn dist_point_to_segment(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let abx = bx - ax
+    let aby = by - ay
+    let len2 = abx * abx + aby * aby
+    if len2 < 0.0001 {
+        let dx = px - ax
+        let dy = py - ay
+        return (dx * dx + dy * dy).sqrt()
+    }
+    let t = clamp_f64_01(((px - ax) * abx + (py - ay) * aby) / len2)
+    let cx = ax + abx * t
+    let cy = ay + aby * t
+    let dx = px - cx
+    let dy = py - cy
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Signed distance to triangle `(ax,ay), (bx,by), (cx,cy)` (negative inside, positive outside).
+pub fn sdf_triangle(px: f64, py: f64, ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
+    let d0 = dist_point_to_segment(px, py, ax, ay, bx, by)
+    let d1 = dist_point_to_segment(px, py, bx, by, cx, cy)
+    let d2 = dist_point_to_segment(px, py, cx, cy, ax, ay)
+    let d = if d0 < d1 {
+        if d0 < d2 { d0 } else { d2 }
+    } else {
+        if d1 < d2 { d1 } else { d2 }
+    }
+    let c0 = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+    let c1 = (cx - bx) * (py - by) - (cy - by) * (px - bx)
+    let c2 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx)
+    let inside = (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0)
+    if inside { -d } else { d }
+}
+
+pub fn min_i32(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+pub fn max_i32(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+
+/// Analytic SDF anti-aliased arrow with crisp shaft, sharp filled arrowhead, and subtle contrast halo.
+pub fn draw_arrow(mut px: Vec<u8>, w: u32, h: u32, x0: i32, y0: i32, x1: i32, y1: i32, thickness: u32, c: RgbaColor) {
+    let fx0 = x0.to_f64() + 0.5
+    let fy0 = y0.to_f64() + 0.5
+    let fx1 = x1.to_f64() + 0.5
+    let fy1 = y1.to_f64() + 0.5
+    let dx = fx1 - fx0
+    let dy = fy1 - fy0
+    let len = (dx * dx + dy * dy).sqrt()
+    if len < 3.0 { return }
+
+    let ux = dx / len
+    let uy = dy / len
+    let half_w = if thickness < 2u32 { 1.0 } else { thickness.to_f64() * 0.5 }
+    let head_len_raw = half_w * 5.6
+    let head_len = if head_len_raw > len * 0.55 { len * 0.55 } else { head_len_raw }
+    let head_half_w = head_len * 0.56
+
+    // Shaft ends slightly inside the arrowhead base so there is zero seam
+    let shaft_end_x = fx1 - ux * (head_len * 0.72)
+    let shaft_end_y = fy1 - uy * (head_len * 0.72)
+
+    let base_x = fx1 - ux * head_len
+    let base_y = fy1 - uy * head_len
+    let lx = base_x - uy * head_half_w
+    let ly = base_y + ux * head_half_w
+    let rx = base_x + uy * head_half_w
+    let ry = base_y - ux * head_half_w
+
+    let margin = (half_w + head_half_w + 4.0).to_i32()
+    let min_x = max_i32(0, min_i32(x0, x1) - margin)
+    let max_x = min_i32(w.to_i32() - 1, max_i32(x0, x1) + margin)
+    let min_y = max_i32(0, min_i32(y0, y1) - margin)
+    let max_y = min_i32(h.to_i32() - 1, max_i32(y0, y1) + margin)
+    if min_x > max_x || min_y > max_y { return }
+
+    let halo = RgbaColor.rgba(10u8, 12u8, 18u8, 115u8)
+    let halo_w = 1.6
+
+    for y in min_y..=max_y {
+        let py = y.to_f64() + 0.5
+        for x in min_x..=max_x {
+            let pxf = x.to_f64() + 0.5
+            let sd_shaft = dist_point_to_segment(pxf, py, fx0, fy0, shaft_end_x, shaft_end_y) - half_w
+            let sd_head = sdf_triangle(pxf, py, fx1, fy1, lx, ly, rx, ry)
+            let sd = if sd_shaft < sd_head { sd_shaft } else { sd_head }
+
+            if sd < halo_w + 1.0 {
+                let cov_main = clamp_f64_01(0.5 - sd)
+                let cov_halo = clamp_f64_01(0.5 - (sd - halo_w))
+                if cov_halo > cov_main {
+                    blend_pixel_cov(mut px, w, h, x, y, halo, cov_halo - cov_main)
+                }
+                if cov_main > 0.0 {
+                    blend_pixel_cov(mut px, w, h, x, y, c, cov_main)
+                }
+            }
+        }
+    }
+}
+
+/// Signed distance to a rounded rectangle centered at `(cx, cy)` with half-extents `(hx, hy)` and corner radius `r`.
+pub fn sdf_rounded_box(px: f64, py: f64, cx: f64, cy: f64, hx: f64, hy: f64, r: f64) -> f64 {
+    let qx = (px - cx).abs() - (hx - r)
+    let qy = (py - cy).abs() - (hy - r)
+    let ox = if qx > 0.0 { qx } else { 0.0 }
+    let oy = if qy > 0.0 { qy } else { 0.0 }
+    let out_d = (ox * ox + oy * oy).sqrt()
+    let in_d = if qx > qy { qx } else { qy }
+    let in_clamped = if in_d < 0.0 { in_d } else { 0.0 }
+    out_d + in_clamped - r
+}
+
+/// Anti-aliased rounded-corner rectangle outline with subtle contrast halo.
+pub fn draw_rect_outline(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, thickness: u32, c: RgbaColor) {
+    if rect.is_empty() { return }
+    let t = if thickness < 2u32 { 2.0 } else { thickness.to_f64() }
+    let half_t = t * 0.5
+    let rx0 = rect.x.to_f64()
+    let ry0 = rect.y.to_f64()
+    let rw = rect.w.to_f64()
+    let rh = rect.h.to_f64()
+    let cx = rx0 + rw * 0.5
+    let cy = ry0 + rh * 0.5
+    let hx = rw * 0.5
+    let hy = rh * 0.5
+    let min_half = if hx < hy { hx } else { hy }
+    let rad = if min_half < 6.0 { min_half * 0.4 } else { 6.0 }
+
+    let halo = RgbaColor.rgba(10u8, 12u8, 18u8, 95u8)
+    let halo_extra = 1.4
+    let pad = (half_t + halo_extra + 2.0).to_i32()
+    let min_x = max_i32(0, rect.x.to_i32() - pad)
+    let max_x = min_i32(w.to_i32() - 1, (rect.x + rect.w).to_i32() + pad)
+    let min_y = max_i32(0, rect.y.to_i32() - pad)
+    let max_y = min_i32(h.to_i32() - 1, (rect.y + rect.h).to_i32() + pad)
+
+    // Skip the hollow interior rectangle for O(perimeter * thickness) speed!
+    let inner_pad = (half_t + halo_extra + rad + 2.0).to_i32()
+    let in_x0 = rect.x.to_i32() + inner_pad
+    let in_x1 = (rect.x + rect.w).to_i32() - inner_pad
+    let in_y0 = rect.y.to_i32() + inner_pad
+    let in_y1 = (rect.y + rect.h).to_i32() - inner_pad
+    let has_hole = in_x1 > in_x0 && in_y1 > in_y0
+
+    for y in min_y..=max_y {
+        let py = y.to_f64() + 0.5
+        let in_hole_y = has_hole && y >= in_y0 && y <= in_y1
+        let x = min_x
+        while x <= max_x {
+            if in_hole_y && x == in_x0 {
+                x = in_x1 + 1
+                continue
+            }
+            let pxf = x.to_f64() + 0.5
+            let sd_box = sdf_rounded_box(pxf, py, cx, cy, hx, hy, rad)
+            let sd_stroke = sd_box.abs() - half_t
+            if sd_stroke < halo_extra + 1.0 {
+                let cov_main = clamp_f64_01(0.5 - sd_stroke)
+                let cov_halo = clamp_f64_01(0.5 - (sd_stroke - halo_extra))
+                if cov_halo > cov_main {
+                    blend_pixel_cov(mut px, w, h, x, y, halo, cov_halo - cov_main)
+                }
+                if cov_main > 0.0 {
+                    blend_pixel_cov(mut px, w, h, x, y, c, cov_main)
+                }
+            }
+            x += 1
+        }
+    }
+}
+
+/// Crisp 5x7 bold bitmap font rows for digits `0..=9` (5 bits per row, MSB left).
+pub fn digit_glyph_5x7(d: u32) -> [u8; 7] {
+    match d {
+        0u32 => [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8]
+        1u32 => [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8]
+        2u32 => [14u8, 17u8, 1u8, 6u8, 8u8, 16u8, 31u8]
+        3u32 => [14u8, 17u8, 1u8, 6u8, 1u8, 17u8, 14u8]
+        4u32 => [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8]
+        5u32 => [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8]
+        6u32 => [6u8, 8u8, 16u8, 30u8, 17u8, 17u8, 14u8]
+        7u32 => [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8]
+        8u32 => [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8]
+        _ => [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8]
+    }
+}
+
+pub fn draw_digit_5x7(mut px: Vec<u8>, w: u32, h: u32, ox: i32, oy: i32, scale: i32, d: u32, c: RgbaColor) {
+    let rows = digit_glyph_5x7(d)
+    for r in 0..7 {
+        let bits = rows[r]
+        for col in 0..5 {
+            let mask = 1u8 << (4 - col).to_u8()
+            if (bits & mask) != 0u8 {
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        blend_pixel(mut px, w, h, ox + col.to_i32() * scale + sx, oy + r.to_i32() * scale + sy, c)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Resolution-scaled SDF anti-aliased numbered step badge with soft drop shadow and crisp 5x7 digits.
+pub fn draw_step_badge(mut px: Vec<u8>, w: u32, h: u32, cx: i32, cy: i32, number: u32, radius: u32, c: RgbaColor) {
+    let outer_r = if radius < 12u32 { 18.0 } else { radius.to_f64() }
+    let ring_w = if outer_r >= 24.0 { 3.2 } else { 2.4 }
+    let inner_r = outer_r - ring_w
+    let white = RgbaColor.rgb(255u8, 255u8, 255u8)
+    let shadow_col = RgbaColor.rgba(0u8, 0u8, 0u8, 95u8)
+
+    let span = (outer_r + 8.0).to_i32()
+    let min_x = max_i32(0, cx - span)
+    let max_x = min_i32(w.to_i32() - 1, cx + span)
+    let min_y = max_i32(0, cy - span)
+    let max_y = min_i32(h.to_i32() - 1, cy + span)
+
+    let fcx = cx.to_f64() + 0.5
+    let fcy = cy.to_f64() + 0.5
+    let sh_cy = fcy + 2.5
+    let sh_spread = 5.0
+
+    for y in min_y..=max_y {
+        let py = y.to_f64() + 0.5
+        for x in min_x..=max_x {
+            let pxf = x.to_f64() + 0.5
+            let dx = pxf - fcx
+            let dy = py - fcy
+            let dist = (dx * dx + dy * dy).sqrt()
+
+            // Soft drop shadow outside the white rim
+            let sdy = py - sh_cy
+            let sdist = (dx * dx + sdy * sdy).sqrt()
+            if sdist > outer_r - 1.0 && sdist < outer_r + sh_spread {
+                let f = 1.0 - ((sdist - outer_r) / sh_spread)
+                if f > 0.0 {
+                    blend_pixel_cov(mut px, w, h, x, y, shadow_col, f * f)
+                }
+            }
+
+            let cov_outer = clamp_f64_01(outer_r + 0.5 - dist)
+            if cov_outer > 0.0 {
+                blend_pixel_cov(mut px, w, h, x, y, white, cov_outer)
+                let cov_inner = clamp_f64_01(inner_r + 0.5 - dist)
+                if cov_inner > 0.0 {
+                    blend_pixel_cov(mut px, w, h, x, y, c, cov_inner)
+                }
+            }
+        }
+    }
+
+    let scale_f = outer_r / 8.5
+    let scale = if scale_f < 2.0 { 2 } else if scale_f > 5.0 { 5 } else { scale_f.to_i32() }
+    let digit_h = 7 * scale
+    let digit_w = 5 * scale
+    let oy = cy - digit_h / 2
+    if number < 10u32 {
+        draw_digit_5x7(mut px, w, h, cx - digit_w / 2, oy, scale, number, white)
+    } else {
+        let tens = (number / 10u32) % 10u32
+        let ones = number % 10u32
+        let gap = if scale > 2 { scale / 2 } else { 1 }
+        let total_w = digit_w * 2 + gap
+        let ox = cx - total_w / 2
+        draw_digit_5x7(mut px, w, h, ox, oy, scale, tens, white)
+        draw_digit_5x7(mut px, w, h, ox + digit_w + gap, oy, scale, ones, white)
+    }
+}
+
+priv struct SmoothSeg {
+    ax: f64
+    ay: f64
+    bx: f64
+    by: f64
+}
+
+pub fn build_freehand_segments(points: [StrokePt]) -> Vec<SmoothSeg> {
+    let segs: Vec<SmoothSeg> = []
+    let n = points.len()
+    if n == 0u64 { return segs }
+    if n == 1u64 {
+        let fx = points[0].x.to_f64() + 0.5
+        let fy = points[0].y.to_f64() + 0.5
+        segs.push(SmoothSeg { ax: fx, ay: fy, bx: fx, by: fy })
+        return segs
+    }
+    if n == 2u64 {
+        segs.push(SmoothSeg {
+            ax: points[0].x.to_f64() + 0.5,
+            ay: points[0].y.to_f64() + 0.5,
+            bx: points[1].x.to_f64() + 0.5,
+            by: points[1].y.to_f64() + 0.5,
+        })
+        return segs
+    }
+
+    let p0x = points[0].x.to_f64() + 0.5
+    let p0y = points[0].y.to_f64() + 0.5
+    let m0x = (p0x + points[1].x.to_f64() + 0.5) * 0.5
+    let m0y = (p0y + points[1].y.to_f64() + 0.5) * 0.5
+    segs.push(SmoothSeg { ax: p0x, ay: p0y, bx: m0x, by: m0y })
+
+    for i in 1..(n - 1u64) {
+        let ax = (points[i - 1u64].x.to_f64() + points[i].x.to_f64()) * 0.5 + 0.5
+        let ay = (points[i - 1u64].y.to_f64() + points[i].y.to_f64()) * 0.5 + 0.5
+        let cx = points[i].x.to_f64() + 0.5
+        let cy = points[i].y.to_f64() + 0.5
+        let bx = (points[i].x.to_f64() + points[i + 1u64].x.to_f64()) * 0.5 + 0.5
+        let by = (points[i].y.to_f64() + points[i + 1u64].y.to_f64()) * 0.5 + 0.5
+
+        let ddx = bx - ax
+        let ddy = by - ay
+        let chord = (ddx * ddx + ddy * ddy).sqrt()
+        let steps_raw = (chord / 4.0 + 0.99).to_u32()
+        let steps = if steps_raw < 3u32 { 3u32 } else if steps_raw > 12u32 { 12u32 } else { steps_raw }
+        let inv_s = 1.0 / steps.to_f64()
+        let prev_x = ax
+        let prev_y = ay
+        for s in 1..=steps {
+            let t = s.to_f64() * inv_s
+            let u = 1.0 - t
+            let qx = u * u * ax + 2.0 * u * t * cx + t * t * bx
+            let qy = u * u * ay + 2.0 * u * t * cy + t * t * by
+            segs.push(SmoothSeg { ax: prev_x, ay: prev_y, bx: qx, by: qy })
+            prev_x = qx
+            prev_y = qy
+        }
+    }
+
+    let last_m_x = (points[n - 2u64].x.to_f64() + points[n - 1u64].x.to_f64()) * 0.5 + 0.5
+    let last_m_y = (points[n - 2u64].y.to_f64() + points[n - 1u64].y.to_f64()) * 0.5 + 0.5
+    segs.push(SmoothSeg {
+        ax: last_m_x,
+        ay: last_m_y,
+        bx: points[n - 1u64].x.to_f64() + 0.5,
+        by: points[n - 1u64].y.to_f64() + 0.5,
+    })
+    segs
+}
+
+/// Smooth quadratic-Bezier freehand pen stroke using a 1-byte/px max-coverage local buffer (`<= 4M` px)
+/// for seamless joins without double-blending, plus subtle contrast halo and direct large-canvas fallback.
+pub fn draw_freehand(mut px: Vec<u8>, w: u32, h: u32, points: [StrokePt], thickness: u32, c: RgbaColor) {
+    if points.is_empty() || w == 0u32 || h == 0u32 { return }
+    let half_t = if thickness < 2u32 { 1.0 } else { thickness.to_f64() * 0.5 }
+    let halo = RgbaColor.rgba(10u8, 12u8, 18u8, 110u8)
+    let halo_w = 1.4
+    let pad = (half_t + halo_w + 3.0).to_i32()
+
+    let bmin_x = points[0].x
+    let bmax_x = points[0].x
+    let bmin_y = points[0].y
+    let bmax_y = points[0].y
+    for i in 1..points.len() {
+        let pt = points[i]
+        if pt.x < bmin_x { bmin_x = pt.x }
+        if pt.x > bmax_x { bmax_x = pt.x }
+        if pt.y < bmin_y { bmin_y = pt.y }
+        if pt.y > bmax_y { bmax_y = pt.y }
+    }
+
+    let min_x = max_i32(0, bmin_x - pad)
+    let max_x = min_i32(w.to_i32() - 1, bmax_x + pad)
+    let min_y = max_i32(0, bmin_y - pad)
+    let max_y = min_i32(h.to_i32() - 1, bmax_y + pad)
+    if min_x > max_x || min_y > max_y { return }
+
+    let segs = build_freehand_segments(points)
+    let bw = (max_x - min_x + 1).to_u64()
+    let bh = (max_y - min_y + 1).to_u64()
+    let area = bw * bh
+
+    if area <= 4_000_000u64 {
+        let cov_buf: Vec<u8> = Vec.filled<u8>(area, 0u8)
+        let seg_pad = (half_t + 2.0).to_i32()
+        for si in 0..segs.len() {
+            let sg = segs[si]
+            let smin_x = max_i32(min_x, min_i32(sg.ax.to_i32(), sg.bx.to_i32()) - seg_pad)
+            let smax_x = min_i32(max_x, max_i32(sg.ax.to_i32(), sg.bx.to_i32()) + seg_pad)
+            let smin_y = max_i32(min_y, min_i32(sg.ay.to_i32(), sg.by.to_i32()) - seg_pad)
+            let smax_y = min_i32(max_y, max_i32(sg.ay.to_i32(), sg.by.to_i32()) + seg_pad)
+            for y in smin_y..=smax_y {
+                let pyf = y.to_f64() + 0.5
+                let lrow = (y - min_y).to_u64() * bw
+                for x in smin_x..=smax_x {
+                    let pxf = x.to_f64() + 0.5
+                    let sd = dist_point_to_segment(pxf, pyf, sg.ax, sg.ay, sg.bx, sg.by) - half_t
+                    if sd < 0.6 {
+                        let cov = clamp_f64_01(0.5 - sd)
+                        let q = (cov * 255.0 + 0.5).to_u8()
+                        let lidx = lrow + (x - min_x).to_u64()
+                        if q > cov_buf[lidx] {
+                            cov_buf[lidx] = q
+                        }
+                    }
+                }
+            }
+        }
+
+        for ly in 0..bh {
+            let gy = min_y + ly.to_i32()
+            let lrow = ly * bw
+            for lx in 0..bw {
+                let lidx = lrow + lx
+                let mc = cov_buf[lidx]
+                if mc == 255u8 {
+                    blend_pixel(mut px, w, h, min_x + lx.to_i32(), gy, c)
+                    continue
+                }
+                let nmax: u64 = 0u64
+                if lx > 0u64 {
+                    let v = cov_buf[lidx - 1u64].to_u64()
+                    if v > nmax { nmax = v }
+                }
+                if lx + 1u64 < bw {
+                    let v = cov_buf[lidx + 1u64].to_u64()
+                    if v > nmax { nmax = v }
+                }
+                if ly > 0u64 {
+                    let v = cov_buf[lidx - bw].to_u64()
+                    if v > nmax { nmax = v }
+                }
+                if ly + 1u64 < bh {
+                    let v = cov_buf[lidx + bw].to_u64()
+                    if v > nmax { nmax = v }
+                }
+                // Diagonal neighbors weighted at 70%
+                if lx > 0u64 && ly > 0u64 {
+                    let v = (cov_buf[lidx - bw - 1u64].to_u64() * 7u64) / 10u64
+                    if v > nmax { nmax = v }
+                }
+                if lx + 1u64 < bw && ly > 0u64 {
+                    let v = (cov_buf[lidx - bw + 1u64].to_u64() * 7u64) / 10u64
+                    if v > nmax { nmax = v }
+                }
+                if lx > 0u64 && ly + 1u64 < bh {
+                    let v = (cov_buf[lidx + bw - 1u64].to_u64() * 7u64) / 10u64
+                    if v > nmax { nmax = v }
+                }
+                if lx + 1u64 < bw && ly + 1u64 < bh {
+                    let v = (cov_buf[lidx + bw + 1u64].to_u64() * 7u64) / 10u64
+                    if v > nmax { nmax = v }
+                }
+                let gx = min_x + lx.to_i32()
+                if nmax > mc.to_u64() {
+                    let hcov = (nmax - mc.to_u64()).to_f64() / 255.0
+                    blend_pixel_cov(mut px, w, h, gx, gy, halo, hcov)
+                }
+                if mc > 0u8 {
+                    blend_pixel_cov(mut px, w, h, gx, gy, c, mc.to_f64() / 255.0)
+                }
+            }
+        }
+    } else {
+        // Direct segment fallback for huge (>4M px bbox) strokes
+        let seg_pad = (half_t + halo_w + 2.0).to_i32()
+        for si in 0..segs.len() {
+            let sg = segs[si]
+            let smin_x = max_i32(min_x, min_i32(sg.ax.to_i32(), sg.bx.to_i32()) - seg_pad)
+            let smax_x = min_i32(max_x, max_i32(sg.ax.to_i32(), sg.bx.to_i32()) + seg_pad)
+            let smin_y = max_i32(min_y, min_i32(sg.ay.to_i32(), sg.by.to_i32()) - seg_pad)
+            let smax_y = min_i32(max_y, max_i32(sg.ay.to_i32(), sg.by.to_i32()) + seg_pad)
+            for y in smin_y..=smax_y {
+                let pyf = y.to_f64() + 0.5
+                for x in smin_x..=smax_x {
+                    let pxf = x.to_f64() + 0.5
+                    let sd = dist_point_to_segment(pxf, pyf, sg.ax, sg.ay, sg.bx, sg.by) - half_t
+                    if sd < halo_w + 1.0 {
+                        let cov_main = clamp_f64_01(0.5 - sd)
+                        let cov_halo = clamp_f64_01(0.5 - (sd - halo_w))
+                        if cov_halo > cov_main {
+                            blend_pixel_cov(mut px, w, h, x, y, halo, cov_halo - cov_main)
+                        }
+                        if cov_main > 0.0 {
+                            blend_pixel_cov(mut px, w, h, x, y, c, cov_main)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

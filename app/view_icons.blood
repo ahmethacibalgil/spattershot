@@ -1,0 +1,269 @@
+/// Button style presets, vector toolbar icons, and swatch color helpers.
+/// Declarative Metal GPU view for SpatterShot v1.0:
+/// - Clean 3-zone macOS titlebar (traffic-light safe, 8 tools in centered segmented pill)
+/// - Dynamic contextual inspector bar (selected object inspector OR active tool defaults)
+/// - Inline UTF-8/Turkish Text Callout editor bar (`ui.View.field`)
+/// - Screen Recording permission banner & floating Toast notification
+/// - Live 120fps GPU previews (Highlight, Text anchor, Redact, Arrow, Box, Step, Crop, Handles)
+/// - Right-edge scrollable Settings drawer (Hotkey, Export PNG/JPEG/@1x, Transient Clipboard, 10 Secret Categories)
+namespace spattershot.app
+
+pub fn tool_btn_style(active: bool) -> ui.kit.ButtonStyle {
+    ui.kit.ButtonStyle {
+        kind: if active { .Primary } else { .Secondary }
+        size: .Sm
+        radius: 7.0
+    }
+}
+
+pub fn seg_btn_style(active: bool) -> ui.kit.ButtonStyle {
+    ui.kit.ButtonStyle {
+        kind: if active { .Primary } else { .Ghost }
+        size: .Sm
+        radius: 6.0
+    }
+}
+
+pub fn action_btn_style(primary: bool, disabled: bool) -> ui.kit.ButtonStyle {
+    ui.kit.ButtonStyle {
+        kind: if primary { .Primary } else { .Ghost }
+        size: .Sm
+        radius: 7.0
+        disabled
+    }
+}
+
+@derive(Copy, Eq)
+priv enum ToolbarIcon {
+    Capture
+    Clipboard
+    Select
+    Redact
+    Arrow
+    RectBox
+    Highlight
+    TextGlyph
+    StepBadge
+    Spotlight
+    Freehand
+    Crop
+    Undo
+    Redo
+    Settings
+    Copy
+    Save
+}
+
+pub fn draw_toolbar_icon(icon: ToolbarIcon, ink: ui.Color, w: f32, h: f32, mut c: ui.canvas.Ctx) {
+    let cx = w * 0.5
+    let cy = h * 0.5
+    let st = ui.canvas.StrokeStyle { width: 1.75, ink, caps: ui.CAP_ROUND }
+    let thin = ui.canvas.StrokeStyle { width: 1.4, ink, caps: ui.CAP_ROUND }
+    let dim = ink.with_alpha(0.38)
+    let dim_st = ui.canvas.StrokeStyle { width: 1.5, ink: dim, caps: ui.CAP_ROUND }
+
+    match icon {
+        .Capture => {
+            // Camera viewfinder corners + center shutter dot
+            let r: f32 = 6.5
+            let arm: f32 = 3.2
+            c.line(ui.canvas.Pt.new(cx - r, cy - r + arm), ui.canvas.Pt.new(cx - r, cy - r), st)
+            c.line(ui.canvas.Pt.new(cx - r, cy - r), ui.canvas.Pt.new(cx - r + arm, cy - r), st)
+            c.line(ui.canvas.Pt.new(cx + r - arm, cy - r), ui.canvas.Pt.new(cx + r, cy - r), st)
+            c.line(ui.canvas.Pt.new(cx + r, cy - r), ui.canvas.Pt.new(cx + r, cy - r + arm), st)
+            c.line(ui.canvas.Pt.new(cx - r, cy + r - arm), ui.canvas.Pt.new(cx - r, cy + r), st)
+            c.line(ui.canvas.Pt.new(cx - r, cy + r), ui.canvas.Pt.new(cx - r + arm, cy + r), st)
+            c.line(ui.canvas.Pt.new(cx + r - arm, cy + r), ui.canvas.Pt.new(cx + r, cy + r), st)
+            c.line(ui.canvas.Pt.new(cx + r, cy + r - arm), ui.canvas.Pt.new(cx + r, cy + r), st)
+            c.arc(ui.canvas.Pt.new(cx, cy), 2.3, 0.0, 6.283185, st)
+        }
+        .Clipboard => {
+            // Clipboard outline + top clasp + 2 text lines
+            stroke_box(mut c, cx - 5.2, cy - 4.8, cx + 5.2, cy + 6.5, thin)
+            fill_quad(mut c, cx - 2.6, cy - 6.8, cx + 2.6, cy - 3.6, ink)
+            c.line(ui.canvas.Pt.new(cx - 2.8, cy - 0.5), ui.canvas.Pt.new(cx + 2.8, cy - 0.5), thin)
+            c.line(ui.canvas.Pt.new(cx - 2.8, cy + 2.8), ui.canvas.Pt.new(cx + 1.6, cy + 2.8), thin)
+        }
+        .Select => {
+            // Crisp pointer arrow
+            let p0 = ui.canvas.Pt.new(cx - 3.8, cy - 6.2)
+            let p1 = ui.canvas.Pt.new(cx - 3.8, cy + 5.4)
+            let p2 = ui.canvas.Pt.new(cx - 0.4, cy + 2.4)
+            let p3 = ui.canvas.Pt.new(cx + 4.2, cy + 2.0)
+            c.tri_solid(p0, p1, p2, ink, 0u32)
+            c.tri_solid(p0, p2, p3, ink, 0u32)
+            c.line(ui.canvas.Pt.new(cx - 0.6, cy + 1.6), ui.canvas.Pt.new(cx + 2.2, cy + 6.4), st)
+        }
+        .Redact => {
+            // Solid masked redaction bars inside subtle frame
+            stroke_box(mut c, cx - 6.8, cy - 5.0, cx + 6.8, cy + 5.0, dim_st)
+            fill_quad(mut c, cx - 5.0, cy - 3.0, cx + 5.0, cy - 0.6, ink)
+            fill_quad(mut c, cx - 5.0, cy + 1.0, cx + 2.8, cy + 3.2, ink)
+        }
+        .Arrow => {
+            // Diagonal crisp vector arrow
+            let sx = cx - 5.8
+            let sy = cy + 5.5
+            let ex = cx + 5.6
+            let ey = cy - 5.6
+            c.line(ui.canvas.Pt.new(sx, sy), ui.canvas.Pt.new(ex - 1.4, ey + 1.4), st)
+            c.tri_solid(
+                ui.canvas.Pt.new(ex, ey),
+                ui.canvas.Pt.new(ex - 5.8, ey + 0.6),
+                ui.canvas.Pt.new(ex - 0.8, ey + 5.8),
+                ink, 0u32,
+            )
+        }
+        .RectBox => {
+            // Rounded square outline
+            stroke_box(mut c, cx - 6.0, cy - 4.8, cx + 6.0, cy + 4.8, st)
+        }
+        .Highlight => {
+            // Highlighter chisel nib + underline wash bar
+            let hl_bar = ui.Color.srgb(250u8, 204u8, 21u8, 0.78)
+            fill_quad(mut c, cx - 6.4, cy + 3.2, cx + 6.4, cy + 6.0, hl_bar)
+            c.line(ui.canvas.Pt.new(cx - 2.6, cy + 2.2), ui.canvas.Pt.new(cx + 3.8, cy - 4.8), ui.canvas.StrokeStyle { width: 3.6, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx - 4.2, cy + 3.2), ui.canvas.Pt.new(cx - 1.2, cy + 0.6), thin)
+        }
+        .TextGlyph => {
+            // Bold sans "T"
+            c.line(ui.canvas.Pt.new(cx - 5.4, cy - 5.2), ui.canvas.Pt.new(cx + 5.4, cy - 5.2), ui.canvas.StrokeStyle { width: 2.2, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx, cy - 5.0), ui.canvas.Pt.new(cx, cy + 6.0), ui.canvas.StrokeStyle { width: 2.2, ink, caps: ui.CAP_ROUND })
+        }
+        .StepBadge => {
+            // Badge circle with numeral "1"
+            c.arc(ui.canvas.Pt.new(cx, cy), 6.2, 0.0, 6.283185, thin)
+            c.line(ui.canvas.Pt.new(cx + 0.2, cy - 3.2), ui.canvas.Pt.new(cx + 0.2, cy + 3.4), st)
+            c.line(ui.canvas.Pt.new(cx - 1.6, cy - 1.6), ui.canvas.Pt.new(cx + 0.2, cy - 3.2), thin)
+            c.line(ui.canvas.Pt.new(cx - 2.0, cy + 3.4), ui.canvas.Pt.new(cx + 2.4, cy + 3.4), thin)
+        }
+        .Spotlight => {
+            // Bright focus ring surrounded by dimmed outer corners
+            let r: f32 = 6.8
+            c.line(ui.canvas.Pt.new(cx - r, cy - r + 2.6), ui.canvas.Pt.new(cx - r, cy - r), dim_st)
+            c.line(ui.canvas.Pt.new(cx - r, cy - r), ui.canvas.Pt.new(cx - r + 2.6, cy - r), dim_st)
+            c.line(ui.canvas.Pt.new(cx + r - 2.6, cy - r), ui.canvas.Pt.new(cx + r, cy - r), dim_st)
+            c.line(ui.canvas.Pt.new(cx + r, cy - r), ui.canvas.Pt.new(cx + r, cy - r + 2.6), dim_st)
+            c.line(ui.canvas.Pt.new(cx - r, cy + r - 2.6), ui.canvas.Pt.new(cx - r, cy + r), dim_st)
+            c.line(ui.canvas.Pt.new(cx - r, cy + r), ui.canvas.Pt.new(cx - r + 2.6, cy + r), dim_st)
+            c.line(ui.canvas.Pt.new(cx + r - 2.6, cy + r), ui.canvas.Pt.new(cx + r, cy + r), dim_st)
+            c.line(ui.canvas.Pt.new(cx + r, cy + r - 2.6), ui.canvas.Pt.new(cx + r, cy + r), dim_st)
+            c.arc(ui.canvas.Pt.new(cx, cy), 3.6, 0.0, 6.283185, st)
+        }
+        .Freehand => {
+            // Smooth S-curve freehand pen stroke
+            c.line(ui.canvas.Pt.new(cx - 5.6, cy + 4.4), ui.canvas.Pt.new(cx - 2.8, cy - 3.8), st)
+            c.line(ui.canvas.Pt.new(cx - 2.8, cy - 3.8), ui.canvas.Pt.new(cx + 1.4, cy + 3.2), st)
+            c.line(ui.canvas.Pt.new(cx + 1.4, cy + 3.2), ui.canvas.Pt.new(cx + 5.6, cy - 4.4), st)
+        }
+        .Crop => {
+            // Classic intersecting L crop marks
+            c.line(ui.canvas.Pt.new(cx - 3.6, cy - 6.8), ui.canvas.Pt.new(cx - 3.6, cy + 3.6), st)
+            c.line(ui.canvas.Pt.new(cx - 3.6, cy + 3.6), ui.canvas.Pt.new(cx + 6.8, cy + 3.6), st)
+            c.line(ui.canvas.Pt.new(cx - 6.8, cy - 3.6), ui.canvas.Pt.new(cx + 3.6, cy - 3.6), st)
+            c.line(ui.canvas.Pt.new(cx + 3.6, cy - 3.6), ui.canvas.Pt.new(cx + 3.6, cy + 6.8), st)
+        }
+        .Undo => {
+            // Curved left undo arrow
+            c.line(ui.canvas.Pt.new(cx - 5.4, cy - 1.6), ui.canvas.Pt.new(cx + 2.4, cy - 1.6), st)
+            c.arc(ui.canvas.Pt.new(cx + 2.4, cy + 1.8), 3.4, -1.570796, 1.570796, st)
+            c.line(ui.canvas.Pt.new(cx - 1.2, cy + 5.2), ui.canvas.Pt.new(cx + 2.4, cy + 5.2), st)
+            c.line(ui.canvas.Pt.new(cx - 5.4, cy - 1.6), ui.canvas.Pt.new(cx - 2.2, cy - 4.6), st)
+            c.line(ui.canvas.Pt.new(cx - 5.4, cy - 1.6), ui.canvas.Pt.new(cx - 2.2, cy + 1.4), st)
+        }
+        .Redo => {
+            // Curved right redo arrow
+            c.line(ui.canvas.Pt.new(cx + 5.4, cy - 1.6), ui.canvas.Pt.new(cx - 2.4, cy - 1.6), st)
+            c.arc(ui.canvas.Pt.new(cx - 2.4, cy + 1.8), 3.4, 1.570796, 4.712389, st)
+            c.line(ui.canvas.Pt.new(cx + 1.2, cy + 5.2), ui.canvas.Pt.new(cx - 2.4, cy + 5.2), st)
+            c.line(ui.canvas.Pt.new(cx + 5.4, cy - 1.6), ui.canvas.Pt.new(cx + 2.2, cy - 4.6), st)
+            c.line(ui.canvas.Pt.new(cx + 5.4, cy - 1.6), ui.canvas.Pt.new(cx + 2.2, cy + 1.4), st)
+        }
+        .Settings => {
+            // 3 clean horizontal preference sliders
+            c.line(ui.canvas.Pt.new(cx - 6.0, cy - 4.4), ui.canvas.Pt.new(cx + 6.0, cy - 4.4), thin)
+            c.line(ui.canvas.Pt.new(cx - 6.0, cy), ui.canvas.Pt.new(cx + 6.0, cy), thin)
+            c.line(ui.canvas.Pt.new(cx - 6.0, cy + 4.4), ui.canvas.Pt.new(cx + 6.0, cy + 4.4), thin)
+            c.arc(ui.canvas.Pt.new(cx - 2.4, cy - 4.4), 1.8, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.0, ink })
+            c.arc(ui.canvas.Pt.new(cx + 2.6, cy), 1.8, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.0, ink })
+            c.arc(ui.canvas.Pt.new(cx - 1.2, cy + 4.4), 1.8, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.0, ink })
+        }
+        .Copy => {
+            // Overlapping duplicate/copy sheets
+            stroke_box(mut c, cx - 5.2, cy - 5.6, cx + 1.8, cy + 2.4, thin)
+            fill_quad(mut c, cx - 1.6, cy - 2.2, cx + 5.2, cy + 5.8, ink.with_alpha(0.24))
+            stroke_box(mut c, cx - 1.6, cy - 2.2, cx + 5.2, cy + 5.8, st)
+        }
+        .Save => {
+            // Downward arrow into tray
+            c.line(ui.canvas.Pt.new(cx, cy - 6.0), ui.canvas.Pt.new(cx, cy + 2.2), st)
+            c.line(ui.canvas.Pt.new(cx - 3.6, cy - 1.0), ui.canvas.Pt.new(cx, cy + 2.6), st)
+            c.line(ui.canvas.Pt.new(cx + 3.6, cy - 1.0), ui.canvas.Pt.new(cx, cy + 2.6), st)
+            c.line(ui.canvas.Pt.new(cx - 6.2, cy + 2.8), ui.canvas.Pt.new(cx - 6.2, cy + 5.8), st)
+            c.line(ui.canvas.Pt.new(cx - 6.2, cy + 5.8), ui.canvas.Pt.new(cx + 6.2, cy + 5.8), st)
+            c.line(ui.canvas.Pt.new(cx + 6.2, cy + 5.8), ui.canvas.Pt.new(cx + 6.2, cy + 2.8), st)
+        }
+    }
+}
+
+pub fn draw_icon_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    icon: ToolbarIcon,
+    active: bool,
+    primary: bool,
+    disabled: bool,
+    accent_warn: bool,
+    move msg: Msg,
+) {
+    let bg_col = if disabled {
+        ui.Color.clear()
+    } else if primary {
+        ui.Color.srgb(220u8, 38u8, 38u8, 1.0)
+    } else if active {
+        ui.Color.srgb(220u8, 38u8, 38u8, 0.92)
+    } else if accent_warn {
+        ui.Color.srgb(217u8, 119u8, 6u8, 0.25)
+    } else {
+        ui.Color.clear()
+    }
+    let bd_col = if accent_warn && !active {
+        ui.Color.srgb(250u8, 204u8, 21u8, 0.65)
+    } else if active || primary {
+        ui.Color.srgb(248u8, 113u8, 113u8, 0.35)
+    } else {
+        ui.Color.clear()
+    }
+    let ink = if disabled {
+        ui.Color.srgb(110u8, 116u8, 134u8, 0.55)
+    } else if primary || active {
+        ui.Color.srgb(255u8, 255u8, 255u8, 0.98)
+    } else if accent_warn {
+        ui.Color.srgb(250u8, 204u8, 21u8, 0.98)
+    } else {
+        ui.Color.srgb(214u8, 220u8, 232u8, 0.95)
+    }
+    let btn_st = v.style(ui.Style {
+        bg: .Some(bg_col)
+        radius: 6.5
+        border_w: if active || primary || accent_warn { 1.0 } else { 0.0 }
+        border: .Some(bd_col)
+    })
+    let bw: f32 = 30.0
+    let bh: f32 = 28.0
+    v.stack(key, ui.Box { w: .Fixed { pt: bw }, h: .Fixed { pt: bh }, align: .Center, justify: .Center, style: btn_st }) { mut v =>
+        let ic = icon
+        let ic_ink = ink
+        v.canvas("${key}_ic", ui.Size { w: bw, h: bh }) { mut c, _ =>
+            draw_toolbar_icon(ic, ic_ink, bw, bh, mut c)
+        }
+    }
+    if !disabled {
+        v.on_click(move msg)
+    }
+}
+
+pub fn swatch_ui_color(idx: u32) -> ui.Color {
+    let c = spattershot.core.annotation_color(idx)
+    ui.Color.srgb(c.r, c.g, c.b, 1.0)
+}

@@ -1,0 +1,278 @@
+/// Pixel blending helpers and redaction filters (solid, pixelate, sliding-window box blur).
+/// Pure Blood RGBA8 rasterizer: O(W*H) running-sum separable blur, pixelate/solid redaction,
+/// analytic SDF anti-aliased arrows/rounded rects/step badges, border-only beautify shadow,
+/// incremental annotation stamping, and metadata-stripped PNG export via `pkg/image`.
+namespace spattershot.core
+
+pub const DEFAULT_PIXELATE_BLOCK: u32 = 14u32
+pub const DEFAULT_BLUR_RADIUS: u32 = 10u32
+
+/// Bulk-copies RGBA8 bytes via intrinsic memcpy (`Vec.push_bytes`).
+pub fn clone_pixels(src: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity_u8(src.len())
+    out.push_bytes(src)
+    out
+}
+
+pub fn clamp_f64_01(v: f64) -> f64 {
+    if v <= 0.0 { 0.0 } else if v >= 1.0 { 1.0 } else { v }
+}
+
+pub fn blend_pixel_alpha(mut px: Vec<u8>, w: u32, h: u32, x: i32, y: i32, c: RgbaColor, eff_a: u64) {
+    if x < 0 || y < 0 || eff_a == 0u64 { return }
+    let ux = x.to_u32()
+    let uy = y.to_u32()
+    if ux >= w || uy >= h { return }
+    let off = (uy.to_u64() * w.to_u64() + ux.to_u64()) * 4u64
+    if eff_a >= 255u64 {
+        px[off] = c.r
+        px[off + 1] = c.g
+        px[off + 2] = c.b
+        px[off + 3] = 255u8
+    } else {
+        let inv = 255u64 - eff_a
+        px[off] = ((c.r.to_u64() * eff_a + px[off].to_u64() * inv + 127u64) / 255u64).to_u8()
+        px[off + 1] = ((c.g.to_u64() * eff_a + px[off + 1].to_u64() * inv + 127u64) / 255u64).to_u8()
+        px[off + 2] = ((c.b.to_u64() * eff_a + px[off + 2].to_u64() * inv + 127u64) / 255u64).to_u8()
+        px[off + 3] = 255u8
+    }
+}
+
+pub fn blend_pixel(mut px: Vec<u8>, w: u32, h: u32, x: i32, y: i32, c: RgbaColor) {
+    blend_pixel_alpha(mut px, w, h, x, y, c, c.a.to_u64())
+}
+
+pub fn blend_pixel_cov(mut px: Vec<u8>, w: u32, h: u32, x: i32, y: i32, c: RgbaColor, cov: f64) {
+    if cov <= 0.002 { return }
+    let cl = clamp_f64_01(cov)
+    let eff = (c.a.to_f64() * cl + 0.5).to_u64()
+    blend_pixel_alpha(mut px, w, h, x, y, c, eff)
+}
+
+/// Irreversible opaque solid redaction block (default safest mode).
+pub fn apply_solid(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, fill: RgbaColor) {
+    if rect.is_empty() { return }
+    let x1 = if rect.x + rect.w > w { w } else { rect.x + rect.w }
+    let y1 = if rect.y + rect.h > h { h } else { rect.y + rect.h }
+    for y in rect.y..y1 {
+        let row = y.to_u64() * w.to_u64()
+        for x in rect.x..x1 {
+            let off = (row + x.to_u64()) * 4u64
+            px[off] = fill.r
+            px[off + 1] = fill.g
+            px[off + 2] = fill.b
+            px[off + 3] = 255u8
+        }
+    }
+}
+
+/// Coarse mosaic pixelation replacing each `block x block` cell with its uniform mean color.
+pub fn apply_pixelate(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, block_size: u32) {
+    if rect.is_empty() { return }
+    let blk = if block_size < 4u32 { 4u32 } else { block_size }
+    let x1 = if rect.x + rect.w > w { w } else { rect.x + rect.w }
+    let y1 = if rect.y + rect.h > h { h } else { rect.y + rect.h }
+
+    let by = rect.y
+    while by < y1 {
+        let by_end = if by + blk > y1 { y1 } else { by + blk }
+        let bx = rect.x
+        while bx < x1 {
+            let bx_end = if bx + blk > x1 { x1 } else { bx + blk }
+            let sr: u64 = 0
+            let sg: u64 = 0
+            let sb: u64 = 0
+            let count: u64 = 0
+            for y in by..by_end {
+                let row = y.to_u64() * w.to_u64()
+                for x in bx..bx_end {
+                    let off = (row + x.to_u64()) * 4u64
+                    sr += px[off].to_u64()
+                    sg += px[off + 1].to_u64()
+                    sb += px[off + 2].to_u64()
+                    count += 1
+                }
+            }
+            if count > 0 {
+                let ar = (sr / count).to_u8()
+                let ag = (sg / count).to_u8()
+                let ab = (sb / count).to_u8()
+                for y in by..by_end {
+                    let row = y.to_u64() * w.to_u64()
+                    for x in bx..bx_end {
+                        let off = (row + x.to_u64()) * 4u64
+                        px[off] = ar
+                        px[off + 1] = ag
+                        px[off + 2] = ab
+                        px[off + 3] = 255u8
+                    }
+                }
+            }
+            bx = bx_end
+        }
+        by = by_end
+    }
+}
+
+/// O(W * H) sliding-window 3-pass separable box blur (smooth Gaussian approximation, radius-independent speed).
+pub fn apply_blur(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, radius: u32) {
+    if rect.is_empty() { return }
+    let rad = if radius < 2u32 { 2u32 } else { radius }
+    let x0 = rect.x
+    let y0 = rect.y
+    let x1 = if rect.x + rect.w > w { w } else { rect.x + rect.w }
+    let y1 = if rect.y + rect.h > h { h } else { rect.y + rect.h }
+    if x1 <= x0 || y1 <= y0 { return }
+    let rw = (x1 - x0).to_u64()
+    let rh = (y1 - y0).to_u64()
+    let r = rad.to_u64()
+    let win = r * 2u64 + 1u64
+
+    let tmp: Vec<u8> = Vec.filled<u8>(rw * rh * 4u64, 0u8)
+
+    for _pass in 0..3 {
+        // Horizontal sliding-window pass: px -> tmp
+        for y in 0..rh {
+            let row_base = ((y0.to_u64() + y) * w.to_u64() + x0.to_u64()) * 4u64
+            let dst_row = y * rw * 4u64
+            let first_r = px[row_base].to_u64()
+            let first_g = px[row_base + 1].to_u64()
+            let first_b = px[row_base + 2].to_u64()
+            let last_off = row_base + (rw - 1u64) * 4u64
+            let last_r = px[last_off].to_u64()
+            let last_g = px[last_off + 1].to_u64()
+            let last_b = px[last_off + 2].to_u64()
+
+            let sr = first_r * (r + 1u64)
+            let sg = first_g * (r + 1u64)
+            let sb = first_b * (r + 1u64)
+            for k in 1..=r {
+                let idx = if k < rw { k } else { rw - 1u64 }
+                let off = row_base + idx * 4u64
+                sr += px[off].to_u64()
+                sg += px[off + 1].to_u64()
+                sb += px[off + 2].to_u64()
+            }
+
+            for x in 0..rw {
+                let toff = dst_row + x * 4u64
+                tmp[toff] = (sr / win).to_u8()
+                tmp[toff + 1] = (sg / win).to_u8()
+                tmp[toff + 2] = (sb / win).to_u8()
+                tmp[toff + 3] = 255u8
+
+                // Advance window from x to x + 1: add (x + r + 1), subtract (x - r)
+                let add_x = x + r + 1u64
+                if add_x < rw {
+                    let aoff = row_base + add_x * 4u64
+                    sr += px[aoff].to_u64()
+                    sg += px[aoff + 1].to_u64()
+                    sb += px[aoff + 2].to_u64()
+                } else {
+                    sr += last_r
+                    sg += last_g
+                    sb += last_b
+                }
+
+                if x >= r {
+                    let soff = row_base + (x - r) * 4u64
+                    sr -= px[soff].to_u64()
+                    sg -= px[soff + 1].to_u64()
+                    sb -= px[soff + 2].to_u64()
+                } else {
+                    sr -= first_r
+                    sg -= first_g
+                    sb -= first_b
+                }
+            }
+        }
+
+        // Vertical sliding-window pass: tmp -> px
+        for x in 0..rw {
+            let dst_x = x0.to_u64() + x
+            let top_off = x * 4u64
+            let top_r = tmp[top_off].to_u64()
+            let top_g = tmp[top_off + 1].to_u64()
+            let top_b = tmp[top_off + 2].to_u64()
+            let bot_off = ((rh - 1u64) * rw + x) * 4u64
+            let bot_r = tmp[bot_off].to_u64()
+            let bot_g = tmp[bot_off + 1].to_u64()
+            let bot_b = tmp[bot_off + 2].to_u64()
+
+            let sr = top_r * (r + 1u64)
+            let sg = top_g * (r + 1u64)
+            let sb = top_b * (r + 1u64)
+            for k in 1..=r {
+                let idx = if k < rh { k } else { rh - 1u64 }
+                let off = (idx * rw + x) * 4u64
+                sr += tmp[off].to_u64()
+                sg += tmp[off + 1].to_u64()
+                sb += tmp[off + 2].to_u64()
+            }
+
+            for y in 0..rh {
+                let doff = ((y0.to_u64() + y) * w.to_u64() + dst_x) * 4u64
+                px[doff] = (sr / win).to_u8()
+                px[doff + 1] = (sg / win).to_u8()
+                px[doff + 2] = (sb / win).to_u8()
+                px[doff + 3] = 255u8
+
+                let add_y = y + r + 1u64
+                if add_y < rh {
+                    let aoff = (add_y * rw + x) * 4u64
+                    sr += tmp[aoff].to_u64()
+                    sg += tmp[aoff + 1].to_u64()
+                    sb += tmp[aoff + 2].to_u64()
+                } else {
+                    sr += bot_r
+                    sg += bot_g
+                    sb += bot_b
+                }
+
+                if y >= r {
+                    let soff = ((y - r) * rw + x) * 4u64
+                    sr -= tmp[soff].to_u64()
+                    sg -= tmp[soff + 1].to_u64()
+                    sb -= tmp[soff + 2].to_u64()
+                } else {
+                    sr -= top_r
+                    sg -= top_g
+                    sb -= top_b
+                }
+            }
+        }
+    }
+}
+
+pub fn apply_redact_full(
+    mut px: Vec<u8>,
+    w: u32,
+    h: u32,
+    rect: PxRect,
+    style: RedactStyle,
+    solid_color: RgbaColor,
+    pixelate_block: u32,
+    blur_radius: u32,
+) {
+    match style {
+        .Solid => apply_solid(mut px, w, h, rect, solid_color)
+        .Pixelate => apply_pixelate(mut px, w, h, rect, pixelate_block)
+        .Blur => apply_blur(mut px, w, h, rect, blur_radius)
+    }
+}
+
+pub fn apply_redact_with(
+    mut px: Vec<u8>,
+    w: u32,
+    h: u32,
+    rect: PxRect,
+    style: RedactStyle,
+    pixelate_block: u32,
+    blur_radius: u32,
+) {
+    apply_redact_full(mut px, w, h, rect, style, default_solid_redact_color(), pixelate_block, blur_radius)
+}
+
+pub fn apply_redact(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, style: RedactStyle) {
+    apply_redact_with(mut px, w, h, rect, style, DEFAULT_PIXELATE_BLOCK, DEFAULT_BLUR_RADIUS)
+}

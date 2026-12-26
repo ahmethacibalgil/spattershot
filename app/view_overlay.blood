@@ -1,0 +1,397 @@
+/// Live GPU canvas overlay rendering (reticle, selection handles, drag previews, freehand).
+namespace spattershot.app
+
+pub fn fill_quad(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, ink: ui.Color) {
+    if x1 <= x0 || y1 <= y0 { return }
+    let a = ui.canvas.Pt.new(x0, y0)
+    let b = ui.canvas.Pt.new(x1, y0)
+    let d = ui.canvas.Pt.new(x1, y1)
+    let e = ui.canvas.Pt.new(x0, y1)
+    c.tri_solid(a, b, d, ink, ui.engine.TRI_SHARP_CA)
+    c.tri_solid(a, d, e, ink, ui.engine.TRI_SHARP_AB)
+}
+
+pub fn stroke_box(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), st)
+    c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), st)
+    c.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), st)
+    c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0, y0), st)
+}
+
+pub fn paint_reticle(x: f32, y: f32, mut c: ui.canvas.Ctx) {
+    let halo = ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.srgb(10u8, 12u8, 18u8, 0.72), caps: ui.CAP_ROUND }
+    let core = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.srgb(248u8, 250u8, 252u8, 0.92), caps: ui.CAP_ROUND }
+    let g: f32 = 3.5
+    let arm: f32 = 10.0
+    c.line(ui.canvas.Pt.new(x - arm, y), ui.canvas.Pt.new(x - g, y), halo)
+    c.line(ui.canvas.Pt.new(x + g, y), ui.canvas.Pt.new(x + arm, y), halo)
+    c.line(ui.canvas.Pt.new(x, y - arm), ui.canvas.Pt.new(x, y - g), halo)
+    c.line(ui.canvas.Pt.new(x, y + g), ui.canvas.Pt.new(x, y + arm), halo)
+    c.line(ui.canvas.Pt.new(x - arm, y), ui.canvas.Pt.new(x - g, y), core)
+    c.line(ui.canvas.Pt.new(x + g, y), ui.canvas.Pt.new(x + arm, y), core)
+    c.line(ui.canvas.Pt.new(x, y - arm), ui.canvas.Pt.new(x, y - g), core)
+    c.line(ui.canvas.Pt.new(x, y + g), ui.canvas.Pt.new(x, y + arm), core)
+}
+
+pub fn draw_handle_dot(mut c: ui.canvas.Ctx, x: f32, y: f32) {
+    let pt = ui.canvas.Pt.new(x, y)
+    let fill_ring = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.98) }
+    let border_ring = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.srgb(56u8, 189u8, 248u8, 1.0) }
+    c.arc(pt, 2.5, 0.0, 6.283185, fill_ring)
+    c.arc(pt, 5.0, 0.0, 6.283185, border_ring)
+}
+
+pub fn paint_arrow_vector(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, disp_stroke: f32, ink: ui.Color) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    if len < 4.0 { return }
+    let ux = dx / len
+    let uy = dy / len
+    let head_len_raw = disp_stroke * 2.8
+    let head_len = if head_len_raw > len * 0.55 { len * 0.55 } else if head_len_raw < 10.0 { 10.0 } else { head_len_raw }
+    let head_hw = head_len * 0.56
+    let sx_end = x1 - ux * (head_len * 0.72)
+    let sy_end = y1 - uy * (head_len * 0.72)
+    let bx = x1 - ux * head_len
+    let by = y1 - uy * head_len
+    let lx = bx - uy * head_hw
+    let ly = by + ux * head_hw
+    let rx = bx + uy * head_hw
+    let ry = by - ux * head_hw
+
+    let halo_col = ui.Color.srgb(10u8, 12u8, 18u8, 0.55)
+    let halo_st = ui.canvas.StrokeStyle { width: disp_stroke + 2.8, ink: halo_col, caps: ui.CAP_ROUND }
+    let main_st = ui.canvas.StrokeStyle { width: disp_stroke, ink, caps: ui.CAP_ROUND }
+
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(sx_end, sy_end), halo_st)
+    let hl_pad: f32 = 2.0
+    c.tri_solid(
+        ui.canvas.Pt.new(x1 + ux * hl_pad, y1 + uy * hl_pad),
+        ui.canvas.Pt.new(lx - uy * hl_pad - ux * 1.2, ly + ux * hl_pad - uy * 1.2),
+        ui.canvas.Pt.new(rx + uy * hl_pad - ux * 1.2, ry - ux * hl_pad - uy * 1.2),
+        halo_col, 0u32,
+    )
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(sx_end, sy_end), main_st)
+    c.tri_solid(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(lx, ly), ui.canvas.Pt.new(rx, ry), ink, 0u32)
+}
+
+pub fn paint_selected_overlay(sel: SelectedOverlay, pt_per_px: f32, mut c: ui.canvas.Ctx) {
+    if sel.kind == .None { return }
+    let accent = ui.Color.srgb(56u8, 189u8, 248u8, 0.98)
+    let sel_box_st = ui.canvas.StrokeStyle {
+        width: if sel.editing { 2.0 } else { 1.8 }
+        ink: accent
+        dash_period: if sel.editing { 6.0 } else { 0.0 }
+        dash_duty: if sel.editing { 0.6 } else { 1.0 }
+        caps: if sel.editing { ui.CAP_DASH } else { ui.CAP_ROUND }
+    }
+    let obj_ink = ui.Color.srgb(sel.color.r, sel.color.g, sel.color.b, 0.92)
+
+    match sel.kind {
+        .ManualRedact | .AutoRedact => {
+            if sel.editing {
+                let fill_col = match sel.redact_style {
+                    .Solid => ui.Color.srgb(sel.color.r, sel.color.g, sel.color.b, 0.85)
+                    .Pixelate => ui.Color.srgb(36u8, 40u8, 56u8, 0.60)
+                    .Blur => ui.Color.srgb(148u8, 163u8, 184u8, 0.48)
+                }
+                fill_quad(mut c, sel.x0, sel.y0, sel.x1, sel.y1, fill_col)
+            }
+            stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, sel_box_st)
+            draw_handle_dot(mut c, sel.x0, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y1)
+            draw_handle_dot(mut c, sel.x0, sel.y1)
+        }
+        .Highlight => {
+            if sel.editing {
+                fill_quad(mut c, sel.x0, sel.y0, sel.x1, sel.y1, ui.Color.srgb(sel.color.r, sel.color.g, sel.color.b, 0.36))
+            }
+            stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, sel_box_st)
+            draw_handle_dot(mut c, sel.x0, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y1)
+            draw_handle_dot(mut c, sel.x0, sel.y1)
+        }
+        .Text => {
+            if sel.editing {
+                let fill_col = if sel.text_with_bg {
+                    ui.Color.srgb(15u8, 18u8, 28u8, 0.82)
+                } else {
+                    ui.Color.srgb(sel.color.r, sel.color.g, sel.color.b, 0.22)
+                }
+                fill_quad(mut c, sel.x0, sel.y0, sel.x1, sel.y1, fill_col)
+            }
+            stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, sel_box_st)
+            draw_handle_dot(mut c, (sel.x0 + sel.x1) * 0.5, sel.y0)
+        }
+        .Rect => {
+            if sel.editing {
+                let sw = sel.stroke_px.to_f32() * pt_per_px
+                let disp_w = if sw < 2.2 { 2.2 } else if sw > 14.0 { 14.0 } else { sw }
+                stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, ui.canvas.StrokeStyle { width: disp_w, ink: obj_ink, caps: ui.CAP_ROUND })
+            }
+            stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, sel_box_st)
+            draw_handle_dot(mut c, sel.x0, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y1)
+            draw_handle_dot(mut c, sel.x0, sel.y1)
+        }
+        .Arrow => {
+            if sel.editing {
+                let sw = sel.stroke_px.to_f32() * pt_per_px
+                let disp_w = if sw < 2.2 { 2.2 } else if sw > 14.0 { 14.0 } else { sw }
+                paint_arrow_vector(mut c, sel.x0, sel.y0, sel.x1, sel.y1, disp_w, obj_ink)
+            } else {
+                let guide_st = ui.canvas.StrokeStyle {
+                    width: 1.4, ink: ui.Color.srgb(56u8, 189u8, 248u8, 0.72),
+                    dash_period: 6.0, dash_duty: 0.55, caps: ui.CAP_DASH,
+                }
+                c.line(ui.canvas.Pt.new(sel.x0, sel.y0), ui.canvas.Pt.new(sel.x1, sel.y1), guide_st)
+            }
+            draw_handle_dot(mut c, sel.x0, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y1)
+        }
+        .Step => {
+            let center = ui.canvas.Pt.new(sel.x0, sel.y0)
+            if sel.editing {
+                c.arc(center, sel.radius_pt * 0.52, 0.0, 6.283185, ui.canvas.StrokeStyle { width: sel.radius_pt * 0.75, ink: obj_ink.with_alpha(0.75) })
+            }
+            c.arc(center, sel.radius_pt + 3.0, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.2, ink: accent })
+        }
+        .Spotlight => {
+            stroke_box(mut c, sel.x0, sel.y0, sel.x1, sel.y1, sel_box_st)
+            draw_handle_dot(mut c, sel.x0, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y0)
+            draw_handle_dot(mut c, sel.x1, sel.y1)
+            draw_handle_dot(mut c, sel.x0, sel.y1)
+        }
+        .Freehand => {
+            let box_st = ui.canvas.StrokeStyle {
+                width: 1.4, ink: accent,
+                dash_period: 5.0, dash_duty: 0.6, caps: ui.CAP_DASH,
+            }
+            stroke_box(mut c, sel.x0 - 3.0, sel.y0 - 3.0, sel.x1 + 3.0, sel.y1 + 3.0, box_st)
+        }
+        .None => {}
+    }
+}
+
+pub fn paint_freehand_polyline(
+    pts: [spattershot.core.StrokePt],
+    vt: ViewTransform,
+    disp_stroke: f32,
+    ink: ui.Color,
+    mut c: ui.canvas.Ctx,
+) {
+    let n = pts.len()
+    if n == 0u64 { return }
+    let st = ui.canvas.StrokeStyle { width: disp_stroke, ink, caps: ui.CAP_ROUND }
+    if n == 1u64 {
+        let (lx, ly) = base_to_canvas_local(vt, pts[0].x.to_f32() + 0.5, pts[0].y.to_f32() + 0.5)
+        let r = if disp_stroke * 0.5 < 1.5 { 1.5 } else { disp_stroke * 0.5 }
+        c.arc(ui.canvas.Pt.new(lx, ly), r, 0.0, 6.283185, st)
+        return
+    }
+    let max_segs: u64 = 76u64
+    let seg_count = n - 1u64
+    let step = if seg_count > max_segs { (seg_count + max_segs - 1u64) / max_segs } else { 1u64 }
+    let i: u64 = 0u64
+    while i < seg_count {
+        let next = if i + step < seg_count { i + step } else { seg_count }
+        let (x0, y0) = base_to_canvas_local(vt, pts[i].x.to_f32() + 0.5, pts[i].y.to_f32() + 0.5)
+        let (x1, y1) = base_to_canvas_local(vt, pts[next].x.to_f32() + 0.5, pts[next].y.to_f32() + 0.5)
+        c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st)
+        i = next
+    }
+}
+
+pub fn paint_canvas_overlay(
+    tool: Tool,
+    redact_style: spattershot.core.RedactStyle,
+    color_idx: u32,
+    stroke_width: u32,
+    spotlight_dim: u8,
+    base_w: u32,
+    base_h: u32,
+    vt: ViewTransform,
+    drag: DragPreview,
+    hover: HoverState,
+    sel_overlay: SelectedOverlay,
+    text_anchor_open: bool,
+    text_ax: f32,
+    text_ay: f32,
+    auto_boxes: [AutoBoxOverlay],
+    freehand_pts: [spattershot.core.StrokePt],
+    sel_freehand_pts: [spattershot.core.StrokePt],
+    mut c: ui.canvas.Ctx,
+) {
+    let pt_per_px = vt.pt_per_px
+    let disp_w = vt.disp_w
+    let disp_h = vt.disp_h
+
+    // 1. Auto-redact GPU overlay frames
+    let box_cap = if auto_boxes.len() > 22u64 { 22u64 } else { auto_boxes.len() }
+    for i in 0..box_cap {
+        let b = auto_boxes[i]
+        let x0 = b.x
+        let y0 = b.y
+        let x1 = b.x + b.w
+        let y1 = b.y + b.h
+        if b.hovered {
+            let fill = if b.enabled { ui.Color.srgb(239u8, 68u8, 68u8, 0.22) } else { ui.Color.srgb(250u8, 204u8, 21u8, 0.22) }
+            fill_quad(mut c, x0, y0, x1, y1, fill)
+        }
+        let border_col = if b.enabled {
+            if b.hovered { ui.Color.srgb(252u8, 165u8, 165u8, 0.98) } else { ui.Color.srgb(239u8, 68u8, 68u8, 0.85) }
+        } else {
+            if b.hovered { ui.Color.srgb(254u8, 240u8, 138u8, 0.98) } else { ui.Color.srgb(250u8, 204u8, 21u8, 0.78) }
+        }
+        let st = ui.canvas.StrokeStyle {
+            width: if b.hovered { 2.4 } else { 1.4 }
+            ink: border_col
+            dash_period: if b.hovered { 0.0 } else { 6.0 }
+            dash_duty: if b.hovered { 1.0 } else { 0.6 }
+            caps: if b.hovered { ui.CAP_ROUND } else { ui.CAP_DASH }
+        }
+        stroke_box(mut c, x0, y0, x1, y1, st)
+    }
+
+    // 2. Selected object handles & live move/resize GPU object (old pixels already hidden!)
+    if !drag.active && sel_overlay.kind != .None {
+        if sel_overlay.kind == .Spotlight && sel_overlay.editing {
+            let sx0 = if sel_overlay.x0 < 0.0 { 0.0 } else if sel_overlay.x0 > disp_w { disp_w } else { sel_overlay.x0 }
+            let sy0 = if sel_overlay.y0 < 0.0 { 0.0 } else if sel_overlay.y0 > disp_h { disp_h } else { sel_overlay.y0 }
+            let sx1 = if sel_overlay.x1 < 0.0 { 0.0 } else if sel_overlay.x1 > disp_w { disp_w } else { sel_overlay.x1 }
+            let sy1 = if sel_overlay.y1 < 0.0 { 0.0 } else if sel_overlay.y1 > disp_h { disp_h } else { sel_overlay.y1 }
+            let scrim = ui.Color.srgb(0u8, 0u8, 0u8, sel_overlay.dim_opacity.to_f32() / 255.0)
+            fill_quad(mut c, 0.0, 0.0, disp_w, sy0, scrim)
+            fill_quad(mut c, 0.0, sy1, disp_w, disp_h, scrim)
+            fill_quad(mut c, 0.0, sy0, sx0, sy1, scrim)
+            fill_quad(mut c, sx1, sy0, disp_w, sy1, scrim)
+        } else if sel_overlay.kind == .Freehand && sel_overlay.editing && !sel_freehand_pts.is_empty() {
+            let sw = sel_overlay.stroke_px.to_f32() * pt_per_px
+            let dw = if sw < 2.2 { 2.2 } else if sw > 14.0 { 14.0 } else { sw }
+            let ink = ui.Color.srgb(sel_overlay.color.r, sel_overlay.color.g, sel_overlay.color.b, 0.94)
+            paint_freehand_polyline(sel_freehand_pts, vt, dw, ink, mut c)
+        }
+        paint_selected_overlay(sel_overlay, pt_per_px, mut c)
+    }
+
+    // 3. Active Text insertion point marker when Text composer bar is open
+    if text_anchor_open {
+        let m_st = ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.srgb(56u8, 189u8, 248u8, 0.98), caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(text_ax, text_ay), ui.canvas.Pt.new(text_ax, text_ay + 22.0), m_st)
+        draw_handle_dot(mut c, text_ax, text_ay)
+    }
+
+    let sel_ink = swatch_ui_color(color_idx)
+    let eff_px = effective_stroke_px(stroke_width, base_w, base_h).to_f32()
+    let raw_pt_w = eff_px * pt_per_px
+    let disp_stroke = if raw_pt_w < 2.2 { 2.2 } else if raw_pt_w > 14.0 { 14.0 } else { raw_pt_w }
+
+    // 4. Active new-shape drag previews
+    if drag.active {
+        let x0 = if drag.start_x < drag.curr_x { drag.start_x } else { drag.curr_x }
+        let y0 = if drag.start_y < drag.curr_y { drag.start_y } else { drag.curr_y }
+        let x1 = if drag.start_x > drag.curr_x { drag.start_x } else { drag.curr_x }
+        let y1 = if drag.start_y > drag.curr_y { drag.start_y } else { drag.curr_y }
+
+        match tool {
+            .ManualRedact => {
+                let fill_col = match redact_style {
+                    .Solid => ui.Color.srgb(18u8, 18u8, 24u8, 0.78)
+                    .Pixelate => ui.Color.srgb(36u8, 40u8, 56u8, 0.56)
+                    .Blur => ui.Color.srgb(148u8, 163u8, 184u8, 0.42)
+                }
+                fill_quad(mut c, x0, y0, x1, y1, fill_col)
+                if redact_style == .Pixelate && (x1 - x0) > 16.0 && (y1 - y0) > 16.0 {
+                    let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(248u8, 250u8, 252u8, 0.22) }
+                    let step_x = (x1 - x0) / 5.0
+                    let step_y = (y1 - y0) / 4.0
+                    for k in 1..=4u32 {
+                        let gx = x0 + step_x * k.to_f32()
+                        c.line(ui.canvas.Pt.new(gx, y0), ui.canvas.Pt.new(gx, y1), grid_st)
+                    }
+                    for k in 1..=3u32 {
+                        let gy = y0 + step_y * k.to_f32()
+                        c.line(ui.canvas.Pt.new(x0, gy), ui.canvas.Pt.new(x1, gy), grid_st)
+                    }
+                }
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 2.6, ink: ui.Color.srgb(10u8, 12u8, 18u8, 0.75) })
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.8, ink: ui.Color.srgb(248u8, 113u8, 113u8, 0.98), dash_period: 8.0, dash_duty: 0.55, caps: ui.CAP_DASH })
+            }
+            .Highlight => {
+                fill_quad(mut c, x0, y0, x1, y1, sel_ink.with_alpha(0.38))
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.4, ink: sel_ink.with_alpha(0.85) })
+            }
+            .Arrow => {
+                paint_arrow_vector(mut c, drag.start_x, drag.start_y, drag.curr_x, drag.curr_y, disp_stroke, sel_ink)
+            }
+            .Rect => {
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: disp_stroke + 2.6, ink: ui.Color.srgb(10u8, 12u8, 18u8, 0.52), caps: ui.CAP_ROUND })
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: disp_stroke, ink: sel_ink, caps: ui.CAP_ROUND })
+                let handle_st = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.95) }
+                c.arc(ui.canvas.Pt.new(x0, y0), 3.5, 0.0, 6.283185, handle_st)
+                c.arc(ui.canvas.Pt.new(x1, y0), 3.5, 0.0, 6.283185, handle_st)
+                c.arc(ui.canvas.Pt.new(x1, y1), 3.5, 0.0, 6.283185, handle_st)
+                c.arc(ui.canvas.Pt.new(x0, y1), 3.5, 0.0, 6.283185, handle_st)
+            }
+            .Spotlight => {
+                let scrim = ui.Color.srgb(0u8, 0u8, 0u8, spotlight_dim.to_f32() / 255.0)
+                fill_quad(mut c, 0.0, 0.0, disp_w, y0, scrim)
+                fill_quad(mut c, 0.0, y1, disp_w, disp_h, scrim)
+                fill_quad(mut c, 0.0, y0, x0, y1, scrim)
+                fill_quad(mut c, x1, y0, disp_w, y1, scrim)
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.8, ink: ui.Color.srgb(250u8, 204u8, 21u8, 0.95) })
+            }
+            .Freehand => {
+                paint_freehand_polyline(freehand_pts, vt, disp_stroke, sel_ink, mut c)
+            }
+            .Crop => {
+                let scrim = ui.Color.srgb(0u8, 0u8, 0u8, 0.56)
+                fill_quad(mut c, 0.0, 0.0, disp_w, y0, scrim)
+                fill_quad(mut c, 0.0, y1, disp_w, disp_h, scrim)
+                fill_quad(mut c, 0.0, y0, x0, y1, scrim)
+                fill_quad(mut c, x1, y0, disp_w, y1, scrim)
+                let cw = x1 - x0
+                let ch = y1 - y0
+                if cw > 24.0 && ch > 24.0 {
+                    let third_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.35) }
+                    c.line(ui.canvas.Pt.new(x0 + cw / 3.0, y0), ui.canvas.Pt.new(x0 + cw / 3.0, y1), third_st)
+                    c.line(ui.canvas.Pt.new(x0 + cw * 2.0 / 3.0, y0), ui.canvas.Pt.new(x0 + cw * 2.0 / 3.0, y1), third_st)
+                    c.line(ui.canvas.Pt.new(x0, y0 + ch / 3.0), ui.canvas.Pt.new(x1, y0 + ch / 3.0), third_st)
+                    c.line(ui.canvas.Pt.new(x0, y0 + ch * 2.0 / 3.0), ui.canvas.Pt.new(x1, y0 + ch * 2.0 / 3.0), third_st)
+                }
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.6, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.92) })
+                let br = if cw < 32.0 || ch < 32.0 { 6.0 } else { 14.0 }
+                let corner_st = ui.canvas.StrokeStyle { width: 3.2, ink: ui.Color.srgb(250u8, 204u8, 21u8, 0.98), caps: ui.CAP_ROUND }
+                c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x0 + br, y0), corner_st)
+                c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x0, y0 + br), corner_st)
+                c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1 - br, y0), corner_st)
+                c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y0 + br), corner_st)
+                c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0 + br, y1), corner_st)
+                c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0, y1 - br), corner_st)
+                c.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1 - br, y1), corner_st)
+                c.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x1, y1 - br), corner_st)
+            }
+            _ => {}
+        }
+    } else if !sel_overlay.editing && hover.in_canvas && !hover.over_interactive {
+        match tool {
+            .Step => {
+                let badge_px = effective_badge_radius_px(base_w, base_h).to_f32()
+                let r_raw = badge_px * pt_per_px
+                let r = if r_raw < 8.0 { 8.0 } else if r_raw > 24.0 { 24.0 } else { r_raw }
+                let center = ui.canvas.Pt.new(hover.x, hover.y)
+                c.arc(center, r * 0.55, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r * 0.72, ink: sel_ink.with_alpha(0.52) })
+                c.arc(center, r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.6, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.90) })
+            }
+            .ManualRedact | .Arrow | .Rect | .Highlight | .Text | .Spotlight | .Freehand | .Crop => {
+                paint_reticle(hover.x, hover.y, mut c)
+            }
+            .AutoToggle => {}
+        }
+    }
+}
