@@ -608,4 +608,7 @@ uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len) {
     return 0u;
 }
 void spatter_capture_free(void) {}
+uint32_t spatter_select_window_rect(void) {
+    return spatter_select_screen_rect();
+}
 

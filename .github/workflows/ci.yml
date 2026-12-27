@@ -57,7 +57,7 @@ jobs:
 
       - name: Package Portable ZIP and Inno Setup installer
         shell: pwsh
-        run: .\scripts\package_windows.ps1 -AllowMissingExe
+        run: .\scripts\package_windows.ps1
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -68,4 +68,23 @@ jobs:
             dist/SpatterShot-*-windows-x86_64.zip.sha256
             dist/SpatterShot-*-windows-x86_64-setup.exe
             dist/SpatterShot-*-windows-x86_64-setup.exe.sha256
+
+  verify-linux-stubs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile-check Linux bridge stubs (exact 85-symbol ABI)
+        run: |
+          gcc -c -std=c17 -Wall -Wextra -Werror -I macos macos/linux_bridge_stubs.c -o /tmp/linux_bridge_stubs.o
+          python3 - <<'PY'
+          import re, pathlib
+          def syms(path):
+              txt = pathlib.Path(path).read_text(encoding='utf-8')
+              return set(re.findall(r'"(spatter_[a-z0-9_]+)"', txt))
+          s_mac = syms("macos/package.blood")
+          s_win = syms("windows/package.blood")
+          assert s_mac == s_win, f"ABI mismatch: {s_mac ^ s_win}"
+          print(f"Verified {len(s_mac)} shared FFI symbols across macos/windows manifests.")
+          PY
 

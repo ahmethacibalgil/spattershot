@@ -57,14 +57,15 @@ cd app && blood test
 
 ## Windows (In Progress — Full Feature Parity)
 
-The repository includes a Windows native bridge in `windows/` matching the full 78-symbol ABI of `macos/macos_bridge.h`:
+The repository includes a Windows native bridge in `windows/` (synced into `macos/win_bridge_*.c` for Blood's `windows: Link` target) and a minimal POSIX stub bridge in `macos/linux_bridge_stubs.c` matching the full **85-symbol ABI** of `macos/macos_bridge.h`:
 
-- `windows/bridge_ocr.c` + `windows/winrt_ocr.cpp` — async/sync OCR worker (C++/WinRT `Windows.Media.Ocr`, enabled with `-DSPATTER_ENABLE_WINRT_OCR`)
-- `windows/bridge_image.c` — WIC decode, metadata-free WIC JPEG encode, bilinear subrect resampling, GDI UTF-8/Turkish text rendering
-- `windows/bridge_tray.c` — `Shell_NotifyIconW` tray, Win32 Clipboard with history/cloud exclusion flags, Named Mutex single-instance lock, `GetOpenFileNameW` picker, Registry Launch at Login, `localtime_s` timestamps
-- `windows/bridge_overlay.c` — Quick Access overlay (Radial pie donut + Corner Card) and thread-safe event queue
-- `windows/bridge_capture.c` — region picker, countdown HUD, `SendInput` scroll wheel, scrolling capture HUD, multi-monitor detection, and GDI/BitBlt capture helpers
-- `windows/bridge_pins.c` — up to 8 concurrent borderless always-on-top pinned windows with `WDA_EXCLUDEFROMCAPTURE` privacy shield
+- `windows/bridge_ocr.c` + `windows/winrt_ocr.cpp` — async/sync OCR worker (C++/WinRT `Windows.Media.Ocr`, compiled by `scripts/build_windows.ps1` with `-DSPATTER_ENABLE_WINRT_OCR` and locale-independent JSON formatting)
+- `windows/bridge_image.c` — WIC decode/encode (local helpers isolated from global decoder state), metadata-free WIC JPEG encode, bilinear subrect resampling, GDI UTF-8/Turkish text rendering, and per-monitor DPI scale helpers
+- `windows/bridge_tray.c` — `Shell_NotifyIconW` tray, Win32 Clipboard read/write (`PNG`, premultiplied `CF_DIBV5`, opaque 24-bit `CF_DIB`) with privacy exclusion flags, Named Mutex single-instance lock with raise-to-front, `GetOpenFileNameW` picker, Registry Launch at Login, `localtime_s` timestamps, and embedded `AppIcon.ico` loading
+- `windows/bridge_overlay.c` — DPI-scaled Quick Access overlay (Radial pie donut + Corner Card) and thread-safe event queue
+- `windows/bridge_capture.c` — virtual-screen region picker (with crosshair, dimensions, and `Esc` fallback), interactive window-under-cursor bounds (`DwmGetWindowAttribute`, skipping own PID), countdown HUD, `WHEEL_DELTA`-scaled `SendInput` scroll wheel, DPI-clamped scrolling capture HUD, multi-monitor detection, and GDI/BitBlt capture helpers
+- `windows/bridge_pins.c` — up to 8 concurrent borderless always-on-top pinned windows (aspect-ratio-safe min clamp, dark-slate `HALFTONE` paint, double-click to edit, `WDA_EXCLUDEFROMCAPTURE` privacy shield)
+- `macos/linux_bridge_stubs.c` — minimal POSIX/Linux stub backend (`localtime_r`, `nanosleep`, safe no-op fallbacks) so Blood's `linux: Link` target resolves all 85 symbols without network libraries
 
 Requirements on Windows 10/11 x86-64:
 
@@ -75,8 +76,8 @@ Requirements on Windows 10/11 x86-64:
 Build and package both **Portable ZIP** and **Inno Setup installer**:
 
 ```powershell
-.\scripts\build_windows.ps1
-.\scripts\package_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1
 ```
 
 Outputs in `dist\`:
@@ -84,14 +85,18 @@ Outputs in `dist\`:
 - `SpatterShot-1.0.0-windows-x86_64.zip` + `.sha256` (Portable)
 - `SpatterShot-1.0.0-windows-x86_64-setup.exe` + `.sha256` (Inno Setup installer with Start Menu shortcut, optional Desktop icon, Launch at Login, and **Open With** image integration)
 
-Note: Unsigned Windows executables trigger a **Microsoft Defender SmartScreen** warning until code-signed; verify the download using the accompanying `.sha256` file before running. For release binaries, link with the Windows GUI subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`) to avoid any launch-time console flash (at runtime, `hide_console_if_needed()` also detaches attached consoles unless `SPATTERSHOT_DEBUG_CONSOLE=1`).
+Notes:
+- Unsigned Windows executables trigger a **Microsoft Defender SmartScreen** warning until code-signed; verify downloads using the accompanying `.sha256` checksum.
+- `scripts/build_windows.ps1` and `scripts/package_windows.ps1` automatically embed `assets/AppIcon.ico` as Win32 resource `#1` and patch the PE subsystem to GUI (`2`) so no console window flashes on launch (set `SPATTERSHOT_DEBUG_CONSOLE=1` or pass `-ConsoleSubsystem` for debugging).
+- On Turkish-Q keyboards, avoid `Ctrl+Alt+<key>` shortcuts because Windows maps `Ctrl+Alt` to `AltGr` characters; prefer `Ctrl+Shift+4`, `Ctrl+Shift+S`, or `PrintScreen`.
+- Blood's package manifest currently compiles `c_sources` with a C compiler; linking `windows/winrt_ocr.cpp` (`C++/WinRT` + `windowsapp.lib`) directly into the final `blood build --release` executable requires Blood C++/linker integration. Until then, `scripts/build_windows.ps1` verifies `winrt_ocr.cpp` separately when `cl`/`clang++` is available.
 
 ### Windows Verification Checklist
 
 - **Paths & UTF-8:** Open/save screenshots under paths with spaces and Turkish characters (e.g. `Masaüstü\örnek görüntü.png`).
 - **Multi-Monitor & DPI:** Test at `125%`, `150%`, and `200%` scaling and with a secondary monitor at negative coordinates (`SM_XVIRTUALSCREEN < 0`).
-- **Clipboard Interop:** Paste (`Ctrl+V`) into Paint, Word, PowerPoint, Slack/Teams (`CF_DIB`), and browsers/Discord (`PNG`).
-- **Shortcuts:** Test `Ctrl+Shift+4`, custom shortcuts (`Ctrl+Shift+S`, `Alt+4`, `PrintScreen`), and duplicate conflict blocking.
+- **Clipboard Interop:** Paste (`Ctrl+V`) into Paint, Word, PowerPoint, Slack/Teams (`CF_DIB`/`CF_DIBV5`), and browsers/Discord (`PNG`), and paste images *into* SpatterShot from Snipping Tool/Paint.
+- **Shortcuts:** Test `Ctrl+Shift+4`, custom shortcuts (`Ctrl+Shift+S`, `PrintScreen`), conflict blocking, and rollback when another app already owns a hotkey.
 - **Tray & Single Instance:** Verify bottom-right system tray icon, right-click menu, Corner Card placement, and second launch raising the existing window.
 - **WinRT OCR:** Confirm Auto-Redact detects secrets with local Windows OCR language packs (pass `-DisableWinRtOcr` only when building without Windows 10/11 SDK C++/WinRT headers).
 - **HDR / Fullscreen Games (Roadmap):** `BitBlt` (`CAPTUREBLT`) handles standard desktop/window capture; Windows Graphics Capture (WGC) can be added later for protected/HDR exclusive-fullscreen content.

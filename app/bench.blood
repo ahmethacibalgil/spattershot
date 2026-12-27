@@ -8,21 +8,13 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
             d
         }
         .None => {
-            if std.sys.Env.var("HOME") is .Some(home) {
-                let c0 = "${home}/.cache"
-                let c1 = "${c0}/spattershot"
-                let c2 = "${c1}/bench"
-                let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
-                let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
-                let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
-                c2
-            } else {
+            if std.os.target() is .Windows {
                 let base_opt: Option<str> = match std.sys.Env.var("LOCALAPPDATA") {
                     .Some(b) => .Some(b)
                     .None => std.sys.Env.var("USERPROFILE")
                 }
                 let .Some(base) = base_opt else {
-                    write_line("bench error: HOME, LOCALAPPDATA, USERPROFILE, or SPATTERSHOT_BENCH_OUT_DIR required")
+                    write_line("bench error: LOCALAPPDATA, USERPROFILE, or SPATTERSHOT_BENCH_OUT_DIR required")
                     return 1u8
                 }
                 let c1 = "${base}/SpatterShot"
@@ -31,6 +23,17 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
                 let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
                 let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
                 c2
+            } else if std.sys.Env.var("HOME") is .Some(home) {
+                let c0 = "${home}/.cache"
+                let c1 = "${c0}/spattershot"
+                let c2 = "${c1}/bench"
+                let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
+                let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
+                let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
+                c2
+            } else {
+                write_line("bench error: HOME or SPATTERSHOT_BENCH_OUT_DIR required")
+                return 1u8
             }
         }
     }

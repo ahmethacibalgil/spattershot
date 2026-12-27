@@ -96,6 +96,7 @@ Package {
             "spatter_capture_h",
             "spatter_capture_copy",
             "spatter_capture_free",
+            "spatter_select_window_rect",
         ]
         windows: Link {
             c_sources: [
@@ -118,11 +119,8 @@ Package {
                 "advapi32",
                 "comdlg32",
                 "windowscodecs",
-                "d2d1",
-                "dwrite",
                 "dwmapi",
                 "shlwapi",
-                "gdiplus",
             ]
         }
     }

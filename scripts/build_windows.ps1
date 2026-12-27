@@ -13,13 +13,16 @@
 param(
     [switch]$TestOnly,
     [switch]$SkipNativeCheck,
-    [switch]$DisableWinRtOcr
+    [switch]$DisableWinRtOcr,
+    [switch]$ConsoleSubsystem
 )
 
 $UseWinRtOcr = -not $DisableWinRtOcr
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+. (Join-Path $PSScriptRoot "win_pe_tools.ps1")
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $RepoRoot
@@ -114,6 +117,57 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
             }
         } finally {
             Pop-Location
+        }
+
+        Write-Host "==> Building SpatterShot app (release)" -ForegroundColor Cyan
+        Push-Location (Join-Path $RepoRoot "app")
+        try {
+            & $BloodBin build --release
+            if ($LASTEXITCODE -ne 0) {
+                throw "app release build failed (exit code $LASTEXITCODE)"
+            }
+        } finally {
+            Pop-Location
+        }
+
+        $IcoPath = Join-Path $RepoRoot "assets\AppIcon.ico"
+        $PatchedAny = $false
+        $ForbiddenNetDlls = @("ws2_32.dll", "winhttp.dll", "wininet.dll", "urlmon.dll", "dnsapi.dll", "mswsock.dll")
+        $Dumpbin = Get-Command dumpbin -ErrorAction SilentlyContinue
+        $LlvmObjdump = Get-Command llvm-objdump -ErrorAction SilentlyContinue
+        foreach ($Cand in @(
+            (Join-Path $RepoRoot "app\app.exe"),
+            (Join-Path $RepoRoot "app\SpatterShot.exe"),
+            (Join-Path $RepoRoot "app\target\release\app.exe"),
+            (Join-Path $RepoRoot "app\target\release\SpatterShot.exe"),
+            (Join-Path $RepoRoot "target\release\app.exe"),
+            (Join-Path $RepoRoot "target\release\SpatterShot.exe")
+        )) {
+            if (Test-Path $Cand) {
+                $PatchedAny = $true
+                if (Test-Path $IcoPath) {
+                    Set-PeIconResource -ExePath $Cand -IcoPath $IcoPath
+                }
+                if (-not $ConsoleSubsystem) {
+                    Set-PeGuiSubsystem -ExePath $Cand
+                }
+                if ($Dumpbin -or $LlvmObjdump) {
+                    $ImpOut = if ($Dumpbin) {
+                        (& $Dumpbin.Source /nologo /dependents $Cand) -join "`n"
+                    } else {
+                        (& $LlvmObjdump.Source -p $Cand) -join "`n"
+                    }
+                    foreach ($Dll in $ForbiddenNetDlls) {
+                        if ($ImpOut -match [regex]::Escape($Dll)) {
+                            throw "0-Network violation: $Cand imports forbidden network library '$Dll'"
+                        }
+                    }
+                    Write-Host "    Verified 0-Network PE imports: $Cand" -ForegroundColor Green
+                }
+            }
+        }
+        if (-not $PatchedAny) {
+            throw "Release build succeeded but no executable was found in expected output paths."
         }
     }
 

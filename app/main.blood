@@ -77,7 +77,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         )
         if !sh.is_open() {
             spattershot.macos.single_instance_release()
-            std.sys.Stdio.eprintln("spattershot: failed to open Metal window")
+            std.sys.Stdio.eprintln("spattershot: failed to open editor window")
             return 2u8
         }
 
@@ -183,7 +183,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 ui_state.window_visible = true
             }
         } else {
-            std.sys.Stdio.eprintln("SpatterShot ${spattershot.core.VERSION} running in Menu Bar (${persisted.hotkey_preset.label()})")
+            let tray_lbl = if std.os.target() is .Macos { "Menu Bar" } else { "System Tray" }
+            std.sys.Stdio.eprintln("SpatterShot ${spattershot.core.VERSION} running in ${tray_lbl} (${effective_hotkey_label(HOTKEY_CAPTURE_AREA, persisted)})")
         }
 
         scene.invalidate()
@@ -284,7 +285,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 if ev.kind == ui.engine.EV_SCROLL && ui_state.has_image && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.capture_menu_open && !ui_state.frame_menu_open {
                     let smods = ui.engine.mac_mods(ev.mods)
-                    if smods.cmd {
+                    let zoom_mod = if std.os.target() is .Macos { smods.cmd } else { smods.ctrl }
+                    if zoom_mod {
                         let dy = ev.b.to_f32() / 16.0
                         if dy > 1.0 {
                             handle_editor_action(.ZoomIn, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)

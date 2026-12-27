@@ -180,6 +180,7 @@ pub shareable extern service Sys {
     priv fn capture_h() -> u64 = "spatter_capture_h";
     priv fn capture_copy(mut out: [u8]) -> u64 = "spatter_capture_copy";
     priv fn capture_free() = "spatter_capture_free";
+    priv fn select_window_rect() -> u32 = "spatter_select_window_rect";
 }
 
 priv fn str_to_u8_vec(s: str) -> Vec<u8> {
@@ -498,6 +499,19 @@ pub fn qa_set_style_radial(radial: bool) needs { Sys } {
 
 pub fn select_screen_rect() -> Option<CapturedRect> needs { Sys } {
     if Sys.select_screen_rect() == 0u32 { return .None }
+    let w = Sys.selected_w()
+    let h = Sys.selected_h()
+    if w == 0u32 || h == 0u32 { return .None }
+    .Some(CapturedRect {
+        x: Sys.selected_x(),
+        y: Sys.selected_y(),
+        w: w,
+        h: h,
+    })
+}
+
+pub fn select_window_rect() -> Option<CapturedRect> needs { Sys } {
+    if Sys.select_window_rect() == 0u32 { return .None }
     let w = Sys.selected_w()
     let h = Sys.selected_h()
     if w == 0u32 || h == 0u32 { return .None }

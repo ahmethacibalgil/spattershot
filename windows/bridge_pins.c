@@ -29,6 +29,46 @@ static int find_pin_index_by_hwnd(HWND hwnd) {
     return -1;
 }
 
+static HBITMAP make_pin_opaque_dib(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
+    if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) return NULL;
+    if (rgba_len < w * h * 4u) return NULL;
+
+    BITMAPINFO bmi;
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = (LONG)w;
+    bmi.bmiHeader.biHeight = -(LONG)h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HDC hdc = GetDC(NULL);
+    HBITMAP hbmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    ReleaseDC(NULL, hdc);
+    if (!hbmp || !bits) {
+        if (hbmp) DeleteObject(hbmp);
+        return NULL;
+    }
+
+    // Composite straight RGBA over dark slate RGB(22, 26, 36) so StretchBlt(SRCCOPY) is always clean.
+    uint8_t *dst = (uint8_t *)bits;
+    uint64_t count = w * h;
+    for (uint64_t i = 0; i < count; ++i) {
+        const uint8_t *s = rgba_ptr + i * 4u;
+        uint8_t *d = dst + i * 4u;
+        uint32_t a = s[3];
+        uint32_t r = (s[0] * a + 22u * (255u - a) + 127u) / 255u;
+        uint32_t g = (s[1] * a + 26u * (255u - a) + 127u) / 255u;
+        uint32_t b = (s[2] * a + 36u * (255u - a) + 127u) / 255u;
+        d[0] = (uint8_t)b;
+        d[1] = (uint8_t)g;
+        d[2] = (uint8_t)r;
+        d[3] = 255u;
+    }
+    return hbmp;
+}
+
 static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int idx = find_pin_index_by_hwnd(hwnd);
     switch (msg) {
@@ -40,6 +80,8 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (idx >= 0 && g_pins[idx].bmp) {
                 HDC mem = CreateCompatibleDC(hdc);
                 HGDIOBJ old = SelectObject(mem, g_pins[idx].bmp);
+                SetStretchBltMode(hdc, HALFTONE);
+                SetBrushOrgEx(hdc, 0, 0, NULL);
                 StretchBlt(hdc, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
                            mem, 0, 0, g_pins[idx].w, g_pins[idx].h, SRCCOPY);
                 SelectObject(mem, old);
@@ -60,6 +102,7 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             if (hit == HTCLIENT) return HTCAPTION;
             return hit;
         }
+        case WM_NCRBUTTONUP:
         case WM_RBUTTONUP:
             if (idx >= 0) {
                 HMENU menu = CreatePopupMenu();
@@ -71,7 +114,9 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                     AppendMenuW(menu, MF_STRING, 4, L"Close Pin");
                     POINT pt;
                     GetCursorPos(&pt);
+                    SetForegroundWindow(hwnd);
                     UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+                    PostMessageW(hwnd, WM_NULL, 0, 0);
                     DestroyMenu(menu);
                     if (cmd == 1) spatter_overlay_emit(SPATTER_OV_PIN_COPY, g_pins[idx].id);
                     else if (cmd == 2) spatter_overlay_emit(SPATTER_OV_PIN_SAVE, g_pins[idx].id);
@@ -80,6 +125,12 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
                 }
             }
             return 0;
+        case WM_NCLBUTTONDBLCLK:
+            if (wp == HTCAPTION && idx >= 0) {
+                spatter_overlay_emit(SPATTER_OV_PIN_EDIT, g_pins[idx].id);
+                return 0;
+            }
+            break;
         case WM_LBUTTONDBLCLK:
             if (idx >= 0) {
                 spatter_overlay_emit(SPATTER_OV_PIN_EDIT, g_pins[idx].id);
@@ -113,22 +164,64 @@ uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t
         g_pin_class_reg = true;
     }
 
-    HBITMAP bmp = spatter_rgba_to_dib(rgba_ptr, rgba_len, w, h);
+    HBITMAP bmp = make_pin_opaque_dib(rgba_ptr, rgba_len, w, h);
     if (!bmp) return 0;
 
-    int win_w = (int)w;
-    int win_h = (int)h;
-    int max_dim = 640;
-    if (win_w > max_dim || win_h > max_dim) {
-        double s = (double)max_dim / (double)(win_w > win_h ? win_w : win_h);
-        win_w = (int)(win_w * s);
-        win_h = (int)(win_h * s);
+    POINT cursor;
+    GetCursorPos(&cursor);
+    HMONITOR hmon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    ZeroMemory(&mi, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hmon, &mi)) {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
     }
-    if (win_w < 220) win_w = 220;
-    if (win_h < 60) win_h = 60;
+    double scale = spatter_win_dpi_scale_for_point(cursor);
 
-    int x = 60 + slot * 28;
-    int y = 60 + slot * 28;
+    int work_w = mi.rcWork.right - mi.rcWork.left;
+    int work_h = mi.rcWork.bottom - mi.rcWork.top;
+    int max_dim = (int)(640.0 * scale);
+    if (work_w > 120 && max_dim > work_w - 80) max_dim = work_w - 80;
+    if (work_h > 120 && max_dim > work_h - 80) max_dim = work_h - 80;
+
+    int min_w = (int)(220.0 * scale);
+    int min_h = (int)(60.0 * scale);
+
+    double fw = (double)w;
+    double fh = (double)h;
+    if (fw > max_dim || fh > max_dim) {
+        double s = (double)max_dim / (fw > fh ? fw : fh);
+        fw *= s;
+        fh *= s;
+    }
+    if (fw < min_w) {
+        double s = (double)min_w / fw;
+        fw *= s;
+        fh *= s;
+        if (fh > max_dim) {
+            fh = (double)max_dim;
+        }
+    }
+    if (fh < min_h) {
+        double s = (double)min_h / fh;
+        fw *= s;
+        fh *= s;
+        if (fw > max_dim) {
+            fw = (double)max_dim;
+        }
+    }
+    int win_w = (int)(fw + 0.5);
+    int win_h = (int)(fh + 0.5);
+    if (win_w < 1) win_w = 1;
+    if (win_h < 1) win_h = 1;
+
+    int step = (int)(28.0 * scale);
+    int x = mi.rcWork.left + (int)(48.0 * scale) + slot * step;
+    int y = mi.rcWork.top + (int)(48.0 * scale) + slot * step;
+    if (x + win_w > mi.rcWork.right - 8) x = mi.rcWork.right - win_w - 8;
+    if (y + win_h > mi.rcWork.bottom - 8) y = mi.rcWork.bottom - win_h - 8;
+    if (x < mi.rcWork.left + 8) x = mi.rcWork.left + 8;
+    if (y < mi.rcWork.top + 8) y = mi.rcWork.top + 8;
 
     HWND hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -192,5 +285,18 @@ uint32_t spatter_pin_action_bar_fits(uint64_t pin_id) {
     if (idx < 0) return 0u;
     RECT rc;
     if (!GetClientRect(g_pins[idx].hwnd, &rc)) return 0u;
-    return (rc.right - rc.left) >= 220 ? 1u : 0u;
+    double scale = spatter_win_dpi_scale_for_hwnd(g_pins[idx].hwnd);
+    return (rc.right - rc.left) >= (int)(220.0 * scale) ? 1u : 0u;
+}
+
+void spatter_win_pump_pin_windows(void) {
+    MSG msg;
+    for (uint32_t i = 0; i < MAX_PINS; ++i) {
+        if (g_pins[i].hwnd) {
+            while (PeekMessageW(&msg, g_pins[i].hwnd, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
 }

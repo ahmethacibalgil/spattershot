@@ -3,13 +3,11 @@
 #include <string.h>
 
 // Asynchronous OCR worker using a dedicated Win32 thread + SRWLOCK state.
-// On Windows 10/11, the OCR JSON payload follows the same schema as macos/bridge_ocr.m:
-// {"lines":[{"text":"...","x":0.0,"y":0.0,"w":0.0,"h":0.0,"tokens":[...]}]}
+// OCR JSON payload is a flat array matching core/ocr_match.blood and macos/bridge_ocr.m:
+// [{"text":"...","x":0.0,"y":0.0,"w":0.0,"h":0.0,"tokens":[...]}]
 //
-// NOTE: Full WinRT Windows.Media.Ocr COM activation requires Windows 10 SDK (winrt/windows.media.ocr.h
-// or C++/WinRT shim) during the Windows build. Until the WinRT OCR shim is linked with
-// -DSPATTER_ENABLE_WINRT_OCR, this module returns a valid empty JSON document cleanly without crashing
-// and preserves the full async job lifecycle (init_fd / start / poll_result_job / take_result / destroy).
+// NOTE: When compiled with -DSPATTER_ENABLE_WINRT_OCR and linked against windows/winrt_ocr.cpp
+// + windowsapp.lib, runs real local Windows.Media.Ocr with zero network access.
 
 typedef struct {
     uint8_t *rgba;
@@ -22,10 +20,11 @@ typedef struct {
 
 static SRWLOCK g_ocr_lock = SRWLOCK_INIT;
 static uint64_t g_ocr_next_job = 1;
+static uint64_t g_ocr_latest_job = 0;
 static uint64_t g_ocr_ready_job = 0;
 static char *g_ocr_ready_json = NULL;
 static HANDLE g_ocr_event = NULL;
-static bool g_ocr_initialized = false;
+static LONG g_ocr_active_workers = 0;
 
 static char *dup_empty_ocr_json(void) {
     const char *empty = "[]";
@@ -38,7 +37,7 @@ static char *dup_empty_ocr_json(void) {
 
 static char *run_ocr_sync_impl(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t accurate) {
     (void)accurate;
-    if (!rgba_ptr || w == 0 || h == 0 || rgba_len < w * h * 4u) {
+    if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u || rgba_len < w * h * 4u) {
         return dup_empty_ocr_json();
     }
 #ifdef SPATTER_ENABLE_WINRT_OCR
@@ -53,21 +52,26 @@ static DWORD WINAPI ocr_worker_proc(LPVOID param) {
     OcrJob *job = (OcrJob *)param;
     if (!job) return 0;
 
-    spatter_ensure_com_initialized();
     char *json = run_ocr_sync_impl(job->rgba, job->rgba_len, job->w, job->h, job->accurate);
 
     AcquireSRWLockExclusive(&g_ocr_lock);
-    if (g_ocr_ready_json) {
-        free(g_ocr_ready_json);
+    // Drop stale out-of-order completions (matching macos/bridge_ocr.m).
+    if (job->job_id >= g_ocr_latest_job) {
+        if (g_ocr_ready_json) {
+            free(g_ocr_ready_json);
+        }
+        g_ocr_ready_json = json;
+        g_ocr_ready_job = job->job_id;
+        // Signal WHILE holding lock so destroy() can never CloseHandle a handle in use.
+        if (g_ocr_event) SetEvent(g_ocr_event);
+    } else {
+        free(json);
     }
-    g_ocr_ready_json = json;
-    g_ocr_ready_job = job->job_id;
-    HANDLE ev = g_ocr_event;
     ReleaseSRWLockExclusive(&g_ocr_lock);
 
-    if (ev) SetEvent(ev);
     free(job->rgba);
     free(job);
+    InterlockedDecrement(&g_ocr_active_workers);
     return 0;
 }
 
@@ -81,13 +85,13 @@ void spatter_ocr_free(const char *ptr) {
 
 int32_t spatter_ocr_init_fd(void) {
     AcquireSRWLockExclusive(&g_ocr_lock);
-    if (!g_ocr_initialized) {
+    if (!g_ocr_event) {
         g_ocr_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-        g_ocr_initialized = (g_ocr_event != NULL);
     }
-    HANDLE ev = g_ocr_event;
     ReleaseSRWLockExclusive(&g_ocr_lock);
-    return ev ? 1 : -1;
+    // Return -1 because Blood's watch_fd expects a POSIX fd / selectable handle;
+    // main.blood polls ocr_poll_result_job() unconditionally each tick.
+    return -1;
 }
 
 uint64_t spatter_ocr_start(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t accurate) {
@@ -108,6 +112,7 @@ uint64_t spatter_ocr_start(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t 
 
     AcquireSRWLockExclusive(&g_ocr_lock);
     uint64_t id = g_ocr_next_job++;
+    g_ocr_latest_job = id;
     ReleaseSRWLockExclusive(&g_ocr_lock);
 
     job->rgba = copy;
@@ -117,8 +122,10 @@ uint64_t spatter_ocr_start(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t 
     job->job_id = id;
     job->accurate = accurate;
 
+    InterlockedIncrement(&g_ocr_active_workers);
     HANDLE th = CreateThread(NULL, 0, ocr_worker_proc, job, 0, NULL);
     if (!th) {
+        InterlockedDecrement(&g_ocr_active_workers);
         free(copy);
         free(job);
         return 0;
@@ -144,16 +151,20 @@ const char *spatter_ocr_take_result(void) {
 }
 
 void spatter_ocr_destroy(void) {
+    // Wait briefly for in-flight workers before closing the event handle.
+    for (int i = 0; i < 100 && InterlockedCompareExchange(&g_ocr_active_workers, 0, 0) > 0; ++i) {
+        Sleep(10);
+    }
     AcquireSRWLockExclusive(&g_ocr_lock);
     if (g_ocr_ready_json) {
         free(g_ocr_ready_json);
         g_ocr_ready_json = NULL;
     }
     g_ocr_ready_job = 0;
+    g_ocr_latest_job = 0;
     if (g_ocr_event) {
         CloseHandle(g_ocr_event);
         g_ocr_event = NULL;
     }
-    g_ocr_initialized = false;
     ReleaseSRWLockExclusive(&g_ocr_lock);
 }

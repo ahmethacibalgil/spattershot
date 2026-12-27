@@ -303,24 +303,36 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
     let start: u64 = 0u64
     let n = raw.len()
     let i: u64 = 0u64
+    let saw_plus = false
     while i <= n {
-        let is_sep = i == n || raw.byte(i) == 43u8 || raw.byte(i) == 32u8
+        let ch: u8 = if i < n { raw.byte(i) } else { 0u8 }
+        let is_plus = i < n && ch == 43u8
+        let is_sep = i == n || is_plus || ch == 32u8
         if is_sep {
-            if i > start {
+            if i == start {
+                // Reject consecutive/leading/trailing '+' separators (e.g. "ctrl++a", "+a", "ctrl+")
+                if is_plus || saw_plus { return .None }
+            } else {
+                saw_plus = false
                 let b = std.bytes.Bytes.with_capacity(i - start)
                 for j in start..i {
                     b.push_byte(ascii_lower_byte(raw.byte(j)))
                 }
                 let tok = try { std.text.from_utf8_slice(b.view_of())? } catch { std.Malformed { .. } => return .None }
                 if tok == "ctrl" || tok == "control" {
+                    if hk.ctrl { return .None }
                     hk.ctrl = true
                 } else if tok == "alt" || tok == "opt" || tok == "option" {
+                    if hk.alt { return .None }
                     hk.alt = true
                 } else if tok == "shift" {
+                    if hk.shift { return .None }
                     hk.shift = true
                 } else if tok == "cmd" || tok == "win" || tok == "super" || tok == "meta" {
+                    if hk.meta { return .None }
                     hk.meta = true
                 } else if tok.len() == 1u64 {
+                    if hk.key_ch != 0u32 { return .None }
                     let c = tok.byte(0)
                     if c >= 97u8 && c <= 122u8 {
                         hk.key_ch = (c - 32u8).to_u32()
@@ -330,6 +342,7 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
                         return .None
                     }
                 } else if tok.len() == 2u64 && tok.byte(0) == 102u8 {
+                    if hk.key_ch != 0u32 { return .None }
                     let d = tok.byte(1)
                     if d >= 49u8 && d <= 57u8 {
                         hk.key_ch = 1000u32 + (d - 48u8).to_u32()
@@ -337,17 +350,22 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
                         return .None
                     }
                 } else if tok == "f10" {
+                    if hk.key_ch != 0u32 { return .None }
                     hk.key_ch = 1010u32
                 } else if tok == "f11" {
+                    if hk.key_ch != 0u32 { return .None }
                     hk.key_ch = 1011u32
                 } else if tok == "f12" {
+                    if hk.key_ch != 0u32 { return .None }
                     hk.key_ch = 1012u32
                 } else if tok == "printscreen" || tok == "prtsc" || tok == "prtscr" || tok == "print" {
+                    if hk.key_ch != 0u32 { return .None }
                     hk.key_ch = 1099u32
                 } else {
                     return .None
                 }
             }
+            if is_plus { saw_plus = true }
             start = i + 1u64
         }
         i += 1u64

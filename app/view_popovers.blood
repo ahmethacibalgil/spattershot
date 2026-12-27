@@ -107,7 +107,7 @@ pub fn draw_capture_menu_popover(s: UiState, mut v: ui.View<Msg>) {
                 v.spacer("cap_left_sp", .Fixed { pt: 78.0 }, .Fixed { pt: 0.0 })
                 v.col("cap_card", ui.Box { w: .Fixed { pt: 224.0 }, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
                     v.text("cap_hdr", "CAPTURE MODE", hdr_st)
-                    ui.kit.button(mut v, "cm_area", "Area (${s.settings.hotkey_preset.label()})", action_btn_style(true, false), .Dark, .CaptureArea)
+                    ui.kit.button(mut v, "cm_area", "Area (${effective_hotkey_label(HOTKEY_CAPTURE_AREA, s.settings)})", action_btn_style(true, false), .Dark, .CaptureArea)
                     ui.kit.button(mut v, "cm_win", "Window", action_btn_style(false, false), .Dark, .CaptureWindow)
                     ui.kit.button(mut v, "cm_full", "Fullscreen", action_btn_style(false, false), .Dark, .CaptureFullscreen)
                     ui.kit.button(mut v, "cm_prev", "Previous Area", action_btn_style(false, s.last_capture_rect is .None), .Dark, .CapturePreviousArea)
@@ -201,7 +201,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
     })
     let key_pill_st = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(28u8, 33u8, 46u8, 1.0))
-        pad: ui.Insets.xy(7.0, 3.0)
+        pad: ui.Insets.xy(6.0, 2.0)
         radius: 6.0
         border_w: 1.0
         border: .Some(ui.Color.srgb(52u8, 60u8, 82u8, 1.0))
@@ -218,21 +218,20 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
         font: ui.Font.sized(11.0, ui.FACE_REGULAR)
         color: .Some(ui.Color.srgb(126u8, 138u8, 160u8, 1.0))
     })
-    let spec = ui.kit.DrawerSpec { edge: .Right, size: 392.0, dismiss_on_scrim: true, dismiss_on_escape: true }
+    let spec = ui.kit.DrawerSpec { edge: .Right, size: 460.0, dismiss_on_scrim: true, dismiss_on_escape: true }
 
     ui.kit.drawer(mut v, "settings_drawer", s.settings_open, "Preferences", .Dark, spec, .CloseSettings) { mut v =>
         v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
             // ---- Card 1: Capture & Shortcuts ----
             v.col("card_cap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
                 v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
-                let is_win_hk = std.os.target() is .Windows
-                let lbl_area = match set.custom_hotkey_area { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_preset.label() }
-                let lbl_full = match set.custom_hotkey_fullscreen { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_fullscreen.label() }
-                let lbl_prev = match set.custom_hotkey_prev_area { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_prev_area.label() }
-                let lbl_scrl = match set.custom_hotkey_scrolling { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_scrolling.label() }
-                let lbl_ocr = match set.custom_hotkey_ocr { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_ocr.label() }
-                let lbl_copy = match set.custom_hotkey_copy_redacted { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_copy_redacted.label() }
-                let lbl_pin = match set.custom_hotkey_pin { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_pin.label() }
+                let lbl_area = effective_hotkey_label(HOTKEY_CAPTURE_AREA, set)
+                let lbl_full = effective_hotkey_label(HOTKEY_CAPTURE_FULLSCREEN, set)
+                let lbl_prev = effective_hotkey_label(HOTKEY_CAPTURE_PREV, set)
+                let lbl_scrl = effective_hotkey_label(HOTKEY_CAPTURE_SCROLL, set)
+                let lbl_ocr = effective_hotkey_label(HOTKEY_CAPTURE_OCR, set)
+                let lbl_copy = effective_hotkey_label(HOTKEY_CAPTURE_COPY, set)
+                let lbl_pin = effective_hotkey_label(HOTKEY_CAPTURE_PIN, set)
 
                 v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hk_lbl", "Area", val_st)
@@ -321,6 +320,15 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "s_hk_clr", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
                         ui.kit.button(mut v, "s_hk_can", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
                     }
+                    v.row("s_hk_quick_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_hk_qlbl", "Quick:", sub_st)
+                        if std.os.target() is .Windows {
+                            ui.kit.button(mut v, "s_hk_qpr", "PrintScreen", action_btn_style(false, false), .Dark, .CustomHotkeyInput("PrintScreen"))
+                        }
+                        ui.kit.button(mut v, "s_hk_qcs", "Ctrl+Shift+S", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+S"))
+                        ui.kit.button(mut v, "s_hk_qc4", "Ctrl+Shift+4", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+4"))
+                    }
+                    v.text("s_hk_fmt", "Format: Ctrl/Alt/Opt/Win/Cmd/Shift + A-Z, 0-9, F1-F12 (or PrintScreen on Windows).", key_hint_st)
                 }
 
                 v.text("s_ed_keys1", "V Select  B Redact  A Arrow  U Box  H Mark  X Text  N Step  C Crop", key_hint_st)
@@ -360,7 +368,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                     ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
                 }
                 ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
-                ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy Vision OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
+                ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
                 ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
                 ui.kit.switch_compact(mut v, "sw_shield_def", "Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
                 ui.kit.switch_compact(mut v, "sw_trans_clip", "Exclude From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
@@ -425,7 +433,8 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                 v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                     v.text("s_dir_lbl", "Save Folder", sub_st)
                     v.space()
-                    ui.kit.button(mut v, "s_dir_btn", "~/${set.save_dir.subpath()}", action_btn_style(false, false), .Dark, .CycleSaveDir)
+                    let save_dir_lbl = if std.os.target() is .Windows { set.save_dir.subpath() } else { "~/${set.save_dir.subpath()}" }
+                    ui.kit.button(mut v, "s_dir_btn", save_dir_lbl, action_btn_style(false, false), .Dark, .CycleSaveDir)
                 }
                 ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
                 ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)

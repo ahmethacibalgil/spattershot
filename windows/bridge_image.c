@@ -50,22 +50,55 @@ char *spatter_wide_to_utf8(const wchar_t *wstr, uint64_t *out_len) {
     return buf;
 }
 
-void spatter_unpremultiply_rgba8_inplace(uint8_t *buf, uint64_t pixel_count) {
-    if (!buf) return;
-    for (uint64_t i = 0; i < pixel_count; ++i) {
-        uint8_t *p = buf + i * 4u;
-        uint8_t a = p[3];
-        if (a == 0) {
-            p[0] = p[1] = p[2] = 0;
-        } else if (a < 255) {
-            uint32_t r = ((uint32_t)p[0] * 255u + (a / 2u)) / a;
-            uint32_t g = ((uint32_t)p[1] * 255u + (a / 2u)) / a;
-            uint32_t b = ((uint32_t)p[2] * 255u + (a / 2u)) / a;
-            p[0] = (uint8_t)(r > 255u ? 255u : r);
-            p[1] = (uint8_t)(g > 255u ? 255u : g);
-            p[2] = (uint8_t)(b > 255u ? 255u : b);
+double spatter_win_dpi_scale_for_point(POINT pt) {
+    HMODULE shcore = GetModuleHandleW(L"shcore.dll");
+    if (!shcore) shcore = LoadLibraryW(L"shcore.dll");
+    HMONITOR hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (hmon && shcore) {
+        typedef HRESULT (WINAPI *GetDpiForMonFn)(HMONITOR, int, UINT *, UINT *);
+        GetDpiForMonFn fn = (GetDpiForMonFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+        UINT dx = 96, dy = 96;
+        if (fn && SUCCEEDED(fn(hmon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx > 0) {
+            double s = (double)dx / 96.0;
+            if (s < 1.0) s = 1.0;
+            if (s > 4.0) s = 4.0;
+            return s;
         }
     }
+    HDC hdc = GetDC(NULL);
+    UINT dpi = hdc ? (UINT)GetDeviceCaps(hdc, LOGPIXELSX) : 96u;
+    if (hdc) ReleaseDC(NULL, hdc);
+    double s = dpi > 0 ? ((double)dpi / 96.0) : 1.0;
+    if (s < 1.0) s = 1.0;
+    if (s > 4.0) s = 4.0;
+    return s;
+}
+
+double spatter_win_dpi_scale_for_hwnd(HWND hwnd) {
+    if (hwnd) {
+        HMODULE user32 = GetModuleHandleW(L"user32.dll");
+        if (user32) {
+            typedef UINT (WINAPI *GetDpiForWinFn)(HWND);
+            GetDpiForWinFn fn = (GetDpiForWinFn)(void *)GetProcAddress(user32, "GetDpiForWindow");
+            if (fn) {
+                UINT dpi = fn(hwnd);
+                if (dpi > 0) {
+                    double s = (double)dpi / 96.0;
+                    if (s < 1.0) s = 1.0;
+                    if (s > 4.0) s = 4.0;
+                    return s;
+                }
+            }
+        }
+        RECT rc;
+        if (GetWindowRect(hwnd, &rc)) {
+            POINT pt = { (rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2 };
+            return spatter_win_dpi_scale_for_point(pt);
+        }
+    }
+    POINT pt = {0, 0};
+    GetCursorPos(&pt);
+    return spatter_win_dpi_scale_for_point(pt);
 }
 
 HBITMAP spatter_rgba_to_dib(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
@@ -105,9 +138,11 @@ HBITMAP spatter_rgba_to_dib(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t
     return hbmp;
 }
 
-uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len) {
-    spatter_decode_free();
-    if (!data_ptr || data_len == 0 || data_len > 256ull * 1024ull * 1024ull) return 0;
+uint64_t spatter_win_decode_png_local(const uint8_t *data_ptr, uint64_t data_len, uint8_t **out_rgba, uint64_t *out_w, uint64_t *out_h) {
+    if (out_rgba) *out_rgba = NULL;
+    if (out_w) *out_w = 0;
+    if (out_h) *out_h = 0;
+    if (!data_ptr || data_len == 0 || data_len > 256ull * 1024ull * 1024ull || !out_rgba) return 0;
 
     spatter_ensure_com_initialized();
 
@@ -157,7 +192,7 @@ uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len) {
         hr = conv->lpVtbl->GetSize(conv, &w, &h);
     }
 
-    uint64_t out_len = 0;
+    uint64_t total_out = 0;
     if (SUCCEEDED(hr) && w > 0 && h > 0 && w <= 16384u && h <= 16384u) {
         uint64_t stride = (uint64_t)w * 4u;
         uint64_t total = stride * (uint64_t)h;
@@ -165,13 +200,10 @@ uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len) {
         if (buf) {
             hr = conv->lpVtbl->CopyPixels(conv, NULL, (UINT)stride, (UINT)total, buf);
             if (SUCCEEDED(hr)) {
-                AcquireSRWLockExclusive(&g_win_buf_lock);
-                g_dec_buf = buf;
-                g_dec_len = total;
-                g_dec_w = w;
-                g_dec_h = h;
-                ReleaseSRWLockExclusive(&g_win_buf_lock);
-                out_len = total;
+                *out_rgba = buf;
+                if (out_w) *out_w = w;
+                if (out_h) *out_h = h;
+                total_out = total;
             } else {
                 free(buf);
             }
@@ -183,7 +215,22 @@ uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len) {
     decoder->lpVtbl->Release(decoder);
     factory->lpVtbl->Release(factory);
     stream->lpVtbl->Release(stream);
-    return out_len;
+    return total_out;
+}
+
+uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len) {
+    spatter_decode_free();
+    uint8_t *buf = NULL;
+    uint64_t w = 0, h = 0;
+    uint64_t total = spatter_win_decode_png_local(data_ptr, data_len, &buf, &w, &h);
+    if (total == 0 || !buf) return 0;
+    AcquireSRWLockExclusive(&g_win_buf_lock);
+    g_dec_buf = buf;
+    g_dec_len = total;
+    g_dec_w = w;
+    g_dec_h = h;
+    ReleaseSRWLockExclusive(&g_win_buf_lock);
+    return total;
 }
 
 uint64_t spatter_decode_w(void) {
@@ -223,6 +270,14 @@ void spatter_decode_free(void) {
     ReleaseSRWLockExclusive(&g_win_buf_lock);
 }
 
+static bool checked_rgba_bytes(uint64_t w, uint64_t h, uint64_t *out_bytes) {
+    if (w == 0 || h == 0 || w > 16384u || h > 16384u) return false;
+    uint64_t px = w * h;
+    if (px > (UINT64_MAX / 4u)) return false;
+    if (out_bytes) *out_bytes = px * 4u;
+    return true;
+}
+
 uint64_t spatter_resample_rgba(
     const uint8_t *src_ptr,
     uint64_t src_len,
@@ -237,10 +292,11 @@ uint64_t spatter_resample_rgba(
     uint64_t dst_w,
     uint64_t dst_h
 ) {
-    if (!src_ptr || !dst_ptr || src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0) return 0;
+    uint64_t src_need = 0, dst_need = 0;
+    if (!src_ptr || !dst_ptr || !checked_rgba_bytes(src_w, src_h, &src_need) || !checked_rgba_bytes(dst_w, dst_h, &dst_need)) return 0;
     if (crop_w == 0 || crop_h == 0) return 0;
-    if (crop_x + crop_w > src_w || crop_y + crop_h > src_h) return 0;
-    if (src_len < src_w * src_h * 4u || dst_len < dst_w * dst_h * 4u) return 0;
+    if (crop_x > src_w || crop_y > src_h || crop_w > src_w - crop_x || crop_h > src_h - crop_y) return 0;
+    if (src_len < src_need || dst_len < dst_need) return 0;
 
     // High-quality bilinear resampling in straight RGBA8 (no external deps, deterministic).
     for (uint64_t dy = 0; dy < dst_h; ++dy) {
@@ -291,13 +347,13 @@ static uint32_t measure_text_internal(const wchar_t *wtext, uint32_t font_px, ui
     HFONT font = CreateFontW(
         -(int)px, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
+        ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"
     );
     HGDIOBJ old_font = font ? SelectObject(hdc, font) : NULL;
 
     RECT rc = {0, 0, 0, 0};
     if (wtext && wtext[0] != L'\0') {
-        DrawTextW(hdc, wtext, -1, &rc, DT_CALCRECT | DT_NOPREFIX | DT_LEFT | DT_TOP);
+        DrawTextW(hdc, wtext, -1, &rc, DT_CALCRECT | DT_NOPREFIX | DT_LEFT | DT_TOP | DT_NOCLIP);
     }
 
     if (old_font) SelectObject(hdc, old_font);
@@ -337,7 +393,8 @@ uint64_t spatter_draw_text_rgba(
     uint32_t b,
     uint32_t with_bg
 ) {
-    if (!rgba_ptr || w == 0 || h == 0 || rgba_len < w * h * 4u) return 0;
+    uint64_t need = 0;
+    if (!rgba_ptr || !checked_rgba_bytes(w, h, &need) || rgba_len < need) return 0;
     if (!text_ptr || text_len == 0) return 1u;
     wchar_t *wtext = spatter_utf8_to_wide(text_ptr, text_len);
     if (!wtext) return 0;
@@ -348,7 +405,7 @@ uint64_t spatter_draw_text_rgba(
 
     uint32_t tw = 0, th = 0;
     measure_text_internal(wtext, font_px, with_bg, &tw, &th);
-    if (tw == 0 || th == 0) {
+    if (tw == 0 || th == 0 || tw > 8192u || th > 8192u) {
         free(wtext);
         return 0;
     }
@@ -357,7 +414,6 @@ uint64_t spatter_draw_text_rgba(
     int pad_x = with_bg ? (int)(px * 0.45) : 4;
     int pad_y = with_bg ? (int)(px * 0.25) : 4;
 
-    // Render white glyph mask onto a black 32-bit DIB and composite cleanly into RGBA8.
     BITMAPINFO bmi;
     ZeroMemory(&bmi, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -389,22 +445,34 @@ uint64_t spatter_draw_text_rgba(
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(255, 255, 255));
     RECT trc = {pad_x, pad_y, (LONG)tw, (LONG)th};
-    DrawTextW(hdc, wtext, -1, &trc, DT_NOPREFIX | DT_LEFT | DT_TOP);
+    DrawTextW(hdc, wtext, -1, &trc, DT_NOPREFIX | DT_LEFT | DT_TOP | DT_NOCLIP);
 
     // Optional rounded dark background pill
     if (with_bg) {
+        double rad = fmin(8.0, fmin((double)tw, (double)th) * 0.35);
+        double hwf = (double)tw * 0.5;
+        double hhf = (double)th * 0.5;
         for (int32_t py = 0; py < (int32_t)th; ++py) {
             int32_t dy = y + py;
             if (dy < 0 || dy >= (int32_t)h) continue;
             for (int32_t pxx = 0; pxx < (int32_t)tw; ++pxx) {
                 int32_t dx = x + pxx;
                 if (dx < 0 || dx >= (int32_t)w) continue;
+                double qx = fabs((double)pxx + 0.5 - hwf) - (hwf - rad);
+                double qy = fabs((double)py + 0.5 - hhf) - (hhf - rad);
+                double d = hypot(qx > 0.0 ? qx : 0.0, qy > 0.0 ? qy : 0.0) + (fmax(qx, qy) < 0.0 ? fmax(qx, qy) : 0.0) - rad;
+                if (d > 0.5) continue;
+                double cov = d < -0.5 ? 1.0 : (0.5 - d);
+                double a = 0.82 * cov;
                 uint8_t *dst = rgba_ptr + ((uint64_t)dy * w + (uint64_t)dx) * 4u;
-                double a = 0.82;
-                dst[0] = (uint8_t)(16.0 * a + dst[0] * (1.0 - a));
-                dst[1] = (uint8_t)(18.0 * a + dst[1] * (1.0 - a));
-                dst[2] = (uint8_t)(24.0 * a + dst[2] * (1.0 - a));
-                dst[3] = 255u;
+                double da = (double)dst[3] / 255.0;
+                double oa = a + da * (1.0 - a);
+                if (oa > 0.0001) {
+                    dst[0] = (uint8_t)((16.0 * a + (double)dst[0] * da * (1.0 - a)) / oa);
+                    dst[1] = (uint8_t)((18.0 * a + (double)dst[1] * da * (1.0 - a)) / oa);
+                    dst[2] = (uint8_t)((24.0 * a + (double)dst[2] * da * (1.0 - a)) / oa);
+                    dst[3] = (uint8_t)(oa * 255.0 + 0.5);
+                }
             }
         }
     }
@@ -421,10 +489,14 @@ uint64_t spatter_draw_text_rgba(
             if (lum == 0) continue;
             double a = (double)lum / 255.0;
             uint8_t *dst = rgba_ptr + ((uint64_t)dy * w + (uint64_t)dx) * 4u;
-            dst[0] = (uint8_t)((double)r * a + (double)dst[0] * (1.0 - a));
-            dst[1] = (uint8_t)((double)g * a + (double)dst[1] * (1.0 - a));
-            dst[2] = (uint8_t)((double)b * a + (double)dst[2] * (1.0 - a));
-            dst[3] = 255u;
+            double da = (double)dst[3] / 255.0;
+            double oa = a + da * (1.0 - a);
+            if (oa > 0.0001) {
+                dst[0] = (uint8_t)(((double)r * a + (double)dst[0] * da * (1.0 - a)) / oa);
+                dst[1] = (uint8_t)(((double)g * a + (double)dst[1] * da * (1.0 - a)) / oa);
+                dst[2] = (uint8_t)(((double)b * a + (double)dst[2] * da * (1.0 - a)) / oa);
+                dst[3] = (uint8_t)(oa * 255.0 + 0.5);
+            }
         }
     }
 
@@ -492,6 +564,9 @@ uint64_t spatter_encode_jpeg_begin(const uint8_t *rgba_ptr, uint64_t rgba_len, u
     WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
     if (SUCCEEDED(hr) && frame) {
         hr = frame->lpVtbl->SetPixelFormat(frame, &pf);
+        if (SUCCEEDED(hr) && !IsEqualGUID(&pf, &GUID_WICPixelFormat24bppBGR)) {
+            hr = WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+        }
     }
 
     uint64_t bgr_stride = w * 3u;
@@ -504,10 +579,16 @@ uint64_t spatter_encode_jpeg_begin(const uint8_t *rgba_ptr, uint64_t rgba_len, u
         uint64_t count = w * h;
         for (uint64_t i = 0; i < count; ++i) {
             const uint8_t *s = rgba_ptr + i * 4u;
+            uint32_t r = s[0], g = s[1], b = s[2], a = s[3];
+            if (a < 255u) {
+                r = (r * a + 255u * (255u - a) + 127u) / 255u;
+                g = (g * a + 255u * (255u - a) + 127u) / 255u;
+                b = (b * a + 255u * (255u - a) + 127u) / 255u;
+            }
             uint8_t *d = bgr + i * 3u;
-            d[0] = s[2];
-            d[1] = s[1];
-            d[2] = s[0];
+            d[0] = (uint8_t)b;
+            d[1] = (uint8_t)g;
+            d[2] = (uint8_t)r;
         }
         hr = frame->lpVtbl->WritePixels(frame, (UINT)h, (UINT)bgr_stride, (UINT)(bgr_stride * h), bgr);
     }
@@ -579,4 +660,101 @@ void spatter_encode_jpeg_free(void) {
     }
     g_jpg_len = 0;
     ReleaseSRWLockExclusive(&g_win_buf_lock);
+}
+
+uint64_t spatter_win_encode_rgba_to_png_local(const uint8_t *rgba_ptr, uint64_t w, uint64_t h, uint8_t **out_png) {
+    if (out_png) *out_png = NULL;
+    uint64_t rgba_need = 0;
+    if (!rgba_ptr || !out_png || !checked_rgba_bytes(w, h, &rgba_need)) return 0;
+
+    spatter_ensure_com_initialized();
+
+    IWICImagingFactory *factory = NULL;
+    HRESULT hr = CoCreateInstance(
+        &CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+        &IID_IWICImagingFactory, (void **)&factory
+    );
+    if (FAILED(hr) || !factory) return 0;
+
+    IStream *stream = SHCreateMemStream(NULL, 0);
+    if (!stream) {
+        factory->lpVtbl->Release(factory);
+        return 0;
+    }
+
+    IWICBitmapEncoder *encoder = NULL;
+    hr = factory->lpVtbl->CreateEncoder(factory, &GUID_ContainerFormatPng, NULL, &encoder);
+    if (SUCCEEDED(hr) && encoder) {
+        hr = encoder->lpVtbl->Initialize(encoder, stream, WICBitmapEncoderNoCache);
+    }
+
+    IWICBitmapFrameEncode *frame = NULL;
+    if (SUCCEEDED(hr) && encoder) {
+        hr = encoder->lpVtbl->CreateNewFrame(encoder, &frame, NULL);
+    }
+    if (SUCCEEDED(hr) && frame) {
+        hr = frame->lpVtbl->Initialize(frame, NULL);
+    }
+    if (SUCCEEDED(hr) && frame) {
+        hr = frame->lpVtbl->SetSize(frame, (UINT)w, (UINT)h);
+    }
+
+    // PNG encoder natively accepts 32bppBGRA on Windows.
+    WICPixelFormatGUID pf = GUID_WICPixelFormat32bppBGRA;
+    if (SUCCEEDED(hr) && frame) {
+        hr = frame->lpVtbl->SetPixelFormat(frame, &pf);
+        if (SUCCEEDED(hr) && !IsEqualGUID(&pf, &GUID_WICPixelFormat32bppBGRA)) {
+            hr = WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+        }
+    }
+
+    uint8_t *bgra = NULL;
+    if (SUCCEEDED(hr)) {
+        bgra = (uint8_t *)malloc((size_t)rgba_need);
+        if (!bgra) hr = E_OUTOFMEMORY;
+    }
+    if (SUCCEEDED(hr) && bgra) {
+        uint64_t count = w * h;
+        for (uint64_t i = 0; i < count; ++i) {
+            const uint8_t *s = rgba_ptr + i * 4u;
+            uint8_t *d = bgra + i * 4u;
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[3];
+        }
+        hr = frame->lpVtbl->WritePixels(frame, (UINT)h, (UINT)(w * 4u), (UINT)rgba_need, bgra);
+    }
+    free(bgra);
+
+    if (SUCCEEDED(hr) && frame) hr = frame->lpVtbl->Commit(frame);
+    if (SUCCEEDED(hr) && encoder) hr = encoder->lpVtbl->Commit(encoder);
+
+    uint64_t out_len = 0;
+    if (SUCCEEDED(hr)) {
+        STATSTG st;
+        ZeroMemory(&st, sizeof(st));
+        if (SUCCEEDED(stream->lpVtbl->Stat(stream, &st, STATFLAG_NONAME)) && st.cbSize.QuadPart > 0) {
+            uint64_t sz = (uint64_t)st.cbSize.QuadPart;
+            LARGE_INTEGER zero;
+            zero.QuadPart = 0;
+            stream->lpVtbl->Seek(stream, zero, STREAM_SEEK_SET, NULL);
+            uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+            if (buf) {
+                ULONG read_bytes = 0;
+                if (SUCCEEDED(stream->lpVtbl->Read(stream, buf, (ULONG)sz, &read_bytes)) && read_bytes == (ULONG)sz) {
+                    *out_png = buf;
+                    out_len = sz;
+                } else {
+                    free(buf);
+                }
+            }
+        }
+    }
+
+    if (frame) frame->lpVtbl->Release(frame);
+    if (encoder) encoder->lpVtbl->Release(encoder);
+    stream->lpVtbl->Release(stream);
+    factory->lpVtbl->Release(factory);
+    return out_len;
 }

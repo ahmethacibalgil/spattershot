@@ -13,10 +13,11 @@
 #include <winrt/Windows.Security.Cryptography.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <sstream>
 #include <string>
+#include <vector>
 
 using namespace winrt;
 using namespace Windows::Graphics::Imaging;
@@ -48,6 +49,16 @@ static std::string escape_json(const std::string &s) {
     return out;
 }
 
+// Locale-independent JSON float formatting (never emits Turkish/European ',' decimal separator).
+static void append_json_double(std::string &out, double v) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.6f", v);
+    for (char *p = buf; *p; ++p) {
+        if (*p == ',') *p = '.';
+    }
+    out += buf;
+}
+
 static std::string wide_to_utf8(const winrt::hstring &hs) {
     if (hs.empty()) return {};
     int needed = WideCharToMultiByte(
@@ -69,26 +80,29 @@ static char *dup_cstr(const std::string &s) {
     return buf;
 }
 
-extern "C" char *spatter_winrt_ocr_rgba(
-    const uint8_t *rgba_ptr,
-    uint64_t rgba_len,
-    uint64_t w,
-    uint64_t h
-) {
-    if (!rgba_ptr || w == 0 || h == 0 || rgba_len < w * h * 4u) {
+static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
+    if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) {
+        return dup_cstr("[]");
+    }
+    uint64_t needed = w * h * 4u;
+    if (rgba_len < needed || needed > 0x7FFFFFFFull) {
         return dup_cstr("[]");
     }
 
     try {
-        init_apartment(apartment_type::multi_threaded);
+        // Tolerate threads already initialized in STA or MTA mode.
+        try {
+            init_apartment(apartment_type::multi_threaded);
+        } catch (winrt::hresult_error const &e) {
+            if (e.code() != RPC_E_CHANGED_MODE) throw;
+        }
 
         OcrEngine engine = OcrEngine::TryCreateFromUserProfileLanguages();
         if (!engine) {
             return dup_cstr("[]");
         }
 
-        // Convert straight RGBA8 to array_view for SoftwareBitmap
-        std::vector<uint8_t> raw(rgba_ptr, rgba_ptr + static_cast<size_t>(w * h * 4u));
+        std::vector<uint8_t> raw(rgba_ptr, rgba_ptr + static_cast<size_t>(needed));
         auto ibuf = CryptographicBuffer::CreateFromByteArray(
             winrt::array_view<uint8_t const>(raw.data(), static_cast<uint32_t>(raw.size()))
         );
@@ -105,20 +119,20 @@ extern "C" char *spatter_winrt_ocr_rgba(
         double inv_w = 1.0 / static_cast<double>(w);
         double inv_h = 1.0 / static_cast<double>(h);
 
-        std::ostringstream oss;
-        oss << "[";
+        std::string out;
+        out.reserve(1024);
+        out += "[";
         bool first_line = true;
 
         for (auto const &line : result.Lines()) {
-            if (!first_line) oss << ",";
+            if (!first_line) out += ",";
             first_line = false;
 
             std::string line_text = escape_json(wide_to_utf8(line.Text()));
             double lx = 1.0, ly = 1.0, rx = 0.0, ry = 0.0;
             bool has_box = false;
 
-            std::ostringstream toks;
-            toks << "[";
+            std::string toks = "[";
             bool first_tok = true;
 
             for (auto const &word : line.Words()) {
@@ -138,32 +152,46 @@ extern "C" char *spatter_winrt_ocr_rgba(
                     if (wy + wh > ry) ry = wy + wh;
                 }
 
-                if (!first_tok) toks << ",";
+                if (!first_tok) toks += ",";
                 first_tok = false;
-                toks << "{\"text\":\"" << escape_json(wide_to_utf8(word.Text()))
-                     << "\",\"x\":" << wx
-                     << ",\"y\":" << wy
-                     << ",\"w\":" << ww
-                     << ",\"h\":" << wh << "}";
+                toks += "{\"text\":\"";
+                toks += escape_json(wide_to_utf8(word.Text()));
+                toks += "\",\"x\":"; append_json_double(toks, wx);
+                toks += ",\"y\":";   append_json_double(toks, wy);
+                toks += ",\"w\":";   append_json_double(toks, ww);
+                toks += ",\"h\":";   append_json_double(toks, wh);
+                toks += "}";
             }
-            toks << "]";
+            toks += "]";
 
             if (!has_box) {
                 lx = ly = 0.0;
                 rx = ry = 0.0;
             }
-            oss << "{\"text\":\"" << line_text
-                << "\",\"x\":" << lx
-                << ",\"y\":" << ly
-                << ",\"w\":" << (rx - lx)
-                << ",\"h\":" << (ry - ly)
-                << ",\"tokens\":" << toks.str() << "}";
+            out += "{\"text\":\"";
+            out += line_text;
+            out += "\",\"x\":"; append_json_double(out, lx);
+            out += ",\"y\":";   append_json_double(out, ly);
+            out += ",\"w\":";   append_json_double(out, rx - lx);
+            out += ",\"h\":";   append_json_double(out, ry - ly);
+            out += ",\"tokens\":";
+            out += toks;
+            out += "}";
         }
-        oss << "]";
-        return dup_cstr(oss.str());
+        out += "]";
+        return dup_cstr(out);
     } catch (...) {
         return dup_cstr("[]");
     }
+}
+
+extern "C" char *spatter_winrt_ocr_rgba(
+    const uint8_t *rgba_ptr,
+    uint64_t rgba_len,
+    uint64_t w,
+    uint64_t h
+) {
+    return run_winrt_ocr_body(rgba_ptr, rgba_len, w, h);
 }
 
 #endif // SPATTER_ENABLE_WINRT_OCR

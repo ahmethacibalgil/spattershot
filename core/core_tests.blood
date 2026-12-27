@@ -805,6 +805,20 @@ test "secret detect ignores doc IPv4 and placeholder home paths and catches wrap
     assert !is_local_home_path("C:\\Users\\Public\\Documents")
     assert !is_local_home_path("C:\\Users\\username\\project")
 
+    // CustomHotkey parser edge cases
+    assert CustomHotkey.parse("Ctrl+Shift+S") is .Some(CustomHotkey { enabled: true, ctrl: true, alt: false, shift: true, meta: false, key_ch: 83u32 })
+    assert CustomHotkey.parse("alt+4") is .Some(CustomHotkey { enabled: true, ctrl: false, alt: true, shift: false, meta: false, key_ch: 52u32 })
+    assert CustomHotkey.parse("ctrl+f9") is .Some(CustomHotkey { enabled: true, ctrl: true, alt: false, shift: false, meta: false, key_ch: 1009u32 })
+    assert CustomHotkey.parse("PrintScreen") is .Some(CustomHotkey { enabled: true, ctrl: false, alt: false, shift: false, meta: false, key_ch: 1099u32 })
+    assert CustomHotkey.parse("prtsc") is .Some(CustomHotkey { enabled: true, ctrl: false, alt: false, shift: false, meta: false, key_ch: 1099u32 })
+    assert CustomHotkey.parse("s") is .None
+    assert CustomHotkey.parse("Ctrl+") is .None
+    assert CustomHotkey.parse("+s") is .None
+    assert CustomHotkey.parse("ctrl++a") is .None
+    assert CustomHotkey.parse("ctrl+ctrl+s") is .None
+    assert CustomHotkey.parse("ctrl+a+b") is .None
+    assert CustomHotkey.parse("") is .None
+
     // Line-wrapped API key across two consecutive OCR lines should redact both fragments
     let lines: Vec<OcrLine> = [
         OcrLine {

@@ -38,6 +38,8 @@ function Write-Sha256File {
     Write-Host "    SHA-256: $OutPath"
 }
 
+. (Join-Path $PSScriptRoot "win_pe_tools.ps1")
+
 Push-Location $RepoRoot
 try {
     Write-Host "==> Staging Portable package ($StageDir)" -ForegroundColor Cyan
@@ -62,7 +64,13 @@ try {
     }
 
     if ($ExePath -and (Test-Path $ExePath)) {
-        Copy-Item -Path $ExePath -Destination (Join-Path $StageDir "SpatterShot.exe") -Force
+        $StagedExe = Join-Path $StageDir "SpatterShot.exe"
+        Copy-Item -Path $ExePath -Destination $StagedExe -Force
+        $IcoPath = Join-Path $RepoRoot "assets\AppIcon.ico"
+        if (Test-Path $IcoPath) {
+            Set-PeIconResource -ExePath $StagedExe -IcoPath $IcoPath
+        }
+        Set-PeGuiSubsystem -ExePath $StagedExe
         Write-Host "    Copied executable: $ExePath"
     } elseif ($AllowMissingExe) {
         Write-Warning "SpatterShot.exe not found; staging docs/assets only (-AllowMissingExe)."

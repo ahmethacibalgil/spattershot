@@ -210,3 +210,6 @@ uint64_t spatter_capture_w(void);
 uint64_t spatter_capture_h(void);
 uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len);
 void spatter_capture_free(void);
+
+// Interactive window-under-cursor bounds selection (Windows DWM bounds; falls back to region picker on macOS).
+uint32_t spatter_select_window_rect(void);

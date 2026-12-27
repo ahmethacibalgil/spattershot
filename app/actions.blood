@@ -756,7 +756,8 @@ pub fn handle_editor_action(
                             ui_state.show_toast("Saved .${ext} (${kb} KB) & copied to clipboard", std.perf.now_ns())
                         } else {
                             ui_state.status_msg = "Saved: ${saved}"
-                            ui_state.show_toast("Saved clean .${ext} (${kb} KB) to ~/${ui_state.settings.save_dir.subpath()}", std.perf.now_ns())
+                            let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
+                            ui_state.show_toast("Saved clean .${ext} (${kb} KB) to ${dir_lbl}", std.perf.now_ns())
                         }
                     }
                     .None => { ui_state.status_msg = "Failed to save image" }
@@ -898,60 +899,75 @@ pub fn handle_editor_action(
             ui_state.settings = spattershot.core.AppSettings { hotkey_preset: next_hk, custom_hotkey_area: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_conflict = !ok
-            ui_state.show_toast(if ok { "Area hotkey: ${next_hk.label()}" } else { "Area hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_AREA, ui_state.settings)
+            ui_state.hotkey_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_AREA, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Area hotkey: ${lbl}" } else { "Area hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CycleFullHotkey => {
             let next_hk = ui_state.settings.hotkey_fullscreen.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_fullscreen: next_hk, custom_hotkey_fullscreen: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_full_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_full_conflict = !ok
-            ui_state.show_toast(if ok { "Fullscreen hotkey: ${next_hk.label()}" } else { "Fullscreen hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_FULLSCREEN, ui_state.settings)
+            ui_state.hotkey_full_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_FULLSCREEN, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Fullscreen hotkey: ${lbl}" } else { "Fullscreen hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CyclePrevHotkey => {
             let next_hk = ui_state.settings.hotkey_prev_area.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_prev_area: next_hk, custom_hotkey_prev_area: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_prev_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_prev_conflict = !ok
-            ui_state.show_toast(if ok { "Prev Area hotkey: ${next_hk.label()}" } else { "Prev Area hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_PREV, ui_state.settings)
+            ui_state.hotkey_prev_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_PREV, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Prev Area hotkey: ${lbl}" } else { "Prev Area hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CycleScrollHotkey => {
             let next_hk = ui_state.settings.hotkey_scrolling.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_scrolling: next_hk, custom_hotkey_scrolling: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_scroll_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_scroll_conflict = !ok
-            ui_state.show_toast(if ok { "Scroll hotkey: ${next_hk.label()}" } else { "Scroll hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_SCROLL, ui_state.settings)
+            ui_state.hotkey_scroll_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_SCROLL, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Scroll hotkey: ${lbl}" } else { "Scroll hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CycleOcrHotkey => {
             let next_hk = ui_state.settings.hotkey_ocr.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_ocr: next_hk, custom_hotkey_ocr: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_ocr_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_ocr_conflict = !ok
-            ui_state.show_toast(if ok { "OCR hotkey: ${next_hk.label()}" } else { "OCR hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_OCR, ui_state.settings)
+            ui_state.hotkey_ocr_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_OCR, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "OCR hotkey: ${lbl}" } else { "OCR hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CycleCopyHotkey => {
             let next_hk = ui_state.settings.hotkey_copy_redacted.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_copy_redacted: next_hk, custom_hotkey_copy_redacted: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_copy_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_copy_conflict = !ok
-            ui_state.show_toast(if ok { "Copy hotkey: ${next_hk.label()}" } else { "Copy hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_COPY, ui_state.settings)
+            ui_state.hotkey_copy_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_COPY, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Copy hotkey: ${lbl}" } else { "Copy hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CyclePinHotkey => {
             let next_hk = ui_state.settings.hotkey_pin.next()
             ui_state.settings = spattershot.core.AppSettings { hotkey_pin: next_hk, custom_hotkey_pin: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_pin_hotkey_preset(mut sh, next_hk)
-            ui_state.hotkey_pin_conflict = !ok
-            ui_state.show_toast(if ok { "Pin hotkey: ${next_hk.label()}" } else { "Pin hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+            let dup = slot_has_conflict(HOTKEY_CAPTURE_PIN, ui_state.settings)
+            ui_state.hotkey_pin_conflict = !ok || dup
+            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_PIN, ui_state.settings)
+            ui_state.show_toast(if ok && !dup { "Pin hotkey: ${lbl}" } else { "Pin hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .BeginCustomHotkey(slot_id) => {
             ui_state.custom_hk_editing = slot_id
-            ui_state.custom_hk_text = ""
+            let cur_lbl = effective_hotkey_label(slot_id, ui_state.settings)
+            ui_state.custom_hk_text = if cur_lbl == "Disabled" { "" } else { cur_lbl }
         }
         .CustomHotkeyInput(text) => {
             ui_state.custom_hk_text = move text
@@ -993,34 +1009,52 @@ pub fn handle_editor_action(
                 ui_state.show_toast("Invalid shortcut. Example: Ctrl+Shift+S, Alt+4, PrintScreen", std.perf.now_ns())
                 return
             }
+            if hk.key_ch == 1099u32 && !is_windows_env() {
+                ui_state.show_toast("PrintScreen is only supported on Windows", std.perf.now_ns())
+                return
+            }
             if check_custom_hotkey_conflict(slot_id, hk, ui_state.settings) is .Some(other_name) {
                 ui_state.show_toast("Shortcut already used by ${other_name}", std.perf.now_ns())
                 return
             }
-            let cur = ui_state.settings
-            ui_state.settings = match slot_id {
-                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..cur }
-                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..cur }
-                _ => cur
+            let prev = ui_state.settings
+            let candidate = match slot_id {
+                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..prev }
+                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..prev }
+                _ => prev
             }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_slot_hotkey(mut sh, slot_id, ui_state.settings)
-            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = !ok }
+            let ok = apply_slot_hotkey(mut sh, slot_id, candidate)
             let lbl = hk.label(is_windows_env())
+            if !ok {
+                // Revert OS registration and keep previous setting persisted so broken keys never lock in.
+                let _ = apply_slot_hotkey(mut sh, slot_id, prev)
+                if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = true }
+                else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = true }
+                ui_state.show_toast("Could not register ${lbl} (in use by another app)", std.perf.now_ns())
+                return
+            }
+            ui_state.settings = candidate
+            persist_settings_or_toast(mut ui_state)
+            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = false }
+            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = false }
             ui_state.custom_hk_editing = 0u32
             ui_state.custom_hk_text = ""
-            ui_state.show_toast(if ok { "Shortcut saved: ${lbl}" } else { "Shortcut conflict: ${lbl}" }, std.perf.now_ns())
+            ui_state.show_toast("Shortcut saved: ${lbl}", std.perf.now_ns())
         }
         .CaptureAreaOcr => {
             if !ensure_screen_permission_or_prompt(mut ui_state) {
@@ -1157,10 +1191,16 @@ pub fn handle_editor_action(
         .CycleSaveDir => {
             ui_state.settings = spattershot.core.AppSettings { save_dir: ui_state.settings.save_dir.next(), ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
-            ui_state.status_msg = "Save folder: ~/${ui_state.settings.save_dir.subpath()}"
+            let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
+            ui_state.status_msg = "Save folder: ${dir_lbl}"
         }
         .ResetSettings => {
-            let def = spattershot.core.AppSettings.defaults()
+            let raw_def = spattershot.core.AppSettings.defaults()
+            let def = if std.os.target() is .Windows {
+                spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..raw_def }
+            } else {
+                raw_def
+            }
             ui_state.settings = def
             ui_state.active_color_idx = def.annotation_color_idx
             ui_state.stroke_width = def.stroke_thickness

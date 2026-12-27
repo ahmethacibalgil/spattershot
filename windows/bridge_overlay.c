@@ -44,6 +44,8 @@ void spatter_apply_privacy_shield(HWND hwnd, uint32_t privacy_shield) {
     SetWindowDisplayAffinity(hwnd, affinity);
 }
 
+static double g_qa_scale = 1.0;
+
 void spatter_overlay_emit(uint32_t kind, uint64_t target_id) {
     AcquireSRWLockExclusive(&g_ov_lock);
     uint32_t next = (g_ov_tail + 1u) % OV_QUEUE_CAP;
@@ -52,9 +54,8 @@ void spatter_overlay_emit(uint32_t kind, uint64_t target_id) {
         g_ov_queue[g_ov_tail].target_id = target_id;
         g_ov_tail = next;
     }
-    HANDLE ev = g_ov_event;
+    if (g_ov_event) SetEvent(g_ov_event);
     ReleaseSRWLockExclusive(&g_ov_lock);
-    if (ev) SetEvent(ev);
 }
 
 int32_t spatter_overlay_init_fd(void) {
@@ -62,9 +63,9 @@ int32_t spatter_overlay_init_fd(void) {
     if (!g_ov_event) {
         g_ov_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     }
-    HANDLE ev = g_ov_event;
     ReleaseSRWLockExclusive(&g_ov_lock);
-    return ev ? 1 : -1;
+    // Return -1 so main.blood never calls watch_fd(1, ...) on stdout; overlay_poll_next() runs every tick.
+    return -1;
 }
 
 uint32_t spatter_overlay_poll_next(void) {
@@ -75,6 +76,8 @@ uint32_t spatter_overlay_poll_next(void) {
             DispatchMessageW(&msg);
         }
     }
+    spatter_win_pump_capture_windows();
+    spatter_win_pump_pin_windows();
     AcquireSRWLockExclusive(&g_ov_lock);
     uint32_t kind = 0;
     if (g_ov_head != g_ov_tail) {
@@ -145,12 +148,13 @@ static void blend_pixel_straight(uint8_t *bgra, uint8_t r, uint8_t g, uint8_t b,
 }
 
 static int radial_hit_sector(int x, int y, int w, int h) {
+    double s = g_qa_scale > 0.0 ? g_qa_scale : 1.0;
     double cx = (double)w * 0.5;
     double cy = (double)h * 0.5;
-    double dx = (double)x - cx;
-    double dy = cy - (double)y; // flip to CCW math coords
+    double dx = ((double)x - cx) / s;
+    double dy = (cy - (double)y) / s; // flip to CCW math coords
     double dist = hypot(dx, dy);
-    if (dist < 56.0 || dist > 148.0) return -1;
+    if (dist < 56.0 || dist > 144.0) return -1;
     double deg = atan2(dy, dx) * 180.0 / M_PI;
     if (deg < 0.0) deg += 360.0;
     if (deg >= 60.0 && deg < 120.0) return 0;  // Copy (top)
@@ -303,8 +307,13 @@ static void draw_rounded_rect_into_argb(
 
 static void qa_render_layered(void) {
     if (!g_qa_hwnd) return;
-    int W = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
-    int H = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_H;
+    double s = g_qa_scale > 0.0 ? g_qa_scale : 1.0;
+    int lw = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
+    int lh = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_H;
+    int W = (int)((double)lw * s + 0.5);
+    int H = (int)((double)lh * s + 0.5);
+    if (W < 64) W = lw;
+    if (H < 64) H = lh;
 
     BITMAPINFO bmi;
     ZeroMemory(&bmi, sizeof(bmi));
@@ -333,7 +342,7 @@ static void qa_render_layered(void) {
         double cx = (double)W * 0.5;
         double cy = (double)H * 0.5;
         const double gap_deg = 1.8;
-        const double r_inner = 60.0;
+        const double r_inner = 60.0 * s;
 
         // Draw anti-aliased radial pie-slice donut ring
         for (int py = 0; py < H; ++py) {
@@ -341,7 +350,7 @@ static void qa_render_layered(void) {
                 double dx = (double)px + 0.5 - cx;
                 double dy = cy - ((double)py + 0.5);
                 double dist = hypot(dx, dy);
-                if (dist < 54.0 || dist > 152.0) continue;
+                if (dist < 54.0 * s || dist > 152.0 * s) continue;
 
                 double deg = atan2(dy, dx) * 180.0 / M_PI;
                 if (deg < 0.0) deg += 360.0;
@@ -355,7 +364,7 @@ static void qa_render_layered(void) {
                 else idx = 5;
 
                 bool hovered = (g_qa_hovered == idx);
-                double r_outer = hovered ? 144.0 : 134.0;
+                double r_outer = (hovered ? 144.0 : 134.0) * s;
                 double a0 = kStartAngles[idx] + gap_deg;
                 double a1 = kStartAngles[idx] + 60.0 - gap_deg;
 
@@ -366,9 +375,8 @@ static void qa_render_layered(void) {
                 double sdf = fmin(fmin(edge_r_in, edge_r_out), fmin(edge_a0, edge_a1));
 
                 uint8_t *p = buf + ((size_t)py * (size_t)W + (size_t)px) * 4u;
-                // Subtle soft outer drop shadow
-                if (sdf < 0.0 && sdf > -10.0) {
-                    double sh = clamp01(1.0 + sdf / 10.0);
+                if (sdf < 0.0 && sdf > -10.0 * s) {
+                    double sh = clamp01(1.0 + sdf / (10.0 * s));
                     blend_pixel_straight(p, 0, 0, 0, (hovered ? 0.36 : 0.22) * sh * sh);
                 }
 
@@ -378,14 +386,14 @@ static void qa_render_layered(void) {
                     slice_colors(idx, hovered, &fr, &fg, &fb, &fa, &sr, &sg, &sb, &sa);
                     double cov = clamp01(sdf + 0.5);
                     if (cov > 0.0) blend_pixel_straight(p, fr, fg, fb, fa * cov);
-                    double border = clamp01(1.0 - fabs(sdf) / (hovered ? 1.8 : 1.0));
+                    double border = clamp01(1.0 - fabs(sdf) / ((hovered ? 1.8 : 1.0) * s));
                     if (border > 0.0) blend_pixel_straight(p, sr, sg, sb, sa * border);
                 }
             }
         }
 
-        // Center circular thumbnail preview (radius 49px inside donut hole)
-        double thumb_r = 49.0;
+        // Center circular thumbnail preview (radius 49 logical px inside donut hole, bilinear sampling)
+        double thumb_r = 49.0 * s;
         for (int py = (int)(cy - thumb_r - 2); py <= (int)(cy + thumb_r + 2); ++py) {
             if (py < 0 || py >= H) continue;
             for (int px = (int)(cx - thumb_r - 2); px <= (int)(cx + thumb_r + 2); ++px) {
@@ -398,17 +406,29 @@ static void qa_render_layered(void) {
                     double cov = clamp01(thumb_r + 0.5 - dist);
                     uint8_t tr = 15, tg = 18, tb = 26;
                     if (g_qa_rgba && g_qa_rgba_w > 0 && g_qa_rgba_h > 0) {
-                        double u = (dx / (thumb_r * 2.0)) + 0.5;
-                        double v = (dy / (thumb_r * 2.0)) + 0.5;
-                        int sx = (int)(u * (double)g_qa_rgba_w);
-                        int sy = (int)(v * (double)g_qa_rgba_h);
-                        if (sx >= 0 && sx < g_qa_rgba_w && sy >= 0 && sy < g_qa_rgba_h) {
-                            const uint8_t *src = g_qa_rgba + ((size_t)sy * (size_t)g_qa_rgba_w + (size_t)sx) * 4u;
-                            tr = src[0]; tg = src[1]; tb = src[2];
-                        }
+                        double u = clamp01((dx / (thumb_r * 2.0)) + 0.5);
+                        double v = clamp01((dy / (thumb_r * 2.0)) + 0.5);
+                        double fx = u * (double)(g_qa_rgba_w - 1);
+                        double fy = v * (double)(g_qa_rgba_h - 1);
+                        int x0 = (int)floor(fx);
+                        int y0 = (int)floor(fy);
+                        int x1 = (x0 + 1 < g_qa_rgba_w) ? (x0 + 1) : x0;
+                        int y1 = (y0 + 1 < g_qa_rgba_h) ? (y0 + 1) : y0;
+                        double tx = fx - (double)x0;
+                        double ty = fy - (double)y0;
+                        const uint8_t *p00 = g_qa_rgba + ((size_t)y0 * (size_t)g_qa_rgba_w + (size_t)x0) * 4u;
+                        const uint8_t *p10 = g_qa_rgba + ((size_t)y0 * (size_t)g_qa_rgba_w + (size_t)x1) * 4u;
+                        const uint8_t *p01 = g_qa_rgba + ((size_t)y1 * (size_t)g_qa_rgba_w + (size_t)x0) * 4u;
+                        const uint8_t *p11 = g_qa_rgba + ((size_t)y1 * (size_t)g_qa_rgba_w + (size_t)x1) * 4u;
+                        double rr = (p00[0] * (1.0 - tx) + p10[0] * tx) * (1.0 - ty) + (p01[0] * (1.0 - tx) + p11[0] * tx) * ty;
+                        double gg = (p00[1] * (1.0 - tx) + p10[1] * tx) * (1.0 - ty) + (p01[1] * (1.0 - tx) + p11[1] * tx) * ty;
+                        double bb = (p00[2] * (1.0 - tx) + p10[2] * tx) * (1.0 - ty) + (p01[2] * (1.0 - tx) + p11[2] * tx) * ty;
+                        tr = (uint8_t)(rr + 0.5);
+                        tg = (uint8_t)(gg + 0.5);
+                        tb = (uint8_t)(bb + 0.5);
                     }
                     if (cov > 0.0) blend_pixel_straight(p, tr, tg, tb, cov);
-                    double ring = clamp01(1.0 - fabs(dist - thumb_r) / 1.4);
+                    double ring = clamp01(1.0 - fabs(dist - thumb_r) / (1.4 * s));
                     if (ring > 0.0) blend_pixel_straight(p, 255, 255, 255, 0.34 * ring);
                 }
             }
@@ -418,14 +438,14 @@ static void qa_render_layered(void) {
         for (int i = 0; i < 6; ++i) {
             bool hovered = (g_qa_hovered == i);
             double mid_rad = (kStartAngles[i] + 30.0) * M_PI / 180.0;
-            double label_r = (r_inner + (hovered ? 144.0 : 134.0)) * 0.5 + (hovered ? 2.0 : 0.0);
+            double label_r = (r_inner + (hovered ? 144.0 : 134.0) * s) * 0.5 + (hovered ? 2.0 * s : 0.0);
             int lx = (int)(cx + cos(mid_rad) * label_r);
             int ly = (int)(cy - sin(mid_rad) * label_r);
-            render_text_into_argb(buf, W, H, lx, ly - 7, kRadialLabels[i], hovered ? 14 : 13, FW_SEMIBOLD, 245, 250, 255, hovered ? 1.0 : 0.92);
-            render_text_into_argb(buf, W, H, lx, ly + 10, kRadialKeys[i], 11, FW_MEDIUM, 199, 219, 250, hovered ? 0.95 : 0.65);
+            render_text_into_argb(buf, W, H, lx, ly - (int)(7.0 * s), kRadialLabels[i], (int)((hovered ? 14.0 : 13.0) * s), FW_SEMIBOLD, 245, 250, 255, hovered ? 1.0 : 0.92);
+            render_text_into_argb(buf, W, H, lx, ly + (int)(10.0 * s), kRadialKeys[i], (int)(11.0 * s), FW_MEDIUM, 199, 219, 250, hovered ? 0.95 : 0.65);
         }
 
-        // Badge pill centered near bottom of donut hole
+        // Badge pill centered near bottom of donut hole (dynamic width)
         const wchar_t *badge = g_qa_badge[0] ? g_qa_badge : L"Clean";
         uint8_t br = 36, bg = 51, bb = 71, tr = 199, tg = 224, tb = 250;
         if (wcsstr(badge, L"Scan") || wcsstr(badge, L"scan")) {
@@ -433,40 +453,57 @@ static void qa_render_layered(void) {
         } else if (wcsstr(badge, L"Redact") || wcsstr(badge, L"redact") || wcsstr(badge, L"secret") || wcsstr(badge, L"Detected")) {
             br = 20; bg = 89; bb = 51; tr = 148; tg = 245; tb = 184;
         }
-        draw_rounded_rect_into_argb(buf, W, H, cx - 64.0, cy + 28.0, cx + 64.0, cy + 49.0, 10.0, br, bg, bb, 0.95, 255, 255, 255, 0.20, 1.0);
-        render_text_into_argb(buf, W, H, (int)cx, (int)cy + 39, badge, 11, FW_SEMIBOLD, tr, tg, tb, 1.0);
+        int est_w = (int)wcslen(badge) * 7 + 26;
+        if (est_w < 84) est_w = 84;
+        if (est_w > 184) est_w = 184;
+        double hw = (double)est_w * 0.5 * s;
+        draw_rounded_rect_into_argb(buf, W, H, cx - hw, cy + 28.0 * s, cx + hw, cy + 49.0 * s, 10.0 * s, br, bg, bb, 0.95, 255, 255, 255, 0.22, 1.0 * s);
+        render_text_into_argb(buf, W, H, (int)cx, (int)(cy + 39.0 * s), badge, (int)(11.0 * s), FW_SEMIBOLD, tr, tg, tb, 1.0);
     } else {
         // Sleek rounded Corner Card (bottom-right of active monitor)
-        draw_rounded_rect_into_argb(buf, W, H, 2.0, 2.0, W - 3.0, H - 3.0, 14.0, 18, 21, 30, 0.96, 255, 255, 255, 0.16, 1.0);
-        // Thumbnail region
-        int tx0 = 12, ty0 = 12, tx1 = W - 12, ty1 = H - 72;
+        draw_rounded_rect_into_argb(buf, W, H, 2.0 * s, 2.0 * s, W - 3.0 * s, H - 3.0 * s, 14.0 * s, 18, 21, 30, 0.96, 255, 255, 255, 0.16, 1.0 * s);
+        int tx0 = (int)(12.0 * s), ty0 = (int)(12.0 * s), tx1 = W - (int)(12.0 * s), ty1 = H - (int)(72.0 * s);
+        double tw = (double)(tx1 - tx0 - 1);
+        double th = (double)(ty1 - ty0 - 1);
         for (int py = ty0; py < ty1; ++py) {
             for (int px = tx0; px < tx1; ++px) {
                 uint8_t r = 12, g = 14, b = 20;
                 if (g_qa_rgba && g_qa_rgba_w > 0 && g_qa_rgba_h > 0) {
-                    int sx = (px - tx0) * g_qa_rgba_w / (tx1 - tx0);
-                    int sy = (py - ty0) * g_qa_rgba_h / (ty1 - ty0);
-                    if (sx >= 0 && sx < g_qa_rgba_w && sy >= 0 && sy < g_qa_rgba_h) {
-                        const uint8_t *src = g_qa_rgba + ((size_t)sy * (size_t)g_qa_rgba_w + (size_t)sx) * 4u;
-                        r = src[0]; g = src[1]; b = src[2];
-                    }
+                    double u = tw > 0.0 ? clamp01((double)(px - tx0) / tw) : 0.0;
+                    double v = th > 0.0 ? clamp01((double)(py - ty0) / th) : 0.0;
+                    double fx = u * (double)(g_qa_rgba_w - 1);
+                    double fy = v * (double)(g_qa_rgba_h - 1);
+                    int x0 = (int)floor(fx);
+                    int y0 = (int)floor(fy);
+                    int x1 = (x0 + 1 < g_qa_rgba_w) ? (x0 + 1) : x0;
+                    int y1 = (y0 + 1 < g_qa_rgba_h) ? (y0 + 1) : y0;
+                    double tx = fx - (double)x0;
+                    double ty = fy - (double)y0;
+                    const uint8_t *p00 = g_qa_rgba + ((size_t)y0 * (size_t)g_qa_rgba_w + (size_t)x0) * 4u;
+                    const uint8_t *p10 = g_qa_rgba + ((size_t)y0 * (size_t)g_qa_rgba_w + (size_t)x1) * 4u;
+                    const uint8_t *p01 = g_qa_rgba + ((size_t)y1 * (size_t)g_qa_rgba_w + (size_t)x0) * 4u;
+                    const uint8_t *p11 = g_qa_rgba + ((size_t)y1 * (size_t)g_qa_rgba_w + (size_t)x1) * 4u;
+                    r = (uint8_t)((p00[0] * (1.0 - tx) + p10[0] * tx) * (1.0 - ty) + (p01[0] * (1.0 - tx) + p11[0] * tx) * ty + 0.5);
+                    g = (uint8_t)((p00[1] * (1.0 - tx) + p10[1] * tx) * (1.0 - ty) + (p01[1] * (1.0 - tx) + p11[1] * tx) * ty + 0.5);
+                    b = (uint8_t)((p00[2] * (1.0 - tx) + p10[2] * tx) * (1.0 - ty) + (p01[2] * (1.0 - tx) + p11[2] * tx) * ty + 0.5);
                 }
                 blend_pixel_straight(buf + ((size_t)py * (size_t)W + (size_t)px) * 4u, r, g, b, 1.0);
             }
         }
         const wchar_t *badge = g_qa_badge[0] ? g_qa_badge : L"Clean capture";
-        render_text_into_argb(buf, W, H, W / 2, H - 54, badge, 12, FW_MEDIUM, 216, 226, 244, 0.95);
-        int btn_w = (W - 24) / 6;
+        render_text_into_argb(buf, W, H, W / 2, H - (int)(54.0 * s), badge, (int)(12.0 * s), FW_MEDIUM, 216, 226, 244, 0.95);
+        double pad = 12.0 * s;
+        double btn_w = ((double)W - pad * 2.0) / 6.0;
         for (int i = 0; i < 6; ++i) {
-            double bx0 = 12.0 + i * btn_w + 2.0;
-            double bx1 = bx0 + btn_w - 4.0;
+            double bx0 = pad + i * btn_w + 2.0 * s;
+            double bx1 = bx0 + btn_w - 4.0 * s;
             bool hov = (g_qa_hovered == i);
             uint8_t fr = i == 0 ? 38 : (i == 5 ? 92 : 34);
             uint8_t fg = i == 0 ? 89 : (i == 5 ? 28 : 40);
             uint8_t fb = i == 0 ? 179 : (i == 5 ? 38 : 56);
             if (hov) { fr = (uint8_t)(fr + 28 > 255 ? 255 : fr + 28); fg = (uint8_t)(fg + 28 > 255 ? 255 : fg + 28); fb = (uint8_t)(fb + 28 > 255 ? 255 : fb + 28); }
-            draw_rounded_rect_into_argb(buf, W, H, bx0, H - 38.0, bx1, H - 12.0, 6.0, fr, fg, fb, 0.95, 255, 255, 255, hov ? 0.45 : 0.14, 1.0);
-            render_text_into_argb(buf, W, H, (int)((bx0 + bx1) * 0.5), H - 25, kRadialLabels[i], 11, FW_SEMIBOLD, 245, 248, 255, 1.0);
+            draw_rounded_rect_into_argb(buf, W, H, bx0, H - 38.0 * s, bx1, H - 12.0 * s, 6.0 * s, fr, fg, fb, 0.95, 255, 255, 255, hov ? 0.45 : 0.14, 1.0 * s);
+            render_text_into_argb(buf, W, H, (int)((bx0 + bx1) * 0.5), H - (int)(25.0 * s), kRadialLabels[i], (int)(11.0 * s), FW_SEMIBOLD, 245, 248, 255, 1.0);
         }
     }
 
@@ -487,6 +524,19 @@ static void qa_render_layered(void) {
     ReleaseDC(NULL, screen_dc);
 }
 
+static int card_hit_button(int x, int y) {
+    double s = g_qa_scale > 0.0 ? g_qa_scale : 1.0;
+    double lx = (double)x / s;
+    double ly = (double)y / s;
+    if (ly >= QA_CARD_H - 40.0 && ly <= QA_CARD_H - 8.0 && lx >= 12.0 && lx < QA_CARD_W - 12.0) {
+        int idx = (int)((lx - 12.0) * 6.0 / (QA_CARD_W - 24.0));
+        if (idx < 0) idx = 0;
+        if (idx > 5) idx = 5;
+        return idx;
+    }
+    return -1;
+}
+
 static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_MOUSEMOVE: {
@@ -503,11 +553,11 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int y = (int)(short)HIWORD(lp);
             int idx = -1;
             if (g_qa_style == 1u) {
-                idx = radial_hit_sector(x, y, QA_RADIAL_SIZE, QA_RADIAL_SIZE);
-            } else if (y >= QA_CARD_H - 40 && y <= QA_CARD_H - 8 && x >= 12 && x < QA_CARD_W - 12) {
-                idx = (x - 12) * 6 / (QA_CARD_W - 24);
-                if (idx < 0) idx = 0;
-                if (idx > 5) idx = 5;
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                idx = radial_hit_sector(x, y, rc.right - rc.left, rc.bottom - rc.top);
+            } else {
+                idx = card_hit_button(x, y);
             }
             if (idx != g_qa_hovered) {
                 g_qa_hovered = idx;
@@ -526,16 +576,18 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int x = (int)(short)LOWORD(lp);
             int y = (int)(short)HIWORD(lp);
             if (g_qa_style == 1u) {
-                int sec = radial_hit_sector(x, y, QA_RADIAL_SIZE, QA_RADIAL_SIZE);
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                int sec = radial_hit_sector(x, y, rc.right - rc.left, rc.bottom - rc.top);
                 if (sec >= 0 && sec < 6) spatter_overlay_emit(kRadialActions[sec], g_qa_active_id);
                 else spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
-            } else if (y >= QA_CARD_H - 40 && x >= 12 && x < QA_CARD_W - 12) {
-                int col = (x - 12) * 6 / (QA_CARD_W - 24);
-                if (col < 0) col = 0;
-                if (col > 5) col = 5;
-                spatter_overlay_emit(kRadialActions[col], g_qa_active_id);
             } else {
-                spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_active_id);
+                int col = card_hit_button(x, y);
+                if (col >= 0 && col < 6) {
+                    spatter_overlay_emit(kRadialActions[col], g_qa_active_id);
+                } else {
+                    spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_active_id);
+                }
             }
             return 0;
         }
@@ -562,8 +614,10 @@ static void qa_set_bitmap(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w
     free(g_qa_rgba);
     g_qa_rgba = NULL;
     g_qa_rgba_w = g_qa_rgba_h = 0;
-    if (!rgba_ptr || w == 0 || h == 0) return;
-    uint64_t needed = w * h * 4u;
+    if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) return;
+    uint64_t px = w * h;
+    if (px > (UINT64_MAX / 4u)) return;
+    uint64_t needed = px * 4u;
     if (rgba_len < needed) return;
     uint8_t *copy = (uint8_t *)malloc((size_t)needed);
     if (!copy) return;
@@ -608,11 +662,15 @@ uint64_t spatter_qa_show(
     qa_set_bitmap(rgba_ptr, rgba_len, w, h);
     qa_set_badge(badge_ptr, badge_len);
 
-    int win_w = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
-    int win_h = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_H;
-
     POINT cursor;
     GetCursorPos(&cursor);
+    g_qa_scale = spatter_win_dpi_scale_for_point(cursor);
+
+    int lw = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
+    int lh = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_H;
+    int win_w = (int)((double)lw * g_qa_scale + 0.5);
+    int win_h = (int)((double)lh * g_qa_scale + 0.5);
+
     HMONITOR hmon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi;
     ZeroMemory(&mi, sizeof(mi));
@@ -630,9 +688,9 @@ uint64_t spatter_qa_show(
         if (pos_x + win_w > mi.rcWork.right - 8) pos_x = mi.rcWork.right - win_w - 8;
         if (pos_y + win_h > mi.rcWork.bottom - 8) pos_y = mi.rcWork.bottom - win_h - 8;
     } else {
-        // Bottom-right corner of the active monitor's work area (above taskbar)
-        pos_x = mi.rcWork.right - win_w - 20;
-        pos_y = mi.rcWork.bottom - win_h - 20;
+        int margin = (int)(20.0 * g_qa_scale + 0.5);
+        pos_x = mi.rcWork.right - win_w - margin;
+        pos_y = mi.rcWork.bottom - win_h - margin;
     }
 
     if (!g_qa_hwnd) {
@@ -689,5 +747,39 @@ void spatter_qa_set_privacy(uint32_t privacy_shield) {
 
 void spatter_qa_set_style(uint32_t style) {
     g_qa_style = (style == 0u) ? 0u : 1u;
-    if (g_qa_hwnd) qa_render_layered();
+    g_qa_hovered = -1;
+    if (g_qa_hwnd) {
+        RECT cur;
+        GetWindowRect(g_qa_hwnd, &cur);
+        POINT center = { (cur.left + cur.right) / 2, (cur.top + cur.bottom) / 2 };
+        g_qa_scale = spatter_win_dpi_scale_for_point(center);
+
+        int lw = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
+        int lh = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_H;
+        int win_w = (int)((double)lw * g_qa_scale + 0.5);
+        int win_h = (int)((double)lh * g_qa_scale + 0.5);
+
+        HMONITOR hmon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi;
+        ZeroMemory(&mi, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        if (!GetMonitorInfoW(hmon, &mi)) {
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
+        }
+        int pos_x, pos_y;
+        if (g_qa_style == 1u) {
+            pos_x = center.x - win_w / 2;
+            pos_y = center.y - win_h / 2;
+            if (pos_x < mi.rcWork.left + 8) pos_x = mi.rcWork.left + 8;
+            if (pos_y < mi.rcWork.top + 8) pos_y = mi.rcWork.top + 8;
+            if (pos_x + win_w > mi.rcWork.right - 8) pos_x = mi.rcWork.right - win_w - 8;
+            if (pos_y + win_h > mi.rcWork.bottom - 8) pos_y = mi.rcWork.bottom - win_h - 8;
+        } else {
+            int margin = (int)(20.0 * g_qa_scale + 0.5);
+            pos_x = mi.rcWork.right - win_w - margin;
+            pos_y = mi.rcWork.bottom - win_h - margin;
+        }
+        SetWindowPos(g_qa_hwnd, NULL, pos_x, pos_y, win_w, win_h, SWP_NOZORDER | SWP_NOACTIVATE);
+        qa_render_layered();
+    }
 }

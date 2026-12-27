@@ -30,31 +30,38 @@ pub const WIN_VK_O: u32 = 0x4Fu32
 pub const WIN_VK_C: u32 = 0x43u32
 pub const WIN_VK_P: u32 = 0x50u32
 
-pub fn is_windows_env() -> bool needs { std.sys.Env } {
-    if std.sys.Env.var("OS") is .Some(os_name) {
-        if os_name == "Windows_NT" { return true }
-    }
-    std.sys.Env.var("HOME") is .None && std.sys.Env.var("USERPROFILE") is .Some(_)
+pub fn is_windows_env() -> bool {
+    std.os.target() is .Windows
 }
 
-pub fn mod_key_label() -> str needs { std.sys.Env } {
+pub fn mod_key_label() -> str {
     if is_windows_env() { "Ctrl" } else { "Cmd" }
 }
 
-pub fn alt_key_label() -> str needs { std.sys.Env } {
+pub fn alt_key_label() -> str {
     if is_windows_env() { "Alt" } else { "Opt" }
 }
 
-priv fn hk_code(mac_code: u32, win_vk: u32) -> u32 needs { std.sys.Env } {
+priv fn hk_code(mac_code: u32, win_vk: u32) -> u32 {
     if is_windows_env() { win_vk } else { mac_code }
 }
 
 priv fn user_home_dir() -> Option<str> needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        if std.sys.Env.var("USERPROFILE") is .Some(up) { return .Some(up) }
+    }
     if std.sys.Env.var("HOME") is .Some(h) { return .Some(h) }
     std.sys.Env.var("USERPROFILE")
 }
 
 priv fn settings_paths() -> Option<(str, str, str)> needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        if std.sys.Env.var("APPDATA") is .Some(appdata) {
+            let cfg_dir = "${appdata}/SpatterShot"
+            let cfg_file = "${cfg_dir}/settings.json"
+            return .Some((appdata, cfg_dir, cfg_file))
+        }
+    }
     if std.sys.Env.var("HOME") is .Some(home) {
         let cfg_root = "${home}/.config"
         let cfg_dir = "${cfg_root}/spattershot"
@@ -68,6 +75,11 @@ priv fn settings_paths() -> Option<(str, str, str)> needs { std.sys.Env } {
 }
 
 priv fn cache_root_dir() -> Option<(str, str)> needs { std.sys.Env } {
+    if std.os.target() is .Windows {
+        if std.sys.Env.var("LOCALAPPDATA") is .Some(local_app) {
+            return .Some((local_app, "${local_app}/SpatterShot"))
+        }
+    }
     if std.sys.Env.var("HOME") is .Some(home) {
         let c0 = "${home}/.cache"
         return .Some((c0, "${c0}/spattershot"))
@@ -197,10 +209,15 @@ priv fn exec_screencapture_to_temp(
     loaded
 }
 
-/// Runs native screen capture (Win32 region picker + BitBlt on Windows; macOS screencapture CLI on macOS).
+/// Runs native screen capture (Win32 region/window picker + BitBlt on Windows; macOS screencapture CLI on macOS).
 pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     if std.os.target() is .Windows {
-        if spattershot.macos.select_screen_rect() is .Some(cr) {
+        let picked = if window_mode {
+            spattershot.macos.select_window_rect()
+        } else {
+            spattershot.macos.select_screen_rect()
+        }
+        if picked is .Some(cr) {
             if spattershot.macos.capture_rect_rgba(cr.x, cr.y, cr.w, cr.h) is .Some(dec) {
                 return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
             }
@@ -580,31 +597,93 @@ priv fn win_vk_for_custom(key_ch: u32) -> Option<u32> {
     .None
 }
 
+priv fn normalize_hk_for_os(hk: spattershot.core.CustomHotkey, win: bool) -> spattershot.core.CustomHotkey {
+    if win {
+        spattershot.core.CustomHotkey { ctrl: hk.ctrl || hk.meta, meta: false, ..hk }
+    } else {
+        hk
+    }
+}
+
+priv fn preset_label_for_os(raw_lbl: str, win: bool) -> str {
+    if !win { return raw_lbl }
+    if raw_lbl == "Cmd+Opt+Shift+4" { return "Ctrl+Alt+Shift+4" }
+    if raw_lbl == "Cmd+Shift+2" { return "Ctrl+Shift+2" }
+    if raw_lbl == "Cmd+Opt+Shift+3" { return "Ctrl+Alt+Shift+3" }
+    if raw_lbl == "Cmd+Shift+F" { return "Ctrl+Shift+F" }
+    if raw_lbl == "Cmd+Opt+Shift+R" { return "Ctrl+Alt+Shift+R" }
+    if raw_lbl == "Cmd+Opt+Shift+L" { return "Ctrl+Alt+Shift+L" }
+    if raw_lbl == "Cmd+Opt+Shift+O" { return "Ctrl+Alt+Shift+O" }
+    if raw_lbl == "Cmd+Shift+O" { return "Ctrl+Shift+O" }
+    if raw_lbl == "Cmd+Opt+Shift+C" { return "Ctrl+Alt+Shift+C" }
+    if raw_lbl == "Cmd+Shift+C" { return "Ctrl+Shift+C" }
+    if raw_lbl == "Cmd+Opt+Shift+P" { return "Ctrl+Alt+Shift+P" }
+    if raw_lbl == "Cmd+Shift+P" { return "Ctrl+Shift+P" }
+    raw_lbl
+}
+
+pub fn slot_has_conflict(slot_id: u32, set: spattershot.core.AppSettings) -> bool {
+    if spattershot.core.CustomHotkey.parse(effective_hotkey_label(slot_id, set)) is .Some(parsed) {
+        return check_custom_hotkey_conflict(slot_id, parsed, set) is .Some(_)
+    }
+    false
+}
+
 pub fn check_custom_hotkey_conflict(
     slot_id: u32,
     hk: spattershot.core.CustomHotkey,
     set: spattershot.core.AppSettings,
 ) -> Option<str> {
+    let win = is_windows_env()
+    let target = normalize_hk_for_os(hk, win)
     if slot_id != HOTKEY_CAPTURE_AREA {
-        if set.custom_hotkey_area is .Some(o) && o == hk { return .Some("Area") }
+        if set.custom_hotkey_area is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Area") }
+        if set.custom_hotkey_area is .None {
+            let p_str = preset_label_for_os(set.hotkey_preset.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Area") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_FULLSCREEN {
-        if set.custom_hotkey_fullscreen is .Some(o) && o == hk { return .Some("Fullscreen") }
+        if set.custom_hotkey_fullscreen is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Fullscreen") }
+        if set.custom_hotkey_fullscreen is .None {
+            let p_str = preset_label_for_os(set.hotkey_fullscreen.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Fullscreen") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_PREV {
-        if set.custom_hotkey_prev_area is .Some(o) && o == hk { return .Some("Prev Area") }
+        if set.custom_hotkey_prev_area is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Prev Area") }
+        if set.custom_hotkey_prev_area is .None {
+            let p_str = preset_label_for_os(set.hotkey_prev_area.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Prev Area") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_SCROLL {
-        if set.custom_hotkey_scrolling is .Some(o) && o == hk { return .Some("Scroll Cap") }
+        if set.custom_hotkey_scrolling is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Scroll Cap") }
+        if set.custom_hotkey_scrolling is .None {
+            let p_str = preset_label_for_os(set.hotkey_scrolling.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Scroll Cap") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_OCR {
-        if set.custom_hotkey_ocr is .Some(o) && o == hk { return .Some("Capture OCR") }
+        if set.custom_hotkey_ocr is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture OCR") }
+        if set.custom_hotkey_ocr is .None {
+            let p_str = preset_label_for_os(set.hotkey_ocr.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture OCR") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_COPY {
-        if set.custom_hotkey_copy_redacted is .Some(o) && o == hk { return .Some("Capture Copy") }
+        if set.custom_hotkey_copy_redacted is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture Copy") }
+        if set.custom_hotkey_copy_redacted is .None {
+            let p_str = preset_label_for_os(set.hotkey_copy_redacted.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture Copy") }
+        }
     }
     if slot_id != HOTKEY_CAPTURE_PIN {
-        if set.custom_hotkey_pin is .Some(o) && o == hk { return .Some("Capture Pin") }
+        if set.custom_hotkey_pin is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture Pin") }
+        if set.custom_hotkey_pin is .None {
+            let p_str = preset_label_for_os(set.hotkey_pin.label(), win)
+            if spattershot.core.CustomHotkey.parse(p_str) is .Some(o) && normalize_hk_for_os(o, win) == target { return .Some("Capture Pin") }
+        }
     }
     .None
 }
@@ -613,7 +692,7 @@ pub fn register_custom_hotkey(
     mut sh: ui.Window,
     hotkey_id: u32,
     hk: spattershot.core.CustomHotkey,
-) -> bool needs { ui.WindowHost, std.sys.Env } {
+) -> bool needs { ui.WindowHost } {
     let _ = sh.unregister_hotkey(hotkey_id)
     if !hk.enabled { return true }
     let win = is_windows_env()
@@ -627,36 +706,36 @@ pub fn register_custom_hotkey(
     sh.register_hotkey(hotkey_id, code, mods)
 }
 
-pub fn effective_hotkey_label(slot: u32, set: spattershot.core.AppSettings) -> str needs { std.sys.Env } {
+pub fn effective_hotkey_label(slot: u32, set: spattershot.core.AppSettings) -> str {
     let win = is_windows_env()
     match slot {
         HOTKEY_CAPTURE_AREA => match set.custom_hotkey_area {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_preset.label()
+            .None => preset_label_for_os(set.hotkey_preset.label(), win)
         }
         HOTKEY_CAPTURE_FULLSCREEN => match set.custom_hotkey_fullscreen {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_fullscreen.label()
+            .None => preset_label_for_os(set.hotkey_fullscreen.label(), win)
         }
         HOTKEY_CAPTURE_PREV => match set.custom_hotkey_prev_area {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_prev_area.label()
+            .None => preset_label_for_os(set.hotkey_prev_area.label(), win)
         }
         HOTKEY_CAPTURE_SCROLL => match set.custom_hotkey_scrolling {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_scrolling.label()
+            .None => preset_label_for_os(set.hotkey_scrolling.label(), win)
         }
         HOTKEY_CAPTURE_OCR => match set.custom_hotkey_ocr {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_ocr.label()
+            .None => preset_label_for_os(set.hotkey_ocr.label(), win)
         }
         HOTKEY_CAPTURE_COPY => match set.custom_hotkey_copy_redacted {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_copy_redacted.label()
+            .None => preset_label_for_os(set.hotkey_copy_redacted.label(), win)
         }
         HOTKEY_CAPTURE_PIN => match set.custom_hotkey_pin {
             .Some(hk) => hk.label(win)
-            .None => set.hotkey_pin.label()
+            .None => preset_label_for_os(set.hotkey_pin.label(), win)
         }
         _ => "Disabled"
     }
@@ -833,7 +912,10 @@ pub fn save_resume_session(
     } else {
         let _ = try std.sys.Fs.remove(img_path)
     }
-    let .Some(json_str) = encode_session_json(snap) else { return false }
+    let .Some(json_str) = encode_session_json(snap) else {
+        let _ = try std.sys.Fs.remove(img_path)
+        return false
+    }
     let bytes: Vec<u8> = Vec.with_capacity_u8(json_str.len())
     for i in 0..json_str.len() {
         bytes.push(json_str.byte(i))
@@ -843,10 +925,18 @@ pub fn save_resume_session(
         .Ok(_) => {
             match try std.sys.Fs.rename(tmp_meta, meta_path) {
                 .Ok(_) => true
-                .Err(_) => false
+                .Err(_) => {
+                    let _ = try std.sys.Fs.remove(tmp_meta)
+                    let _ = try std.sys.Fs.remove(img_path)
+                    false
+                }
             }
         }
-        .Err(_) => false
+        .Err(_) => {
+            let _ = try std.sys.Fs.remove(tmp_meta)
+            let _ = try std.sys.Fs.remove(img_path)
+            false
+        }
     }
 }
 

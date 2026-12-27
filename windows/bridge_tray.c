@@ -62,6 +62,7 @@ static void show_tray_context_menu(HWND hwnd) {
     GetCursorPos(&pt);
     SetForegroundWindow(hwnd);
     UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, NULL);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
     if (cmd != 0) {
         tray_push((int32_t)cmd);
@@ -70,8 +71,37 @@ static void show_tray_context_menu(HWND hwnd) {
 
 static UINT g_wm_taskbar_created = 0;
 static HICON g_tray_icon = NULL;
+static HICON g_app_icon_big = NULL;
+static HICON g_app_icon_small = NULL;
+static bool g_main_icon_applied = false;
 
-static HICON create_spatter_tray_icon(void) {
+static bool resolve_app_icon_path(wchar_t *out_path, size_t out_cap) {
+    wchar_t exe_dir[4096];
+    DWORD n = GetModuleFileNameW(NULL, exe_dir, ARRAYSIZE(exe_dir));
+    if (n == 0 || n >= ARRAYSIZE(exe_dir)) return false;
+    wchar_t *last_sep = wcsrchr(exe_dir, L'\\');
+    if (!last_sep) last_sep = wcsrchr(exe_dir, L'/');
+    if (!last_sep) return false;
+    *last_sep = L'\0';
+
+    const wchar_t *rels[4] = {
+        L"assets\\AppIcon.ico",
+        L"AppIcon.ico",
+        L"..\\assets\\AppIcon.ico",
+        L"..\\..\\assets\\AppIcon.ico",
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (_snwprintf_s(out_path, out_cap, _TRUNCATE, L"%s\\%s", exe_dir, rels[i]) > 0) {
+            DWORD attrs = GetFileAttributesW(out_path);
+            if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static HICON create_spatter_fallback_icon(void) {
     const int S = 32;
     BITMAPINFO bmi;
     ZeroMemory(&bmi, sizeof(bmi));
@@ -101,12 +131,11 @@ static HICON create_spatter_tray_icon(void) {
             double dist = dx * dx + dy * dy;
             uint8_t *p = px + ((size_t)y * (size_t)S + (size_t)x) * 4u;
             if (dist <= 13.0 * 13.0) {
-                // Dark slate squircle/circle with crimson droplet accent
                 bool dot = (dx * dx + (dy - 1.0) * (dy - 1.0)) <= 5.5 * 5.5;
                 if (dot) {
-                    p[0] = 68; p[1] = 68; p[2] = 239; p[3] = 255; // BGRA crimson
+                    p[0] = 68; p[1] = 68; p[2] = 239; p[3] = 255;
                 } else {
-                    p[0] = 36; p[1] = 24; p[2] = 20; p[3] = 255;  // BGRA dark slate
+                    p[0] = 36; p[1] = 24; p[2] = 20; p[3] = 255;
                 }
             } else if (dist <= 14.5 * 14.5) {
                 p[0] = 100; p[1] = 100; p[2] = 239; p[3] = 220;
@@ -125,6 +154,77 @@ static HICON create_spatter_tray_icon(void) {
     DeleteObject(color_bmp);
     DeleteObject(mask_bmp);
     return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
+}
+
+static void ensure_app_icons_loaded(void) {
+    if (g_tray_icon && g_app_icon_big && g_app_icon_small) return;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    int cx_sm = GetSystemMetrics(SM_CXSMICON);
+    int cy_sm = GetSystemMetrics(SM_CYSMICON);
+    int cx_lg = GetSystemMetrics(SM_CXICON);
+    int cy_lg = GetSystemMetrics(SM_CYICON);
+
+    // 1. Prefer embedded Win32 icon resource #1 (written by Set-PeIconResource / spattershot.rc)
+    if (!g_app_icon_big) {
+        g_app_icon_big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, cx_lg, cy_lg, LR_DEFAULTCOLOR);
+    }
+    if (!g_app_icon_small) {
+        g_app_icon_small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, cx_sm, cy_sm, LR_DEFAULTCOLOR);
+    }
+
+    // 2. Otherwise load from assets\AppIcon.ico next to the executable
+    if (!g_app_icon_big || !g_app_icon_small) {
+        wchar_t ico_path[4096];
+        if (resolve_app_icon_path(ico_path, ARRAYSIZE(ico_path))) {
+            if (!g_app_icon_big) {
+                g_app_icon_big = (HICON)LoadImageW(NULL, ico_path, IMAGE_ICON, cx_lg, cy_lg, LR_LOADFROMFILE);
+            }
+            if (!g_app_icon_small) {
+                g_app_icon_small = (HICON)LoadImageW(NULL, ico_path, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE);
+            }
+        }
+    }
+
+    // 3. Final procedural fallback (never blank or generic Windows app icon)
+    if (!g_app_icon_small) g_app_icon_small = create_spatter_fallback_icon();
+    if (!g_app_icon_big) g_app_icon_big = CopyIcon(g_app_icon_small);
+    if (!g_tray_icon) g_tray_icon = CopyIcon(g_app_icon_small);
+}
+
+typedef struct {
+    DWORD pid;
+    bool applied_any;
+} IconEnumCtx;
+
+static BOOL CALLBACK apply_icon_enum_proc(HWND hwnd, LPARAM lp) {
+    IconEnumCtx *ctx = (IconEnumCtx *)lp;
+    DWORD wpid = 0;
+    GetWindowThreadProcessId(hwnd, &wpid);
+    if (wpid != ctx->pid) return TRUE;
+    if (hwnd == g_tray_hwnd) return TRUE;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW) return TRUE;
+    wchar_t title[64];
+    title[0] = L'\0';
+    GetWindowTextW(hwnd, title, ARRAYSIZE(title));
+    if (title[0] != L'\0') {
+        if (g_app_icon_big) SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)g_app_icon_big);
+        if (g_app_icon_small) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)g_app_icon_small);
+        ctx->applied_any = true;
+    }
+    return TRUE;
+}
+
+static void try_apply_main_window_icon(void) {
+    if (g_main_icon_applied) return;
+    ensure_app_icons_loaded();
+    IconEnumCtx ctx;
+    ctx.pid = GetCurrentProcessId();
+    ctx.applied_any = false;
+    EnumWindows(apply_icon_enum_proc, (LPARAM)&ctx);
+    if (ctx.applied_any) {
+        g_main_icon_applied = true;
+    }
 }
 
 static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -147,8 +247,11 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+static void hide_console_if_needed(void);
+
 int32_t spatter_tray_init(void) {
-    if (g_tray_hwnd) return 1;
+    hide_console_if_needed();
+    if (g_tray_hwnd) return -1;
     g_wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
 
     WNDCLASSW wc;
@@ -165,7 +268,7 @@ int32_t spatter_tray_init(void) {
     );
     if (!hwnd) return -1;
 
-    g_tray_icon = create_spatter_tray_icon();
+    ensure_app_icons_loaded();
 
     ZeroMemory(&g_nid, sizeof(g_nid));
     g_nid.cbSize = sizeof(g_nid);
@@ -178,10 +281,15 @@ int32_t spatter_tray_init(void) {
 
     g_tray_hwnd = hwnd;
     g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
-    return g_tray_added ? 1 : -1;
+    try_apply_main_window_icon();
+    // Return -1 so main.blood never calls watch_fd(1, ...) on stdout; tray_poll() runs every tick.
+    return -1;
 }
 
 int32_t spatter_tray_poll_fd(void) {
+    if (!g_main_icon_applied) {
+        try_apply_main_window_icon();
+    }
     if (g_tray_hwnd) {
         MSG msg;
         while (PeekMessageW(&msg, g_tray_hwnd, 0, 0, PM_REMOVE)) {
@@ -212,6 +320,15 @@ void spatter_tray_destroy(void) {
         DestroyIcon(g_tray_icon);
         g_tray_icon = NULL;
     }
+    if (g_app_icon_small) {
+        DestroyIcon(g_app_icon_small);
+        g_app_icon_small = NULL;
+    }
+    if (g_app_icon_big) {
+        DestroyIcon(g_app_icon_big);
+        g_app_icon_big = NULL;
+    }
+    g_main_icon_applied = false;
 }
 
 static void mark_clipboard_transient(void) {
@@ -228,105 +345,189 @@ static void mark_clipboard_transient(void) {
         if (val) {
             *val = 0;
             GlobalUnlock(hg);
-            SetClipboardData(fmts[i], hg);
+            if (!SetClipboardData(fmts[i], hg)) {
+                GlobalFree(hg);
+            }
         } else {
             GlobalFree(hg);
         }
     }
 }
 
-static void try_write_cf_dib_from_png(const uint8_t *png_ptr, uint64_t png_len) {
-    if (!png_ptr || png_len == 0) return;
-    if (spatter_decode_begin(png_ptr, png_len) == 0) {
-        spatter_decode_free();
-        return;
+static HGLOBAL build_cf_dibv5_from_rgba(const uint8_t *rgba, uint64_t w, uint64_t h) {
+    if (!rgba || w == 0 || h == 0 || w > 16384u || h > 16384u) return NULL;
+    uint64_t px_bytes = w * h * 4u;
+    if (px_bytes > 0x3FFFFFFFull) return NULL;
+    SIZE_T hdr_sz = sizeof(BITMAPV5HEADER);
+    SIZE_T px_sz = (SIZE_T)px_bytes;
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, hdr_sz + px_sz);
+    if (!hg) return NULL;
+    uint8_t *dst = (uint8_t *)GlobalLock(hg);
+    if (!dst) {
+        GlobalFree(hg);
+        return NULL;
     }
-    uint64_t w = spatter_decode_w();
-    uint64_t h = spatter_decode_h();
-    if (w == 0 || h == 0 || w > 16384u || h > 16384u) {
-        spatter_decode_free();
-        return;
-    }
-    uint64_t rgba_len = w * h * 4u;
-    uint8_t *rgba = (uint8_t *)malloc((size_t)rgba_len);
-    if (!rgba) {
-        spatter_decode_free();
-        return;
-    }
-    if (spatter_decode_copy(rgba, rgba_len) == rgba_len) {
-        SIZE_T dib_bytes = sizeof(BITMAPINFOHEADER) + (SIZE_T)(w * h * 4u);
-        HGLOBAL h_dib = GlobalAlloc(GMEM_MOVEABLE, dib_bytes);
-        if (h_dib) {
-            uint8_t *dst = (uint8_t *)GlobalLock(h_dib);
-            if (dst) {
-                BITMAPINFOHEADER bih;
-                ZeroMemory(&bih, sizeof(bih));
-                bih.biSize = sizeof(BITMAPINFOHEADER);
-                bih.biWidth = (LONG)w;
-                bih.biHeight = (LONG)h; // bottom-up for maximum CF_DIB compatibility
-                bih.biPlanes = 1;
-                bih.biBitCount = 32;
-                bih.biCompression = BI_RGB;
-                memcpy(dst, &bih, sizeof(bih));
+    BITMAPV5HEADER b5;
+    ZeroMemory(&b5, sizeof(b5));
+    b5.bV5Size = (DWORD)sizeof(BITMAPV5HEADER);
+    b5.bV5Width = (LONG)w;
+    b5.bV5Height = (LONG)h; // bottom-up for broadest Office/WPF/Electron compatibility
+    b5.bV5Planes = 1;
+    b5.bV5BitCount = 32;
+    b5.bV5Compression = BI_BITFIELDS;
+    b5.bV5SizeImage = (DWORD)px_sz;
+    b5.bV5RedMask   = 0x00FF0000u;
+    b5.bV5GreenMask = 0x0000FF00u;
+    b5.bV5BlueMask  = 0x000000FFu;
+    b5.bV5AlphaMask = 0xFF000000u;
+    b5.bV5CSType = LCS_sRGB;
+    b5.bV5Intent = LCS_GM_IMAGES;
+    memcpy(dst, &b5, hdr_sz);
 
-                uint8_t *px = dst + sizeof(bih);
-                for (uint64_t y = 0; y < h; ++y) {
-                    const uint8_t *src_row = rgba + ((h - 1u - y) * w * 4u);
-                    uint8_t *dst_row = px + (y * w * 4u);
-                    for (uint64_t x = 0; x < w; ++x) {
-                        dst_row[x * 4u + 0] = src_row[x * 4u + 2]; // B
-                        dst_row[x * 4u + 1] = src_row[x * 4u + 1]; // G
-                        dst_row[x * 4u + 2] = src_row[x * 4u + 0]; // R
-                        dst_row[x * 4u + 3] = src_row[x * 4u + 3]; // A
-                    }
-                }
-                GlobalUnlock(h_dib);
-                if (!SetClipboardData(CF_DIB, h_dib)) {
-                    GlobalFree(h_dib);
-                }
-            } else {
-                GlobalFree(h_dib);
-            }
+    uint8_t *px = dst + hdr_sz;
+    for (uint64_t y = 0; y < h; ++y) {
+        const uint8_t *src_row = rgba + ((h - 1u - y) * w * 4u);
+        uint8_t *dst_row = px + (y * w * 4u);
+        for (uint64_t x = 0; x < w; ++x) {
+            uint32_t r = src_row[x * 4u + 0];
+            uint32_t g = src_row[x * 4u + 1];
+            uint32_t b = src_row[x * 4u + 2];
+            uint32_t a = src_row[x * 4u + 3];
+            // Premultiplied BGRA
+            dst_row[x * 4u + 0] = (uint8_t)((b * a + 127u) / 255u);
+            dst_row[x * 4u + 1] = (uint8_t)((g * a + 127u) / 255u);
+            dst_row[x * 4u + 2] = (uint8_t)((r * a + 127u) / 255u);
+            dst_row[x * 4u + 3] = (uint8_t)a;
         }
     }
-    free(rgba);
-    spatter_decode_free();
+    GlobalUnlock(hg);
+    return hg;
+}
+
+static HGLOBAL build_cf_dib24_from_rgba(const uint8_t *rgba, uint64_t w, uint64_t h) {
+    if (!rgba || w == 0 || h == 0 || w > 16384u || h > 16384u) return NULL;
+    uint64_t row_bytes64 = (w * 3u + 3u) & ~3ull;
+    uint64_t px_bytes = row_bytes64 * h;
+    if (px_bytes > 0x3FFFFFFFull) return NULL;
+    SIZE_T row_bytes = (SIZE_T)row_bytes64;
+    SIZE_T hdr_sz = sizeof(BITMAPINFOHEADER);
+    SIZE_T px_sz = (SIZE_T)px_bytes;
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, hdr_sz + px_sz);
+    if (!hg) return NULL;
+    uint8_t *dst = (uint8_t *)GlobalLock(hg);
+    if (!dst) {
+        GlobalFree(hg);
+        return NULL;
+    }
+    BITMAPINFOHEADER bih;
+    ZeroMemory(&bih, sizeof(bih));
+    bih.biSize = (DWORD)sizeof(BITMAPINFOHEADER);
+    bih.biWidth = (LONG)w;
+    bih.biHeight = (LONG)h; // bottom-up 24-bit BI_RGB for universal app compatibility
+    bih.biPlanes = 1;
+    bih.biBitCount = 24;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = (DWORD)px_sz;
+    memcpy(dst, &bih, hdr_sz);
+
+    uint8_t *px = dst + hdr_sz;
+    memset(px, 0, px_sz);
+    for (uint64_t y = 0; y < h; ++y) {
+        const uint8_t *src_row = rgba + ((h - 1u - y) * w * 4u);
+        uint8_t *dst_row = px + (y * row_bytes);
+        for (uint64_t x = 0; x < w; ++x) {
+            uint32_t r = src_row[x * 4u + 0];
+            uint32_t g = src_row[x * 4u + 1];
+            uint32_t b = src_row[x * 4u + 2];
+            uint32_t a = src_row[x * 4u + 3];
+            // Alpha-composite over white for 24-bit opaque DIB
+            if (a < 255u) {
+                r = (r * a + 255u * (255u - a) + 127u) / 255u;
+                g = (g * a + 255u * (255u - a) + 127u) / 255u;
+                b = (b * a + 255u * (255u - a) + 127u) / 255u;
+            }
+            dst_row[x * 3u + 0] = (uint8_t)b;
+            dst_row[x * 3u + 1] = (uint8_t)g;
+            dst_row[x * 3u + 2] = (uint8_t)r;
+        }
+    }
+    GlobalUnlock(hg);
+    return hg;
+}
+
+static bool open_clipboard_with_retry(void) {
+    HWND owner = g_tray_hwnd ? g_tray_hwnd : GetActiveWindow();
+    if (!owner) return false;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (OpenClipboard(owner)) return true;
+        Sleep(15);
+    }
+    return false;
 }
 
 uint64_t spatter_clipboard_write_png_ex(const uint8_t *png_ptr, uint64_t png_len, uint32_t transient) {
     if (!png_ptr || png_len == 0) return 0;
+
+    // Decode RGBA and prepare all clipboard buffers BEFORE opening the clipboard.
+    HGLOBAL h_png = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)png_len);
+    if (!h_png) return 0;
+    void *png_dst = GlobalLock(h_png);
+    if (!png_dst) {
+        GlobalFree(h_png);
+        return 0;
+    }
+    memcpy(png_dst, png_ptr, (size_t)png_len);
+    GlobalUnlock(h_png);
+
+    HGLOBAL h_dibv5 = NULL;
+    HGLOBAL h_dib24 = NULL;
+    uint8_t *rgba = NULL;
+    uint64_t dw = 0, dh = 0;
+    uint64_t rgba_len = spatter_win_decode_png_local(png_ptr, png_len, &rgba, &dw, &dh);
+    if (rgba_len > 0 && rgba && dw > 0 && dh > 0 && dw <= 16384u && dh <= 16384u) {
+        h_dibv5 = build_cf_dibv5_from_rgba(rgba, dw, dh);
+        h_dib24 = build_cf_dib24_from_rgba(rgba, dw, dh);
+    }
+    free(rgba);
+
     UINT fmt_png = RegisterClipboardFormatW(L"PNG");
-    if (!fmt_png) return 0;
-    if (!OpenClipboard(NULL)) return 0;
+    if (!open_clipboard_with_retry()) {
+        GlobalFree(h_png);
+        if (h_dibv5) GlobalFree(h_dibv5);
+        if (h_dib24) GlobalFree(h_dib24);
+        return 0;
+    }
     EmptyClipboard();
 
-    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)png_len);
-    if (!hg) {
-        CloseClipboard();
-        return 0;
+    bool wrote_any = false;
+    if (fmt_png) {
+        if (SetClipboardData(fmt_png, h_png)) {
+            wrote_any = true;
+            h_png = NULL;
+        }
     }
-    void *dst = GlobalLock(hg);
-    if (!dst) {
-        GlobalFree(hg);
-        CloseClipboard();
-        return 0;
+    if (h_dibv5) {
+        if (SetClipboardData(CF_DIBV5, h_dibv5)) {
+            wrote_any = true;
+            h_dibv5 = NULL;
+        }
     }
-    memcpy(dst, png_ptr, (size_t)png_len);
-    GlobalUnlock(hg);
+    if (h_dib24) {
+        if (SetClipboardData(CF_DIB, h_dib24)) {
+            wrote_any = true;
+            h_dib24 = NULL;
+        }
+    }
 
-    HANDLE ok = SetClipboardData(fmt_png, hg);
-    if (!ok) {
-        GlobalFree(hg);
-        CloseClipboard();
-        return 0;
-    }
-    // Also provide CF_DIB for apps that do not read the registered "PNG" format.
-    try_write_cf_dib_from_png(png_ptr, png_len);
-    if (transient) {
+    if (transient && wrote_any) {
         mark_clipboard_transient();
     }
     CloseClipboard();
-    return 1u;
+
+    if (h_png) GlobalFree(h_png);
+    if (h_dibv5) GlobalFree(h_dibv5);
+    if (h_dib24) GlobalFree(h_dib24);
+    return wrote_any ? 1u : 0u;
 }
 
 uint64_t spatter_clipboard_write_png(const uint8_t *png_ptr, uint64_t png_len) {
@@ -339,7 +540,7 @@ uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_
     if (!wtext) return 0;
     size_t bytes = (wcslen(wtext) + 1) * sizeof(wchar_t);
 
-    if (!OpenClipboard(NULL)) {
+    if (!open_clipboard_with_retry()) {
         free(wtext);
         return 0;
     }
@@ -373,31 +574,145 @@ uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_
     return 1u;
 }
 
+static uint64_t dib_to_rgba_alloc(const uint8_t *dib, SIZE_T sz, uint8_t **out_rgba, uint64_t *out_w, uint64_t *out_h) {
+    if (!dib || sz < sizeof(BITMAPINFOHEADER) || !out_rgba || !out_w || !out_h) return 0;
+    *out_rgba = NULL;
+    *out_w = *out_h = 0;
+
+    const BITMAPINFOHEADER *bih = (const BITMAPINFOHEADER *)dib;
+    if (bih->biSize < sizeof(BITMAPINFOHEADER) || bih->biSize > sz) return 0;
+    if (bih->biWidth <= 0 || bih->biHeight == 0) return 0;
+    bool top_down = bih->biHeight < 0;
+    uint64_t w = (uint64_t)bih->biWidth;
+    int64_t raw_h = (int64_t)bih->biHeight;
+    uint64_t h = (uint64_t)(raw_h < 0 ? -raw_h : raw_h);
+    if (w == 0 || h == 0 || w > 16384u || h > 16384u) return 0;
+    uint16_t bpp = bih->biBitCount;
+    if (bpp != 24u && bpp != 32u) return 0;
+
+    // Account for optional BI_BITFIELDS 3-DWORD color masks after BITMAPINFOHEADER (v1).
+    SIZE_T hdr_off = (SIZE_T)bih->biSize;
+    if (bih->biCompression == BI_BITFIELDS && bih->biSize == sizeof(BITMAPINFOHEADER)) {
+        if (hdr_off + 12u > sz) return 0;
+        hdr_off += 12u;
+    }
+    if (bih->biClrUsed > 0 && bpp <= 8u) return 0;
+
+    uint64_t src_row_bytes = ((w * (uint64_t)bpp + 31u) / 32u) * 4u;
+    uint64_t src_total = src_row_bytes * h;
+    if (hdr_off + src_total > sz) return 0;
+
+    const uint8_t *src = dib + hdr_off;
+    uint64_t out_bytes = w * h * 4u;
+    uint8_t *rgba = (uint8_t *)malloc((size_t)out_bytes);
+    if (!rgba) return 0;
+
+    bool has_alpha_mask = false;
+    if (bpp == 32u && bih->biSize >= sizeof(BITMAPV4HEADER)) {
+        const BITMAPV4HEADER *b4 = (const BITMAPV4HEADER *)dib;
+        has_alpha_mask = (b4->bV4AlphaMask == 0xFF000000u);
+    }
+
+    for (uint64_t y = 0; y < h; ++y) {
+        uint64_t sy = top_down ? y : (h - 1u - y);
+        const uint8_t *srow = src + sy * src_row_bytes;
+        uint8_t *drow = rgba + y * w * 4u;
+        for (uint64_t x = 0; x < w; ++x) {
+            if (bpp == 32u) {
+                uint8_t b = srow[x * 4u + 0];
+                uint8_t g = srow[x * 4u + 1];
+                uint8_t r = srow[x * 4u + 2];
+                uint8_t a = has_alpha_mask ? srow[x * 4u + 3] : 255u;
+                drow[x * 4u + 0] = r;
+                drow[x * 4u + 1] = g;
+                drow[x * 4u + 2] = b;
+                drow[x * 4u + 3] = a;
+            } else {
+                uint8_t b = srow[x * 3u + 0];
+                uint8_t g = srow[x * 3u + 1];
+                uint8_t r = srow[x * 3u + 2];
+                drow[x * 4u + 0] = r;
+                drow[x * 4u + 1] = g;
+                drow[x * 4u + 2] = b;
+                drow[x * 4u + 3] = 255u;
+            }
+        }
+    }
+
+    *out_rgba = rgba;
+    *out_w = w;
+    *out_h = h;
+    return out_bytes;
+}
+
 uint64_t spatter_clipboard_read_png_len(void) {
     spatter_clipboard_free();
     UINT fmt_png = RegisterClipboardFormatW(L"PNG");
-    if (!fmt_png || !IsClipboardFormatAvailable(fmt_png)) return 0;
-    if (!OpenClipboard(NULL)) return 0;
+    bool has_png = (fmt_png != 0) && IsClipboardFormatAvailable(fmt_png);
+    bool has_dibv5 = IsClipboardFormatAvailable(CF_DIBV5);
+    bool has_dib = IsClipboardFormatAvailable(CF_DIB);
+    if (!has_png && !has_dibv5 && !has_dib) return 0;
+    if (!open_clipboard_with_retry()) return 0;
 
-    HANDLE h = GetClipboardData(fmt_png);
     uint64_t len = 0;
-    if (h) {
-        SIZE_T sz = GlobalSize(h);
-        const void *src = GlobalLock(h);
-        if (src && sz > 0) {
-            uint8_t *buf = (uint8_t *)malloc((size_t)sz);
-            if (buf) {
-                memcpy(buf, src, (size_t)sz);
-                AcquireSRWLockExclusive(&g_win_buf_lock);
-                g_clip_buf = buf;
-                g_clip_len = (uint64_t)sz;
-                ReleaseSRWLockExclusive(&g_win_buf_lock);
-                len = (uint64_t)sz;
+    if (has_png) {
+        HANDLE h = GetClipboardData(fmt_png);
+        if (h) {
+            SIZE_T sz = GlobalSize(h);
+            const void *src = GlobalLock(h);
+            if (src && sz > 0) {
+                uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+                if (buf) {
+                    memcpy(buf, src, (size_t)sz);
+                    AcquireSRWLockExclusive(&g_win_buf_lock);
+                    g_clip_buf = buf;
+                    g_clip_len = (uint64_t)sz;
+                    ReleaseSRWLockExclusive(&g_win_buf_lock);
+                    len = (uint64_t)sz;
+                }
             }
+            if (src) GlobalUnlock(h);
         }
-        if (src) GlobalUnlock(h);
+    }
+
+    // Copy DIB bytes out BEFORE closing clipboard, then encode to PNG outside the clipboard lock.
+    uint8_t *dib_copy = NULL;
+    SIZE_T dib_sz = 0;
+    if (len == 0 && (has_dibv5 || has_dib)) {
+        UINT dib_fmt = has_dibv5 ? CF_DIBV5 : CF_DIB;
+        HANDLE h = GetClipboardData(dib_fmt);
+        if (h) {
+            SIZE_T sz = GlobalSize(h);
+            const void *src = GlobalLock(h);
+            if (src && sz >= sizeof(BITMAPINFOHEADER)) {
+                dib_copy = (uint8_t *)malloc((size_t)sz);
+                if (dib_copy) {
+                    memcpy(dib_copy, src, (size_t)sz);
+                    dib_sz = sz;
+                }
+            }
+            if (src) GlobalUnlock(h);
+        }
     }
     CloseClipboard();
+
+    if (len == 0 && dib_copy && dib_sz > 0) {
+        uint8_t *rgba = NULL;
+        uint64_t w = 0, h = 0;
+        if (dib_to_rgba_alloc(dib_copy, dib_sz, &rgba, &w, &h) > 0 && rgba) {
+            uint8_t *png_buf = NULL;
+            uint64_t png_len = spatter_win_encode_rgba_to_png_local(rgba, w, h, &png_buf);
+            if (png_len > 0 && png_buf) {
+                AcquireSRWLockExclusive(&g_win_buf_lock);
+                g_clip_buf = png_buf;
+                g_clip_len = png_len;
+                ReleaseSRWLockExclusive(&g_win_buf_lock);
+                len = png_len;
+            }
+            free(rgba);
+        }
+        free(dib_copy);
+    }
     return len;
 }
 
@@ -613,6 +928,8 @@ void spatter_relaunch_self(void) {
     wchar_t exe_path[4096];
     DWORD n = GetModuleFileNameW(NULL, exe_path, ARRAYSIZE(exe_path));
     if (n == 0 || n >= ARRAYSIZE(exe_path)) return;
+    // Release single-instance mutex BEFORE launching child so child does not immediately exit.
+    spatter_single_instance_release();
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
@@ -623,6 +940,8 @@ void spatter_relaunch_self(void) {
         CloseHandle(pi.hProcess);
         ExitProcess(0);
     }
+    // If CreateProcess failed, re-acquire mutex so current instance stays primary.
+    (void)spatter_single_instance_acquire();
 }
 
 void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms) {
@@ -631,18 +950,21 @@ void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t
     if (g_tray_added) {
         wchar_t *msg = spatter_utf8_to_wide(utf8_ptr, utf8_len);
         if (msg) {
-            g_nid.uFlags = NIF_INFO;
-            wcsncpy_s(g_nid.szInfoTitle, ARRAYSIZE(g_nid.szInfoTitle), L"SpatterShot", _TRUNCATE);
-            wcsncpy_s(g_nid.szInfo, ARRAYSIZE(g_nid.szInfo), msg, _TRUNCATE);
-            g_nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-            Shell_NotifyIconW(NIM_MODIFY, &g_nid);
+            // Use a LOCAL copy so g_nid.uFlags (NIF_MESSAGE|NIF_ICON|NIF_TIP) is never clobbered.
+            NOTIFYICONDATAW nid = g_nid;
+            nid.uFlags = NIF_INFO;
+            wcsncpy_s(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), L"SpatterShot", _TRUNCATE);
+            wcsncpy_s(nid.szInfo, ARRAYSIZE(nid.szInfo), msg, _TRUNCATE);
+            nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+            Shell_NotifyIconW(NIM_MODIFY, &nid);
             free(msg);
         }
     }
 }
 
 uint64_t spatter_format_local_timestamp(uint8_t *out_ptr, uint64_t out_len) {
-    if (!out_ptr || out_len < 19u) return 0;
+    // 19 ASCII characters + NUL terminator = 20 bytes minimum.
+    if (!out_ptr || out_len < 20u) return 0;
     time_t now = time(NULL);
     struct tm tmv;
     if (localtime_s(&tmv, &now) != 0) return 0;
