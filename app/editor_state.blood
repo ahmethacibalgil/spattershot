@@ -112,6 +112,7 @@ pub enum Msg {
     SetBeautifyAspect(spattershot.core.BeautifyAspect)
     PickBeautifyBg
     ClearBeautifyBg
+    SetBeautifyBgMode(spattershot.core.BeautifyBgMode)
     ToggleFrameMenu
     CloseFrameMenu
     ResetCrop
@@ -157,6 +158,13 @@ pub enum Msg {
     CycleOcrHotkey
     CycleCopyHotkey
     CyclePinHotkey
+    BeginCustomHotkey(u32)
+    ToggleRecordHotkey(u32)
+    SetSettingsTab(u32)
+    CustomHotkeyInput(str)
+    ApplyCustomHotkey
+    ClearCustomHotkey(u32)
+    CancelCustomHotkey
     CaptureAreaOcr
     CaptureAreaCopy
     CaptureAreaPin
@@ -175,6 +183,9 @@ pub enum Msg {
     SetBeautifyRadius(u32)
     ToggleBeautifyShadow
     CycleSaveDir
+    SetSaveDir(spattershot.core.SaveDirPreset)
+    SetCustomSaveDir(str)
+    ClearCustomSaveDir
     ResetSettings
     HandleEscape
     HideWindow
@@ -632,6 +643,8 @@ pub struct UiState {
     pub beautify_preset: spattershot.core.BeautifyPreset = .Crimson
     pub beautify_aspect: spattershot.core.BeautifyAspect = .Auto
     pub beautify_has_bg: bool = false
+    pub beautify_bg_mode: spattershot.core.BeautifyBgMode = .Gradient
+    pub beautify_radius: u32 = 16u32
     pub has_crop: bool = false
     pub can_undo: bool = false
     pub can_redo: bool = false
@@ -646,6 +659,11 @@ pub struct UiState {
     pub hotkey_ocr_conflict: bool = false
     pub hotkey_copy_conflict: bool = false
     pub hotkey_pin_conflict: bool = false
+    pub custom_hk_editing: u32 = 0u32
+    pub custom_hk_recording: bool = false
+    pub custom_hk_text: str = ""
+    pub settings_tab: u32 = 0u32
+    pub custom_save_dir: str = ""
     pub launch_at_login: bool = false
     pub history_count: u64 = 0u64
     pub history_idx: u64 = 0u64
@@ -676,7 +694,7 @@ pub struct UiState {
     pub pending_capture_window: bool = false
     pub last_cursor_hidden: bool = false
     pub last_cursor_pointer: bool = false
-    pub status_msg: str = "Ready - Cmd+Opt+Shift+4 to capture"
+    pub status_msg: str = "Ready - press your capture hotkey to capture"
     pub pending_msgs: Vec<Msg> = []
 }
 
@@ -912,6 +930,8 @@ pub fn UiState.sync_from_doc(
     s.beautify_preset = doc.beautify.preset
     s.beautify_aspect = doc.beautify.aspect
     s.beautify_has_bg = doc.beautify_bg is .Some(_)
+    s.beautify_bg_mode = doc.beautify.bg_mode
+    s.beautify_radius = doc.beautify.radius
     s.has_crop = doc.crop is .Some(_)
     s.has_annotations = !doc.annotations.is_empty()
     s.can_undo = doc.can_undo()

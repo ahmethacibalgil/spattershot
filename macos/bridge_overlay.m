@@ -368,33 +368,35 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
     NSArray<NSString *> *keys = @[@"C", @"S", @"O", @"E", @"P", @"⌫"];
 
     CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
+    BOOL anyHovered = (self.hoveredIndex >= 0 && self.hoveredIndex < 6);
     for (int i = 0; i < 6; i++) {
         BOOL hovered = (self.hoveredIndex == i);
-        CGFloat rInner = 60.0;
-        CGFloat rOuter = hovered ? 144.0 : 134.0;
+        CGFloat rInner = hovered ? 56.0 : 60.0;
+        CGFloat rOuter = hovered ? 148.0 : 132.0;
         CGFloat a0 = startAngles[i] + gapDeg;
         CGFloat a1 = startAngles[i] + 60.0 - gapDeg;
         NSBezierPath *wedge = radial_wedge_path(center, rInner, rOuter, a0, a1);
 
+        CGFloat dimScale = (anyHovered && !hovered) ? 0.72 : 1.0;
         NSColor *fillCol;
         NSColor *strokeCol;
         if (i == 0) {
             fillCol = hovered
                 ? [NSColor colorWithSRGBRed:0.23 green:0.51 blue:0.96 alpha:0.98]
-                : [NSColor colorWithSRGBRed:0.15 green:0.35 blue:0.70 alpha:0.92];
-            strokeCol = [NSColor colorWithSRGBRed:0.58 green:0.78 blue:1.0 alpha:(hovered ? 0.85 : 0.40)];
+                : [NSColor colorWithSRGBRed:0.15 green:0.35 blue:0.70 alpha:(0.92 * dimScale)];
+            strokeCol = [NSColor colorWithSRGBRed:0.58 green:0.78 blue:1.0 alpha:(hovered ? 0.90 : 0.40 * dimScale)];
         } else if (i == 5) {
             fillCol = hovered
                 ? [NSColor colorWithSRGBRed:0.82 green:0.20 blue:0.26 alpha:0.98]
-                : [NSColor colorWithSRGBRed:0.36 green:0.11 blue:0.15 alpha:0.92];
-            strokeCol = [NSColor colorWithSRGBRed:1.0 green:0.52 blue:0.56 alpha:(hovered ? 0.85 : 0.35)];
+                : [NSColor colorWithSRGBRed:0.36 green:0.11 blue:0.15 alpha:(0.92 * dimScale)];
+            strokeCol = [NSColor colorWithSRGBRed:1.0 green:0.52 blue:0.56 alpha:(hovered ? 0.90 : 0.35 * dimScale)];
         } else {
             fillCol = hovered
                 ? [NSColor colorWithSRGBRed:0.20 green:0.25 blue:0.36 alpha:0.98]
-                : [NSColor colorWithSRGBRed:0.09 green:0.11 blue:0.16 alpha:0.92];
+                : [NSColor colorWithSRGBRed:0.09 green:0.11 blue:0.16 alpha:(0.92 * dimScale)];
             strokeCol = hovered
-                ? [NSColor colorWithSRGBRed:0.65 green:0.78 blue:1.0 alpha:0.75]
-                : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16];
+                ? [NSColor colorWithSRGBRed:0.65 green:0.78 blue:1.0 alpha:0.78]
+                : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:(0.16 * dimScale)];
         }
 
         CGContextSaveGState(ctx);
@@ -421,11 +423,11 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
 
         NSDictionary *lblAttrs = @{
             NSFontAttributeName: [NSFont systemFontOfSize:(hovered ? 12.5 : 11.5) weight:NSFontWeightSemibold],
-            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.96 green:0.98 blue:1.0 alpha:(hovered ? 1.0 : 0.90)],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.96 green:0.98 blue:1.0 alpha:(hovered ? 1.0 : 0.90 * dimScale)],
         };
         NSDictionary *keyAttrs = @{
             NSFontAttributeName: [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightMedium],
-            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.78 green:0.86 blue:0.98 alpha:(hovered ? 0.95 : 0.62)],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.78 green:0.86 blue:0.98 alpha:(hovered ? 0.95 : 0.62 * dimScale)],
         };
         NSSize ls = [labels[i] sizeWithAttributes:lblAttrs];
         NSSize ks = [keys[i] sizeWithAttributes:keyAttrs];

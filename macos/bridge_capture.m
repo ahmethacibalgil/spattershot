@@ -592,3 +592,23 @@ void spatter_scroll_hud_close(void) {
     });
 }
 
+// Direct RGBA screen capture stubs on macOS (app falls back to /usr/sbin/screencapture).
+uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h) {
+    (void)x; (void)y; (void)w; (void)h;
+    return 0u;
+}
+uint64_t spatter_capture_fullscreen_begin(uint32_t display_idx) {
+    (void)display_idx;
+    return 0u;
+}
+uint64_t spatter_capture_w(void) { return 0u; }
+uint64_t spatter_capture_h(void) { return 0u; }
+uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len) {
+    (void)out_ptr; (void)out_len;
+    return 0u;
+}
+void spatter_capture_free(void) {}
+uint32_t spatter_select_window_rect(void) {
+    return spatter_select_screen_rect();
+}
+

@@ -89,6 +89,13 @@ Package {
             "spatter_pin_action_bar_fits",
             "spatter_clipboard_write_text_ex",
             "spatter_format_local_timestamp",
+            "spatter_capture_rect_begin",
+            "spatter_capture_fullscreen_begin",
+            "spatter_capture_w",
+            "spatter_capture_h",
+            "spatter_capture_copy",
+            "spatter_capture_free",
+            "spatter_select_window_rect",
         ]
         macos: Link {
             c_sources: [
@@ -102,6 +109,38 @@ Package {
             include_dirs: ["."]
             c_flags: ["-std=c23", "-fobjc-arc"]
             frameworks: ["Vision", "AppKit", "CoreGraphics", "CoreText", "ImageIO", "Foundation", "UniformTypeIdentifiers", "ServiceManagement"]
+        }
+        windows: Link {
+            c_sources: [
+                "win_bridge_ocr.c",
+                "win_bridge_image.c",
+                "win_bridge_tray.c",
+                "win_bridge_overlay.c",
+                "win_bridge_capture.c",
+                "win_bridge_pins.c",
+            ]
+            include_dirs: ["."]
+            c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN"]
+            libs: [
+                "user32",
+                "gdi32",
+                "shell32",
+                "ole32",
+                "oleaut32",
+                "uuid",
+                "advapi32",
+                "comdlg32",
+                "windowscodecs",
+                "dwmapi",
+                "shlwapi",
+            ]
+        }
+        linux: Link {
+            c_sources: [
+                "linux_bridge_stubs.c",
+            ]
+            include_dirs: ["."]
+            c_flags: ["-std=c17"]
         }
     }
 }

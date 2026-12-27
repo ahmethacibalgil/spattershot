@@ -178,12 +178,16 @@ pub fn BeautifyAspect.next(a: BeautifyAspect) -> BeautifyAspect {
 pub enum BeautifyBgMode {
     Gradient
     CustomImage
+    BlurredImage
+    Transparent
 }
 
 pub fn BeautifyBgMode.label(m: BeautifyBgMode) -> str {
     match m {
         .Gradient => "Gradient"
         .CustomImage => "Custom Image"
+        .BlurredImage => "Blurred"
+        .Transparent => "Transparent"
     }
 }
 
@@ -395,6 +399,16 @@ pub fn Document.clear_beautify_bg(mut doc: Document) {
     doc.beautify_bg = .None
     doc.beautify = BeautifyConfig {
         bg_mode: .Gradient,
+        ..doc.beautify
+    }
+    doc.render_gen += 1u64
+}
+
+pub fn Document.set_beautify_bg_mode(mut doc: Document, mode: BeautifyBgMode) {
+    doc.push_undo_snapshot()
+    doc.beautify = BeautifyConfig {
+        enabled: true,
+        bg_mode: mode,
         ..doc.beautify
     }
     doc.render_gen += 1u64

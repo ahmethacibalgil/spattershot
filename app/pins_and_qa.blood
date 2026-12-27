@@ -178,7 +178,21 @@ pub fn execute_qa_action(
                     }
                 }
                 ui_state.status_msg = "Saved: ${saved}"
-                ui_state.show_toast("Saved .${ext} (${kb} KB)", std.perf.now_ns())
+                let folder_lbl = ui_state.settings.save_dir.subpath()
+                let tmsg = if ui_state.settings.auto_copy_on_save {
+                    "Saved to ${folder_lbl} (.${ext}, ${kb} KB) & copied"
+                } else {
+                    "Saved to ${folder_lbl} (.${ext}, ${kb} KB)"
+                }
+                ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
+                ui_state.last_hud_toast_msg = tmsg.clone()
+                spattershot.macos.hud_toast_show(tmsg, 3500u32)
+            } else {
+                let err_msg = "Save failed - check folder permissions"
+                ui_state.status_msg = err_msg.clone()
+                ui_state.show_toast(err_msg.clone(), std.perf.now_ns())
+                ui_state.last_hud_toast_msg = err_msg.clone()
+                spattershot.macos.hud_toast_show(err_msg, 3500u32)
             }
             spattershot.macos.qa_close()
             ui_state.quick_access = QuickAccessState {}

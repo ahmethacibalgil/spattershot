@@ -51,7 +51,7 @@ pub fn handle_canvas_pointer(
                 let handle = doc.hit_test_selection_handle(hit_sel, bx, by, handle_tol_px) ?? .Body
                 ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
                 ui_state.sync_selection_overlay(doc)
-                ui_state.status_msg = "Selected ${ui_state.sel_label} (drag to move/resize, Cmd+D dup, Del remove)"
+                ui_state.status_msg = "Selected ${ui_state.sel_label} (drag to move/resize, Ctrl/Cmd+D dup, Del remove)"
                 return (true, true)
             }
             if ui_state.selected is .Some(_) {
@@ -329,7 +329,7 @@ pub fn handle_canvas_pointer(
                         ui_state.pan_x = 0
                         ui_state.pan_y = 0
                         ui_state.selected = .None
-                        ui_state.status_msg = "Cropped to ${rect.w}x${rect.h} (Cmd+Z to undo)"
+                        ui_state.status_msg = "Cropped to ${rect.w}x${rect.h} (Ctrl/Cmd+Z to undo)"
                     }
                 }
                 _ => {}

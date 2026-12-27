@@ -4,9 +4,10 @@ namespace spattershot.app
 pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root_bg = v.style(ui.Style { bg: .Some(ui.Color.srgb(14u8, 16u8, 22u8, 1.0)) })
+    let is_mac = std.os.target() is .MacOs
     let titlebar_bg = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(22u8, 25u8, 34u8, 1.0))
-        pad: ui.Insets { top: 7.0, right: 14.0, bottom: 7.0, left: 78.0 }
+        pad: ui.Insets { top: 7.0, right: 14.0, bottom: 7.0, left: if is_mac { 78.0 } else { 12.0 } }
         border_w: 1.0
         border: .Some(ui.Color.srgb(38u8, 44u8, 58u8, 1.0))
     })
@@ -71,6 +72,9 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
     let hint_warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(245u8, 196u8, 105u8, 0.92)) })
 
     let vt = s.view_tx
+    let primary_mod = if is_mac { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+    let primary_shift = if is_mac { ui.Mods { cmd: true, shift: true } } else { ui.Mods { ctrl: true, shift: true } }
+    let primary_opt = if is_mac { ui.Mods { cmd: true, opt: true } } else { ui.Mods { ctrl: true, opt: true } }
 
     v.stack("root", ui.Box.fill()) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
@@ -79,12 +83,12 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Delete, ui.Mods {}, .DeleteSelected)
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .DeleteSelected)
             v.key(ui.KeyIn.Space, ui.Mods {}, .ToggleSelectedAuto)
-            v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .ToggleSettings)    // Cmd+,
-            v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .DuplicateSelected) // Cmd+D
-            v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, .ZoomIn)             // Cmd+=
-            v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomOut)            // Cmd+-
-            v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomFit)            // Cmd+0
-            v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .Zoom100)            // Cmd+1
+            v.key(ui.KeyIn.Char { ch: 44u32 }, primary_mod, .ToggleSettings)
+            v.key(ui.KeyIn.Char { ch: 100u32 }, primary_mod, .DuplicateSelected)
+            v.key(ui.KeyIn.Char { ch: 61u32 }, primary_mod, .ZoomIn)
+            v.key(ui.KeyIn.Char { ch: 45u32 }, primary_mod, .ZoomOut)
+            v.key(ui.KeyIn.Char { ch: 48u32 }, primary_mod, .ZoomFit)
+            v.key(ui.KeyIn.Char { ch: 49u32 }, primary_mod, .Zoom100)
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, .SelectTool(.AutoToggle))       // 1
             v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, .SelectTool(.ManualRedact))     // 2
             v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, .SelectTool(.Arrow))            // 3
@@ -109,21 +113,24 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, .CycleRedactStyle)             // t
             v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods {}, .ToggleBeautify)               // g
             v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods {}, .CycleBeautifyPreset)          // p
-            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)              // Cmd+Z
-            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo) // Cmd+Shift+Z
-            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopyPng)            // Cmd+C
-            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .CopyOcrText) // Cmd+Shift+C
-            v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .PinCurrent)        // Cmd+P
-            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .CaptureFullscreen) // Cmd+Shift+F
-            v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true, shift: true }, .CapturePreviousArea) // Cmd+Shift+R
-            v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true, opt: true }, .CaptureTimerArea(3u32)) // Cmd+Opt+3
-            v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods { cmd: true, opt: true }, .CaptureTimerArea(5u32)) // Cmd+Opt+5
-            v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods { cmd: true, shift: true }, .CaptureScrolling) // Cmd+Shift+L
-            v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { cmd: true }, .OpenFile)           // Cmd+O
-            v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, .SavePng)           // Cmd+S
-            v.key(ui.KeyIn.Char { ch: 113u32 }, ui.Mods { cmd: true }, .QuitApp)           // Cmd+Q
+            v.key(ui.KeyIn.Char { ch: 122u32 }, primary_mod, .Undo)
+            v.key(ui.KeyIn.Char { ch: 122u32 }, primary_shift, .Redo)
+            if !is_mac {
+                v.key(ui.KeyIn.Char { ch: 121u32 }, ui.Mods { ctrl: true }, .Redo)         // Ctrl+Y (Windows/Linux)
+            }
+            v.key(ui.KeyIn.Char { ch: 99u32 }, primary_mod, .CopyPng)
+            v.key(ui.KeyIn.Char { ch: 99u32 }, primary_shift, .CopyOcrText)
+            v.key(ui.KeyIn.Char { ch: 112u32 }, primary_mod, .PinCurrent)
+            v.key(ui.KeyIn.Char { ch: 102u32 }, primary_shift, .CaptureFullscreen)
+            v.key(ui.KeyIn.Char { ch: 114u32 }, primary_shift, .CapturePreviousArea)
+            v.key(ui.KeyIn.Char { ch: 51u32 }, primary_opt, .CaptureTimerArea(3u32))
+            v.key(ui.KeyIn.Char { ch: 53u32 }, primary_opt, .CaptureTimerArea(5u32))
+            v.key(ui.KeyIn.Char { ch: 108u32 }, primary_shift, .CaptureScrolling)
+            v.key(ui.KeyIn.Char { ch: 111u32 }, primary_mod, .OpenFile)
+            v.key(ui.KeyIn.Char { ch: 115u32 }, primary_mod, .SavePng)
+            v.key(ui.KeyIn.Char { ch: 113u32 }, primary_mod, .QuitApp)
 
-            // Row 1: Icon-only 3-zone macOS titlebar (78pt traffic lights safe | 10 vector tool icons | export icons)
+            // Row 1: Icon-only 3-zone titlebar (78pt macOS traffic lights safe | 10 vector tool icons | export icons)
             v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 4.0, align: .Center, style: titlebar_bg }) { mut v =>
                 draw_icon_btn(mut v, "cap_area", .Capture, s.capture_menu_open, false, false, false, .ToggleCaptureMenu)
                 draw_icon_btn(mut v, "cap_clip", .Clipboard, false, false, false, false, .OpenClipboard)
@@ -424,7 +431,8 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                     } else {
                         v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
                             v.text("empty_title", "SpatterShot 1.0", title_style)
-                            v.text("empty_hint", "0-Network Auto-Redact Studio  |  Hotkey: ${s.settings.hotkey_preset.label()}  |  Cmd+O: Open File", muted_style)
+                            let open_hk = if is_mac { "Cmd+O" } else { "Ctrl+O" }
+                            v.text("empty_hint", "0-Network Auto-Redact Studio  |  Hotkey: ${effective_hotkey_label(HOTKEY_CAPTURE_AREA, s.settings)}  |  ${open_hk}: Open File", muted_style)
                             v.row("empty_btns", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
                                 ui.kit.button(mut v, "e_cap", "Capture Area", action_btn_style(true, false), .Dark, .CaptureArea)
                                 ui.kit.button(mut v, "e_win", "Capture Window", action_btn_style(false, false), .Dark, .CaptureWindow)

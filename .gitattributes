@@ -1,0 +1,42 @@
+# Default text normalization
+* text=auto eol=lf
+
+# Blood sources and manifests
+*.blood text eol=lf
+package.lock text eol=lf
+blood-lint.json text eol=lf
+
+# Native sources and headers
+*.c text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+*.m text eol=lf
+*.mm text eol=lf
+
+# Shell scripts (Unix / macOS)
+*.sh text eol=lf
+
+# Windows scripts and installers
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.iss text eol=crlf
+*.rc text eol=crlf
+
+# Docs and configs
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.plist text eol=lf
+*.rb text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.dmg binary
+*.zip binary

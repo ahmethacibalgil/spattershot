@@ -160,14 +160,20 @@ pub fn apply_beautify_with_bg_slice(
     bg_px: [u8],
 ) -> image.Image {
     let (nw, nh, off_x, off_y) = compute_beautify_canvas_size(src.w, src.h, config.padding, config.aspect)
-    let out: Vec<u8> = Vec.filled<u8>(nw.to_u64() * nh.to_u64() * 4u64, 255u8)
+    let is_transparent = config.bg_mode == .Transparent
+    let out: Vec<u8> = Vec.filled<u8>(nw.to_u64() * nh.to_u64() * 4u64, if is_transparent { 0u8 } else { 255u8 })
 
     let has_custom = config.bg_mode == .CustomImage
         && bg_w > 0u32
         && bg_h > 0u32
         && bg_px.len() >= bg_w.to_u64() * bg_h.to_u64() * 4u64
 
-    if has_custom {
+    if is_transparent {
+        // Keep fully transparent alpha background (0,0,0,0) for clean cutout exports
+    } else if config.bg_mode == .BlurredImage {
+        fill_cover_background(mut out, nw, nh, src.w, src.h, src.pixels.view_of())
+        apply_blur(mut out, nw, nh, PxRect { x: 0u32, y: 0u32, w: nw, h: nh }, 28u32)
+    } else if has_custom {
         fill_cover_background(mut out, nw, nh, bg_w, bg_h, bg_px)
     } else {
         let (c0, c1) = config.preset.colors()
