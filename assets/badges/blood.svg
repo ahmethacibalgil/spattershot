@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="20" role="img" aria-label="written in: Blood (63%)">
+  <title>written in: Blood (63%)</title>
+  <defs>
+    <linearGradient id="bg-l" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop stop-color="#444D56" offset="0%"/>
+      <stop stop-color="#24292E" offset="100%"/>
+    </linearGradient>
+    <linearGradient id="bg-r" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop stop-color="#E11D48" offset="0%"/>
+      <stop stop-color="#BE123C" offset="100%"/>
+    </linearGradient>
+    <clipPath id="clip">
+      <rect width="150" height="20" rx="3" fill="#fff"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#clip)">
+    <rect width="68" height="20" fill="url(#bg-l)"/>
+    <rect x="68" width="82" height="20" fill="url(#bg-r)"/>
+  </g>
+  <g fill="#fff" text-anchor="middle" font-family="'DejaVu Sans',Verdana,Geneva,sans-serif" font-size="11">
+    <text x="34" y="15" fill="#010101" fill-opacity=".3" aria-hidden="true">written in</text>
+    <text x="34" y="14">written in</text>
+    <text x="109" y="15" fill="#010101" fill-opacity=".3" aria-hidden="true">Blood (63%)</text>
+    <text x="109" y="14">Blood (63%)</text>
+  </g>
+</svg>

@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ahmethacibalgil/spattershot/releases/latest"><img src="https://img.shields.io/github/v/release/ahmethacibalgil/spattershot?style=flat-square&color=e11d48" alt="Release" /></a>
-  <a href="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ahmethacibalgil/spattershot/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
-  <img src="https://img.shields.io/badge/network-0%20bytes-10b981?style=flat-square" alt="0-Network" />
-  <img src="https://img.shields.io/badge/written%20in-Blood%20(63%25)-be123c?style=flat-square" alt="Written in Blood" />
-  <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-3b82f6?style=flat-square" alt="Platforms" />
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/ahmethacibalgil/spattershot?style=flat-square" alt="MIT License" /></a>
+  <a href="https://github.com/ahmethacibalgil/spattershot/releases/latest"><img src="assets/badges/release.svg" alt="Release v1.0.0" /></a>
+  <a href="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml"><img src="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="assets/badges/network.svg" alt="0-Network" />
+  <img src="assets/badges/blood.svg" alt="Written in Blood (63%)" />
+  <img src="assets/badges/platforms.svg" alt="macOS | Windows" />
+  <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
 <p align="center">
