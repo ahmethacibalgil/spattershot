@@ -148,6 +148,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1 -RequireO
 
 ---
 
+## Acknowledgements & Inspiration
+
+SpatterShot's workflow is primarily inspired by **Shottr**, alongside **CleanShot X** and the open-source screenshot community (such as [Flameshot](https://github.com/flameshot-org/flameshot)). Built independently from scratch in [Blood](https://github.com/anomalyco/blood) with a strict 0-network guarantee and local-first auto-redaction.
+
+---
+
 ## Author & License
 
 Created by **Ahmet Faruk Hacıbalgil**. Released under the MIT License, see [LICENSE](LICENSE).
