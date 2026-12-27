@@ -28,7 +28,7 @@ static HANDLE g_ocr_event = NULL;
 static bool g_ocr_initialized = false;
 
 static char *dup_empty_ocr_json(void) {
-    const char *empty = "{\"lines\":[]}";
+    const char *empty = "[]";
     size_t len = strlen(empty);
     char *out = (char *)malloc(len + 1);
     if (!out) return NULL;

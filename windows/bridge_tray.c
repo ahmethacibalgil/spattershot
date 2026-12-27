@@ -270,7 +270,7 @@ uint64_t spatter_clipboard_write_png(const uint8_t *png_ptr, uint64_t png_len) {
 }
 
 uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t transient) {
-    if (!utf8_ptr) return 0;
+    if (!utf8_ptr || utf8_len == 0) return 0;
     wchar_t *wtext = spatter_utf8_to_wide(utf8_ptr, utf8_len);
     if (!wtext) return 0;
     size_t bytes = (wcslen(wtext) + 1) * sizeof(wchar_t);

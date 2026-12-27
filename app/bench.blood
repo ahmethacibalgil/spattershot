@@ -17,7 +17,11 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
                 let _ = try std.sys.Fs.create_dir_mode(c2, 448u32)
                 c2
             } else {
-                let .Some(base) = std.sys.Env.var("LOCALAPPDATA") ?? std.sys.Env.var("USERPROFILE") else {
+                let base_opt: Option<str> = match std.sys.Env.var("LOCALAPPDATA") {
+                    .Some(b) => .Some(b)
+                    .None => std.sys.Env.var("USERPROFILE")
+                }
+                let .Some(base) = base_opt else {
                     write_line("bench error: HOME, LOCALAPPDATA, USERPROFILE, or SPATTERSHOT_BENCH_OUT_DIR required")
                     return 1u8
                 }

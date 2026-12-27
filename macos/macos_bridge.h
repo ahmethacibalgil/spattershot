@@ -202,3 +202,11 @@ uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_
 
 // Wall-clock local timestamp formatted as `YYYY-MM-DD_HH-MM-SS` (UTF-8, returns bytes written).
 uint64_t spatter_format_local_timestamp(uint8_t *out_ptr, uint64_t out_len);
+
+// Direct native screen capture (used on Windows; returns 0 on macOS where screencapture CLI is used).
+uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h);
+uint64_t spatter_capture_fullscreen_begin(uint32_t display_idx);
+uint64_t spatter_capture_w(void);
+uint64_t spatter_capture_h(void);
+uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len);
+void spatter_capture_free(void);

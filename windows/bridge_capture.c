@@ -513,3 +513,52 @@ uint64_t spatter_win_capture_fullscreen_bounds(uint32_t display_idx, int32_t *ou
     if (out_h) *out_h = (uint32_t)(ctx.rc.bottom - ctx.rc.top);
     return 1u;
 }
+
+static uint8_t *g_cap_buf = NULL;
+static uint64_t g_cap_len = 0;
+static uint64_t g_cap_w = 0;
+static uint64_t g_cap_h = 0;
+
+void spatter_capture_free(void) {
+    if (g_cap_buf) {
+        free(g_cap_buf);
+        g_cap_buf = NULL;
+    }
+    g_cap_len = 0;
+    g_cap_w = 0;
+    g_cap_h = 0;
+}
+
+uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h) {
+    spatter_capture_free();
+    if (w == 0 || h == 0) return 0;
+    uint64_t need = (uint64_t)w * (uint64_t)h * 4u;
+    uint8_t *buf = (uint8_t *)malloc((size_t)need);
+    if (!buf) return 0;
+    uint64_t got = spatter_win_capture_rect_rgba(x, y, w, h, buf, need);
+    if (got != need) {
+        free(buf);
+        return 0;
+    }
+    g_cap_buf = buf;
+    g_cap_len = need;
+    g_cap_w = (uint64_t)w;
+    g_cap_h = (uint64_t)h;
+    return 1u;
+}
+
+uint64_t spatter_capture_fullscreen_begin(uint32_t display_idx) {
+    int32_t x = 0, y = 0;
+    uint32_t w = 0, h = 0;
+    if (!spatter_win_capture_fullscreen_bounds(display_idx, &x, &y, &w, &h)) return 0;
+    return spatter_capture_rect_begin(x, y, w, h);
+}
+
+uint64_t spatter_capture_w(void) { return g_cap_w; }
+uint64_t spatter_capture_h(void) { return g_cap_h; }
+
+uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len) {
+    if (!g_cap_buf || !out_ptr || out_len < g_cap_len) return 0;
+    memcpy(out_ptr, g_cap_buf, (size_t)g_cap_len);
+    return g_cap_len;
+}

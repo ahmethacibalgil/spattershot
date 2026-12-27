@@ -338,10 +338,12 @@ uint64_t spatter_draw_text_rgba(
     uint32_t with_bg
 ) {
     if (!rgba_ptr || w == 0 || h == 0 || rgba_len < w * h * 4u) return 0;
+    if (!text_ptr || text_len == 0) return 1u;
     wchar_t *wtext = spatter_utf8_to_wide(text_ptr, text_len);
-    if (!wtext || wtext[0] == L'\0') {
+    if (!wtext) return 0;
+    if (wtext[0] == L'\0') {
         free(wtext);
-        return 0;
+        return 1u;
     }
 
     uint32_t tw = 0, th = 0;

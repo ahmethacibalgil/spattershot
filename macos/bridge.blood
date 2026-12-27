@@ -174,6 +174,12 @@ pub shareable extern service Sys {
     priv fn pin_action_bar_fits(pin_id: u64) -> u32 = "spatter_pin_action_bar_fits";
     priv fn clipboard_write_text_ex(utf8: [u8], transient: u32) -> u64 = "spatter_clipboard_write_text_ex";
     priv fn format_local_timestamp(mut out: [u8]) -> u64 = "spatter_format_local_timestamp";
+    priv fn capture_rect_begin(x: i32, y: i32, w: u32, h: u32) -> u64 = "spatter_capture_rect_begin";
+    priv fn capture_fullscreen_begin(display_idx: u32) -> u64 = "spatter_capture_fullscreen_begin";
+    priv fn capture_w() -> u64 = "spatter_capture_w";
+    priv fn capture_h() -> u64 = "spatter_capture_h";
+    priv fn capture_copy(mut out: [u8]) -> u64 = "spatter_capture_copy";
+    priv fn capture_free() = "spatter_capture_free";
 }
 
 priv fn str_to_u8_vec(s: str) -> Vec<u8> {
@@ -608,4 +614,45 @@ pub fn format_local_timestamp() -> str needs { Sys } {
         out.push_byte(buf[i])
     }
     try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => "export" }
+}
+
+/// Captures a screen-space rectangle directly into RGBA8 (native Win32 GDI/BitBlt on Windows; returns `.None` on macOS).
+pub fn capture_rect_rgba(x: i32, y: i32, w: u32, h: u32) -> Option<DecodedRgba> needs { Sys } {
+    if w == 0u32 || h == 0u32 { return .None }
+    if Sys.capture_rect_begin(x, y, w, h) == 0u64 {
+        Sys.capture_free()
+        return .None
+    }
+    let cw = Sys.capture_w()
+    let ch = Sys.capture_h()
+    let n = cw * ch * 4u64
+    if cw == 0u64 || ch == 0u64 || n == 0u64 {
+        Sys.capture_free()
+        return .None
+    }
+    let out: Vec<u8> = Vec.with_capacity_u8(n)
+    let copied = out.write_zeroed_u8(n, |mut dst| Sys.capture_copy(mut dst))
+    Sys.capture_free()
+    if copied != n { return .None }
+    .Some(DecodedRgba { w: cw.to_u32(), h: ch.to_u32(), pixels: move out })
+}
+
+/// Captures a full display directly into RGBA8 (1-based `display_idx`, or `0` for primary monitor).
+pub fn capture_fullscreen_rgba(display_idx: u32) -> Option<DecodedRgba> needs { Sys } {
+    if Sys.capture_fullscreen_begin(display_idx) == 0u64 {
+        Sys.capture_free()
+        return .None
+    }
+    let cw = Sys.capture_w()
+    let ch = Sys.capture_h()
+    let n = cw * ch * 4u64
+    if cw == 0u64 || ch == 0u64 || n == 0u64 {
+        Sys.capture_free()
+        return .None
+    }
+    let out: Vec<u8> = Vec.with_capacity_u8(n)
+    let copied = out.write_zeroed_u8(n, |mut dst| Sys.capture_copy(mut dst))
+    Sys.capture_free()
+    if copied != n { return .None }
+    .Some(DecodedRgba { w: cw.to_u32(), h: ch.to_u32(), pixels: move out })
 }

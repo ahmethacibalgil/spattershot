@@ -124,7 +124,7 @@ uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t
         win_w = (int)(win_w * s);
         win_h = (int)(win_h * s);
     }
-    if (win_w < 80) win_w = 80;
+    if (win_w < 220) win_w = 220;
     if (win_h < 60) win_h = 60;
 
     int x = 60 + slot * 28;

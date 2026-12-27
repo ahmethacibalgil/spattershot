@@ -26,6 +26,7 @@ static HANDLE g_ov_event = NULL;
 
 static HWND g_qa_hwnd = NULL;
 static uint64_t g_qa_seq = 1;
+static uint64_t g_qa_active_id = 0;
 static uint32_t g_qa_style = 1u; // 1 = Radial pie donut (default), 0 = Corner Card
 static uint32_t g_qa_privacy = 0u;
 static int g_qa_hovered = -1;
@@ -526,29 +527,29 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int y = (int)(short)HIWORD(lp);
             if (g_qa_style == 1u) {
                 int sec = radial_hit_sector(x, y, QA_RADIAL_SIZE, QA_RADIAL_SIZE);
-                if (sec >= 0 && sec < 6) spatter_overlay_emit(kRadialActions[sec], g_qa_seq);
-                else spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_seq);
+                if (sec >= 0 && sec < 6) spatter_overlay_emit(kRadialActions[sec], g_qa_active_id);
+                else spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
             } else if (y >= QA_CARD_H - 40 && x >= 12 && x < QA_CARD_W - 12) {
                 int col = (x - 12) * 6 / (QA_CARD_W - 24);
                 if (col < 0) col = 0;
                 if (col > 5) col = 5;
-                spatter_overlay_emit(kRadialActions[col], g_qa_seq);
+                spatter_overlay_emit(kRadialActions[col], g_qa_active_id);
             } else {
-                spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_seq);
+                spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_active_id);
             }
             return 0;
         }
         case WM_RBUTTONUP:
-            spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_seq);
+            spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
             return 0;
         case WM_KEYDOWN: {
-            if (wp == VK_ESCAPE) spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_seq);
-            else if (wp == VK_BACK || wp == VK_DELETE) spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_seq);
-            else if (wp == 'C') spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_seq);
-            else if (wp == 'S') spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_seq);
-            else if (wp == 'O') spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_seq);
-            else if (wp == 'E') spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_seq);
-            else if (wp == 'P') spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_seq);
+            if (wp == VK_ESCAPE) spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
+            else if (wp == VK_BACK || wp == VK_DELETE) spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_active_id);
+            else if (wp == 'C') spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_active_id);
+            else if (wp == 'S') spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_active_id);
+            else if (wp == 'O') spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_active_id);
+            else if (wp == 'E') spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_active_id);
+            else if (wp == 'P') spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_active_id);
             return 0;
         }
         case WM_MOUSEACTIVATE:
@@ -650,7 +651,9 @@ uint64_t spatter_qa_show(
         qa_render_layered();
         ShowWindow(g_qa_hwnd, SW_SHOWNOACTIVATE);
     }
-    return g_qa_seq++;
+    uint64_t id = g_qa_seq++;
+    g_qa_active_id = id;
+    return id;
 }
 
 uint64_t spatter_qa_update(
@@ -664,7 +667,7 @@ uint64_t spatter_qa_update(
     qa_set_bitmap(rgba_ptr, rgba_len, w, h);
     qa_set_badge(badge_ptr, badge_len);
     if (g_qa_hwnd) qa_render_layered();
-    return g_qa_seq;
+    return g_qa_active_id;
 }
 
 void spatter_qa_close(void) {

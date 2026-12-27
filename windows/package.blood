@@ -90,6 +90,12 @@ Package {
             "spatter_pin_action_bar_fits",
             "spatter_clipboard_write_text_ex",
             "spatter_format_local_timestamp",
+            "spatter_capture_rect_begin",
+            "spatter_capture_fullscreen_begin",
+            "spatter_capture_w",
+            "spatter_capture_h",
+            "spatter_capture_copy",
+            "spatter_capture_free",
         ]
         windows: Link {
             c_sources: [
@@ -107,6 +113,7 @@ Package {
                 "gdi32",
                 "shell32",
                 "ole32",
+                "oleaut32",
                 "uuid",
                 "advapi32",
                 "comdlg32",
