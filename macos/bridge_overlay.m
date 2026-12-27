@@ -258,99 +258,190 @@ static uint64_t g_qa_next_id = 0ULL;
 @property (nonatomic, strong) NSTextField *badgeLabel;
 @property (nonatomic, strong) NSView *badgePill;
 @property (nonatomic, strong) NSTrackingArea *hoverArea;
+@property (nonatomic, assign) NSInteger hoveredIndex;
 - (void)applyBadgeText:(NSString *)badge;
-- (void)onQaCopy:(id)sender;
-- (void)onQaSave:(id)sender;
-- (void)onQaEdit:(id)sender;
-- (void)onQaPin:(id)sender;
-- (void)onQaOcr:(id)sender;
-- (void)onQaDel:(id)sender;
+- (NSInteger)sliceIndexAtPoint:(NSPoint)pt;
+- (void)emitSliceIndex:(NSInteger)idx;
 @end
+
+static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat rOuter, CGFloat startDeg, CGFloat endDeg) {
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p appendBezierPathWithArcWithCenter:center radius:rOuter startAngle:startDeg endAngle:endDeg clockwise:NO];
+    [p appendBezierPathWithArcWithCenter:center radius:rInner startAngle:endDeg endAngle:startDeg clockwise:YES];
+    [p closePath];
+    return p;
+}
 
 @implementation SpatterRadialQaView
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
         self.wantsLayer = YES;
+        self.hoveredIndex = -1;
         CGFloat size = frame.size.width;
         CGFloat cx = size * 0.5;
         CGFloat cy = size * 0.5;
 
-        // Translucent outer ring backdrop
-        NSView *ring = [[NSView alloc] initWithFrame:NSMakeRect(10.0, 10.0, size - 20.0, size - 20.0)];
-        ring.wantsLayer = YES;
-        ring.layer.cornerRadius = (size - 20.0) * 0.5;
-        ring.layer.backgroundColor = [NSColor colorWithSRGBRed:0.06 green:0.07 blue:0.10 alpha:0.86].CGColor;
-        ring.layer.borderWidth = 1.2;
-        ring.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16].CGColor;
-        [self addSubview:ring];
-
-        // Center circular thumbnail preview (96x96)
-        CGFloat thumbSize = 96.0;
-        self.thumbView = [[SpatterQaThumbView alloc] initWithFrame:NSMakeRect(cx - thumbSize * 0.5, cy - thumbSize * 0.5 + 8.0, thumbSize, thumbSize)];
+        // Center circular thumbnail preview (98x98) floating cleanly inside the donut hole
+        CGFloat thumbSize = 98.0;
+        self.thumbView = [[SpatterQaThumbView alloc] initWithFrame:NSMakeRect(cx - thumbSize * 0.5, cy - thumbSize * 0.5, thumbSize, thumbSize)];
         self.thumbView.imageScaling = NSImageScaleProportionallyUpOrDown;
         self.thumbView.wantsLayer = YES;
         self.thumbView.layer.cornerRadius = thumbSize * 0.5;
         self.thumbView.layer.masksToBounds = YES;
         self.thumbView.layer.borderWidth = 2.0;
-        self.thumbView.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.28].CGColor;
-        self.thumbView.layer.backgroundColor = [NSColor colorWithSRGBRed:0.05 green:0.055 blue:0.075 alpha:1.0].CGColor;
+        self.thumbView.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.32].CGColor;
+        self.thumbView.layer.backgroundColor = [NSColor colorWithSRGBRed:0.06 green:0.07 blue:0.10 alpha:1.0].CGColor;
         self.thumbView.toolTip = @"Click or press E to edit";
         [self addSubview:self.thumbView];
 
-        // Compact status badge pill under center thumbnail
-        self.badgePill = [[NSView alloc] initWithFrame:NSMakeRect(cx - 54.0, cy - thumbSize * 0.5 - 14.0, 108.0, 20.0)];
+        // Compact status badge pill tucked along the bottom rim of the center preview
+        self.badgePill = [[NSView alloc] initWithFrame:NSMakeRect(cx - 48.0, cy - thumbSize * 0.5 - 5.0, 96.0, 19.0)];
         self.badgePill.wantsLayer = YES;
-        self.badgePill.layer.cornerRadius = 10.0;
-        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.14 green:0.20 blue:0.28 alpha:0.95].CGColor;
+        self.badgePill.layer.cornerRadius = 9.5;
+        self.badgePill.layer.borderWidth = 1.0;
+        self.badgePill.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.18].CGColor;
+        self.badgePill.layer.backgroundColor = [NSColor colorWithSRGBRed:0.10 green:0.14 blue:0.20 alpha:0.96].CGColor;
         [self addSubview:self.badgePill];
 
-        self.badgeLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(6.0, 2.0, 96.0, 15.0)];
+        self.badgeLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(5.0, 2.0, 86.0, 14.0)];
         self.badgeLabel.bezeled = NO;
         self.badgeLabel.drawsBackground = NO;
         self.badgeLabel.editable = NO;
         self.badgeLabel.selectable = NO;
         self.badgeLabel.alignment = NSTextAlignmentCenter;
-        self.badgeLabel.font = [NSFont systemFontOfSize:10.0 weight:NSFontWeightSemibold];
+        self.badgeLabel.font = [NSFont systemFontOfSize:9.5 weight:NSFontWeightSemibold];
         self.badgeLabel.textColor = [NSColor colorWithSRGBRed:0.86 green:0.92 blue:0.99 alpha:1.0];
         self.badgeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.badgePill addSubview:self.badgeLabel];
-
-        // 6 radial action nodes around center (hexagonal orbit)
-        NSArray<NSString *> *titles = @[@"Copy\nC", @"Save\nS", @"OCR\nO", @"Edit\nE", @"Pin\nP", @"Del\n⌫"];
-        SEL actions[6] = {
-            @selector(onQaCopy:),
-            @selector(onQaSave:),
-            @selector(onQaOcr:),
-            @selector(onQaEdit:),
-            @selector(onQaPin:),
-            @selector(onQaDel:)
-        };
-        CGFloat anglesDeg[6] = { 90.0, 30.0, -30.0, -90.0, -150.0, 150.0 };
-        CGFloat orbitR = 104.0;
-        CGFloat nodeSize = 54.0;
-
-        for (int i = 0; i < 6; i++) {
-            double rad = anglesDeg[i] * M_PI / 180.0;
-            CGFloat bx = cx + (CGFloat)cos(rad) * orbitR - nodeSize * 0.5;
-            CGFloat by = cy + (CGFloat)sin(rad) * orbitR - nodeSize * 0.5;
-            NSColor *bg = (i == 0)
-                ? [NSColor colorWithSRGBRed:0.20 green:0.46 blue:0.96 alpha:0.96]
-                : (i == 5
-                    ? [NSColor colorWithSRGBRed:0.62 green:0.16 blue:0.20 alpha:0.92]
-                    : [NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.24 alpha:0.94]);
-
-            NSButton *btn = spatter_make_hud_button(titles[i], NSMakeRect(bx, by, nodeSize, nodeSize), self, actions[i], bg, [NSColor whiteColor], 10.5);
-            btn.layer.cornerRadius = nodeSize * 0.5;
-            btn.layer.borderWidth = 1.0;
-            btn.layer.borderColor = [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.20].CGColor;
-            [self addSubview:btn];
-        }
     }
     return self;
 }
 
+- (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
+
+// 6 pie slices form the ring directly (CCW degrees):
+// 0: Copy [60..120], 1: Save [0..60], 2: OCR [300..360], 3: Edit [240..300], 4: Pin [180..240], 5: Del [120..180]
+- (NSInteger)sliceIndexAtPoint:(NSPoint)pt {
+    CGFloat cx = self.bounds.size.width * 0.5;
+    CGFloat cy = self.bounds.size.height * 0.5;
+    CGFloat dx = pt.x - cx;
+    CGFloat dy = pt.y - cy;
+    CGFloat dist = hypot(dx, dy);
+    if (dist < 56.0 || dist > 148.0) return -1;
+    double deg = atan2(dy, dx) * 180.0 / M_PI;
+    if (deg < 0.0) deg += 360.0;
+    if (deg >= 60.0 && deg < 120.0) return 0;  // Copy (top)
+    if (deg >= 0.0 && deg < 60.0) return 1;    // Save (top-right)
+    if (deg >= 300.0 && deg < 360.0) return 2; // OCR (bottom-right)
+    if (deg >= 240.0 && deg < 300.0) return 3; // Edit (bottom)
+    if (deg >= 180.0 && deg < 240.0) return 4; // Pin (bottom-left)
+    return 5;                                  // Del (top-left, 120..180)
+}
+
+- (void)emitSliceIndex:(NSInteger)idx {
+    if (g_qa_id == 0ULL) return;
+    switch (idx) {
+        case 0: spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_id); break;
+        case 1: spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_id); break;
+        case 2: spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_id); break;
+        case 3: spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id); break;
+        case 4: spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_id); break;
+        case 5: spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_id); break;
+        default: break;
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    [[NSColor clearColor] setFill];
+    NSRectFillUsingOperation(self.bounds, NSCompositingOperationCopy);
+
+    CGFloat cx = self.bounds.size.width * 0.5;
+    CGFloat cy = self.bounds.size.height * 0.5;
+    CGPoint center = CGPointMake(cx, cy);
+
+    const CGFloat startAngles[6] = { 60.0, 0.0, 300.0, 240.0, 180.0, 120.0 };
+    const CGFloat gapDeg = 1.6;
+    NSArray<NSString *> *labels = @[@"Copy", @"Save", @"OCR", @"Edit", @"Pin", @"Del"];
+    NSArray<NSString *> *keys = @[@"C", @"S", @"O", @"E", @"P", @"⌫"];
+
+    CGContextRef ctx = [NSGraphicsContext currentContext].CGContext;
+    for (int i = 0; i < 6; i++) {
+        BOOL hovered = (self.hoveredIndex == i);
+        CGFloat rInner = 60.0;
+        CGFloat rOuter = hovered ? 144.0 : 134.0;
+        CGFloat a0 = startAngles[i] + gapDeg;
+        CGFloat a1 = startAngles[i] + 60.0 - gapDeg;
+        NSBezierPath *wedge = radial_wedge_path(center, rInner, rOuter, a0, a1);
+
+        NSColor *fillCol;
+        NSColor *strokeCol;
+        if (i == 0) {
+            fillCol = hovered
+                ? [NSColor colorWithSRGBRed:0.23 green:0.51 blue:0.96 alpha:0.98]
+                : [NSColor colorWithSRGBRed:0.15 green:0.35 blue:0.70 alpha:0.92];
+            strokeCol = [NSColor colorWithSRGBRed:0.58 green:0.78 blue:1.0 alpha:(hovered ? 0.85 : 0.40)];
+        } else if (i == 5) {
+            fillCol = hovered
+                ? [NSColor colorWithSRGBRed:0.82 green:0.20 blue:0.26 alpha:0.98]
+                : [NSColor colorWithSRGBRed:0.36 green:0.11 blue:0.15 alpha:0.92];
+            strokeCol = [NSColor colorWithSRGBRed:1.0 green:0.52 blue:0.56 alpha:(hovered ? 0.85 : 0.35)];
+        } else {
+            fillCol = hovered
+                ? [NSColor colorWithSRGBRed:0.20 green:0.25 blue:0.36 alpha:0.98]
+                : [NSColor colorWithSRGBRed:0.09 green:0.11 blue:0.16 alpha:0.92];
+            strokeCol = hovered
+                ? [NSColor colorWithSRGBRed:0.65 green:0.78 blue:1.0 alpha:0.75]
+                : [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.16];
+        }
+
+        CGContextSaveGState(ctx);
+        if (hovered) {
+            NSShadow *sh = [[NSShadow alloc] init];
+            sh.shadowBlurRadius = 14.0;
+            sh.shadowOffset = NSMakeSize(0, -2.0);
+            sh.shadowColor = [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.55];
+            [sh set];
+        }
+        [fillCol setFill];
+        [wedge fill];
+        CGContextRestoreGState(ctx);
+
+        [strokeCol setStroke];
+        wedge.lineWidth = hovered ? 1.8 : 1.0;
+        [wedge stroke];
+
+        // Label + key shortcut positioned cleanly along the slice bisector
+        double midRad = (double)(startAngles[i] + 30.0) * M_PI / 180.0;
+        CGFloat labelR = (rInner + rOuter) * 0.5 + (hovered ? 2.0 : 0.0);
+        CGFloat lx = cx + (CGFloat)cos(midRad) * labelR;
+        CGFloat ly = cy + (CGFloat)sin(midRad) * labelR;
+
+        NSDictionary *lblAttrs = @{
+            NSFontAttributeName: [NSFont systemFontOfSize:(hovered ? 12.5 : 11.5) weight:NSFontWeightSemibold],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.96 green:0.98 blue:1.0 alpha:(hovered ? 1.0 : 0.90)],
+        };
+        NSDictionary *keyAttrs = @{
+            NSFontAttributeName: [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightMedium],
+            NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.78 green:0.86 blue:0.98 alpha:(hovered ? 0.95 : 0.62)],
+        };
+        NSSize ls = [labels[i] sizeWithAttributes:lblAttrs];
+        NSSize ks = [keys[i] sizeWithAttributes:keyAttrs];
+        [labels[i] drawAtPoint:NSMakePoint(lx - ls.width * 0.5, ly - 1.0) withAttributes:lblAttrs];
+        [keys[i] drawAtPoint:NSMakePoint(lx - ks.width * 0.5, ly - ks.height - 1.0) withAttributes:keyAttrs];
+    }
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self sliceIndexAtPoint:pt];
+    if (idx != self.hoveredIndex) {
+        self.hoveredIndex = idx;
+        [self setNeedsDisplay:YES];
+    }
+}
 
 - (void)keyDown:(NSEvent *)event {
     if (g_qa_id == 0ULL) return;
@@ -373,8 +464,12 @@ static uint64_t g_qa_next_id = 0ULL;
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    (void)event;
-    if (g_qa_id > 0ULL) {
+    if (g_qa_id == 0ULL) return;
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    NSInteger idx = [self sliceIndexAtPoint:pt];
+    if (idx >= 0) {
+        [self emitSliceIndex:idx];
+    } else {
         spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_id);
     }
 }
@@ -403,7 +498,7 @@ static uint64_t g_qa_next_id = 0ULL;
     }
     self.hoverArea = [[NSTrackingArea alloc]
         initWithRect:self.bounds
-             options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect)
+             options:(NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect)
                owner:self
             userInfo:nil];
     [self addTrackingArea:self.hoverArea];
@@ -416,15 +511,12 @@ static uint64_t g_qa_next_id = 0ULL;
 
 - (void)mouseExited:(NSEvent *)event {
     (void)event;
+    if (self.hoveredIndex != -1) {
+        self.hoveredIndex = -1;
+        [self setNeedsDisplay:YES];
+    }
     if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_HOVER_EXIT, g_qa_id);
 }
-
-- (void)onQaCopy:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_id); }
-- (void)onQaSave:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_id); }
-- (void)onQaEdit:(id)sender { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id); }
-- (void)onQaPin:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_id); }
-- (void)onQaOcr:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_id); }
-- (void)onQaDel:(id)sender  { (void)sender; if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_id); }
 @end
 
 @interface SpatterQaCardView : NSView
@@ -589,7 +681,7 @@ uint64_t spatter_qa_show(
         if (g_qa_style == 1u) {
             // Radial menu centered at current mouse location, clamped inside active screen's visibleFrame.
             if (g_qa_panel) [g_qa_panel orderOut:nil];
-            const CGFloat dim = 300.0;
+            const CGFloat dim = 304.0;
             NSPoint mouse = [NSEvent mouseLocation];
             NSScreen *targetScr = spatter_active_cocoa_screen();
             for (NSScreen *s in [NSScreen screens]) {
@@ -615,6 +707,7 @@ uint64_t spatter_qa_show(
                 g_qa_radial_panel.opaque = NO;
                 g_qa_radial_panel.backgroundColor = [NSColor clearColor];
                 g_qa_radial_panel.hasShadow = YES;
+                g_qa_radial_panel.acceptsMouseMovedEvents = YES;
                 g_qa_radial_panel.hidesOnDeactivate = NO;
                 g_qa_radial_panel.releasedWhenClosed = NO;
                 g_qa_radial_panel.contentView = [[SpatterRadialQaView alloc] initWithFrame:NSMakeRect(0.0, 0.0, dim, dim)];
@@ -625,6 +718,8 @@ uint64_t spatter_qa_show(
             g_qa_radial_panel.sharingType = sharing;
             SpatterRadialQaView *rv = (SpatterRadialQaView *)g_qa_radial_panel.contentView;
             rv.thumbView.image = img;
+            rv.hoveredIndex = -1;
+            [rv setNeedsDisplay:YES];
             [rv applyBadgeText:badgeStr];
             [g_qa_radial_panel makeKeyAndOrderFront:nil];
             [g_qa_radial_panel makeFirstResponder:rv];
@@ -687,6 +782,8 @@ uint64_t spatter_qa_update(
         if (g_qa_radial_panel && g_qa_radial_panel.isVisible) {
             SpatterRadialQaView *rv = (SpatterRadialQaView *)g_qa_radial_panel.contentView;
             rv.thumbView.image = img;
+            rv.hoveredIndex = -1;
+            [rv setNeedsDisplay:YES];
             [rv applyBadgeText:badgeStr];
             out_id = g_qa_id;
         } else if (g_qa_panel && g_qa_panel.isVisible) {
