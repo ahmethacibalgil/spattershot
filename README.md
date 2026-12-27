@@ -1,8 +1,19 @@
-# SpatterShot
+<p align="center">
+  <img src="assets/AppIcon.png" alt="SpatterShot logo" width="120" />
+</p>
 
-**0-Network macOS & Windows GPU auto-redact screenshot studio.**
+<h1 align="center">SpatterShot</h1>
+
+<p align="center">
+  <strong>0-Network macOS &amp; Windows GPU auto-redact screenshot studio.</strong>
+</p>
 
 SpatterShot captures screen areas, windows, full displays, scrolling views, clipboard images, or local files, detects sensitive data locally with native OS OCR (Apple Vision on macOS, Windows.Media.Ocr on Windows), and renders crisp GPU annotations with zero network access and metadata-free exports.
+
+<p align="center">
+  <img src="assets/preview-editor.png" alt="SpatterShot GPU Editor with Auto-Redact and Annotations" width="49%" />
+  <img src="assets/preview-preferences.png" alt="SpatterShot Tabbed Preferences and Hotkey Recorder" width="49%" />
+</p>
 
 ## Platform Support
 
@@ -61,8 +72,9 @@ xattr -dr com.apple.quarantine /Applications/SpatterShot.app
 Requires Blood `v0.0.23` (`~/.local/blood/blood`) and Xcode Command Line Tools:
 
 ```bash
+blood pkg fetch
 cd app && blood test
-./scripts/bundle_macos.sh
+cd .. && ./scripts/bundle_macos.sh
 ./scripts/package_dmg.sh
 ```
 

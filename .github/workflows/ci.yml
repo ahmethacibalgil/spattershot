@@ -27,8 +27,9 @@ jobs:
           fi
           "$HOME/.local/blood/blood" --version || true
 
-      - name: Run workspace tests
+      - name: Fetch verified Blood dependencies and run workspace tests
         run: |
+          "$HOME/.local/blood/blood" pkg fetch
           cd app && "$HOME/.local/blood/blood" test
 
       - name: Build macOS release app bundle and verify 0-Network linkage

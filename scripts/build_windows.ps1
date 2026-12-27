@@ -169,6 +169,12 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
         throw "Required OCR wrapper DLL not found at $OcrDllOut"
     }
 
+    Write-Host "==> Fetching verified Blood dependencies" -ForegroundColor Cyan
+    & $BloodBin pkg fetch
+    if ($LASTEXITCODE -ne 0) {
+        throw "blood pkg fetch failed (exit code $LASTEXITCODE)"
+    }
+
     Write-Host "==> Running core tests (pure Blood)" -ForegroundColor Cyan
     Push-Location (Join-Path $RepoRoot "core")
     try {

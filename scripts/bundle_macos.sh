@@ -16,6 +16,9 @@ if [[ ! -x "$BLOOD_BIN" ]]; then
   exit 1
 fi
 
+echo "==> Fetching verified Blood dependencies..."
+(cd "$ROOT_DIR" && "$BLOOD_BIN" pkg fetch)
+
 echo "==> Building SpatterShot $VERSION (release)..."
 (cd "$APP_SRC_DIR" && "$BLOOD_BIN" build --release -o app)
 
