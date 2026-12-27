@@ -953,7 +953,7 @@ pub fn handle_editor_action(
             ui_state.custom_hk_editing = slot_id
             ui_state.custom_hk_text = ""
         }
-        .CustomHotkeyInput(move text) => {
+        .CustomHotkeyInput(text) => {
             ui_state.custom_hk_text = move text
         }
         .CancelCustomHotkey => {
