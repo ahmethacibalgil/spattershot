@@ -5,7 +5,7 @@
 <h1 align="center">SpatterShot</h1>
 
 <p align="center">
-  <strong>0-Network macOS &amp; Windows GPU auto-redact screenshot studio, built in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong>
+  <strong>0-Network macOS, Windows &amp; Linux GPU auto-redact screenshot studio, built in <a href="https://github.com/anomalyco/blood">Blood</a>.</strong>
 </p>
 
 <p align="center">
@@ -13,7 +13,7 @@
   <a href="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml"><img src="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="assets/badges/network.svg" alt="0-Network" />
   <img src="assets/badges/blood.svg" alt="Written in Blood (63%)" />
-  <img src="assets/badges/platforms.svg" alt="macOS | Windows" />
+  <img src="assets/badges/platforms.svg" alt="macOS | Windows | Linux" />
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
 
