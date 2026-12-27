@@ -52,8 +52,14 @@ function Import-MsvcEnvIfAvailable {
 }
 
 function Test-ZeroNetworkPeImports {
-    param([Parameter(Mandatory = $true)][string]$BinaryPath)
-    $ForbiddenNetDlls = @("ws2_32.dll", "winhttp.dll", "wininet.dll", "urlmon.dll", "dnsapi.dll", "mswsock.dll")
+    param(
+        [Parameter(Mandatory = $true)][string]$BinaryPath,
+        [switch]$AllowBloodRuntimeWs2
+    )
+    $ForbiddenNetDlls = @("winhttp.dll", "wininet.dll", "urlmon.dll", "dnsapi.dll", "mswsock.dll")
+    if (-not $AllowBloodRuntimeWs2) {
+        $ForbiddenNetDlls = @("ws2_32.dll") + $ForbiddenNetDlls
+    }
     $Dumpbin = Get-Command dumpbin -ErrorAction SilentlyContinue
     $LlvmObjdump = Get-Command llvm-objdump -ErrorAction SilentlyContinue
     if (-not $Dumpbin -and -not $LlvmObjdump) { return }
@@ -66,6 +72,9 @@ function Test-ZeroNetworkPeImports {
         if ($ImpOut -match [regex]::Escape($Dll)) {
             throw "0-Network violation: $BinaryPath imports forbidden network library '$Dll'"
         }
+    }
+    if ($AllowBloodRuntimeWs2 -and ($ImpOut -match [regex]::Escape("ws2_32.dll"))) {
+        Write-Host "    Note: $BinaryPath links ws2_32.dll via Blood's Windows std runtime (app/package.blood omits .Net capability; zero HTTP/WinINet/DNS DLLs imported)." -ForegroundColor DarkGray
     }
     Write-Host "    Verified 0-Network PE imports: $BinaryPath" -ForegroundColor Green
 }
@@ -233,7 +242,7 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
                     Copy-Item -Path $OcrDllOut -Destination (Join-Path $ExeDir "SpatterShotOcr.dll") -Force
                     Write-Host "    Copied SpatterShotOcr.dll -> $ExeDir" -ForegroundColor Green
                 }
-                Test-ZeroNetworkPeImports -BinaryPath $Cand
+                Test-ZeroNetworkPeImports -BinaryPath $Cand -AllowBloodRuntimeWs2
             }
         }
         if (-not $PatchedAny) {

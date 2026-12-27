@@ -63,7 +63,7 @@ xattr -dr com.apple.quarantine /Applications/SpatterShot.app
 - `app/package.blood` declares `caps: [.Fs, .Process, .Stdio, .Env]` and omits `.Net`.
 - Temporary capture and session files live only in user-private directories (`~/.cache/spattershot/` on macOS with `0700`, `%LOCALAPPDATA%\SpatterShot\` on Windows) and are deleted immediately after loading.
 - **macOS verification:** `scripts/bundle_macos.sh` runs `otool -L` and rejects any network framework (`CFNetwork`, `Network.framework`, `WebKit`, `NSURLSession`, `libcurl`, `libssl`).
-- **Windows verification:** `scripts/build_windows.ps1` inspects PE imports on both `SpatterShot.exe` and `SpatterShotOcr.dll` and rejects `ws2_32.dll`, `winhttp.dll`, `wininet.dll`, `urlmon.dll`, `dnsapi.dll`, and `mswsock.dll`.
+- **Windows verification:** `scripts/build_windows.ps1` inspects PE imports: `SpatterShotOcr.dll` and our Win32 bridge link zero network libraries (including zero `ws2_32.dll`), and `SpatterShot.exe` rejects `winhttp.dll`, `wininet.dll`, `urlmon.dll`, `dnsapi.dll`, and `mswsock.dll` (note: Blood's Windows `std` runtime links `ws2_32.dll` at the toolchain level, while `app/package.blood` omits `.Net` so application code cannot open network connections).
 
 ## Build From Source
 
