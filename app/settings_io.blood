@@ -574,6 +574,38 @@ priv fn win_vk_for_custom(key_ch: u32) -> Option<u32> {
     if key_ch >= 1001u32 && key_ch <= 1012u32 {
         return .Some(0x70u32 + (key_ch - 1001u32)) // VK_F1..VK_F12
     }
+    if key_ch == 1099u32 {
+        return .Some(0x2Cu32) // VK_SNAPSHOT (PrintScreen)
+    }
+    .None
+}
+
+pub fn check_custom_hotkey_conflict(
+    slot_id: u32,
+    hk: spattershot.core.CustomHotkey,
+    set: spattershot.core.AppSettings,
+) -> Option<str> {
+    if slot_id != HOTKEY_CAPTURE_AREA {
+        if set.custom_hotkey_area is .Some(o) && o == hk { return .Some("Area") }
+    }
+    if slot_id != HOTKEY_CAPTURE_FULLSCREEN {
+        if set.custom_hotkey_fullscreen is .Some(o) && o == hk { return .Some("Fullscreen") }
+    }
+    if slot_id != HOTKEY_CAPTURE_PREV {
+        if set.custom_hotkey_prev_area is .Some(o) && o == hk { return .Some("Prev Area") }
+    }
+    if slot_id != HOTKEY_CAPTURE_SCROLL {
+        if set.custom_hotkey_scrolling is .Some(o) && o == hk { return .Some("Scroll Cap") }
+    }
+    if slot_id != HOTKEY_CAPTURE_OCR {
+        if set.custom_hotkey_ocr is .Some(o) && o == hk { return .Some("Capture OCR") }
+    }
+    if slot_id != HOTKEY_CAPTURE_COPY {
+        if set.custom_hotkey_copy_redacted is .Some(o) && o == hk { return .Some("Capture Copy") }
+    }
+    if slot_id != HOTKEY_CAPTURE_PIN {
+        if set.custom_hotkey_pin is .Some(o) && o == hk { return .Some("Capture Pin") }
+    }
     .None
 }
 

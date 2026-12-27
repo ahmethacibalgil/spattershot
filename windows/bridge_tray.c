@@ -136,6 +136,10 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
+    if (msg == (WM_USER + 102)) {
+        tray_push((int32_t)SPATTER_TRAY_SHOW_EDITOR);
+        return 0;
+    }
     if (g_wm_taskbar_created != 0 && msg == g_wm_taskbar_created) {
         g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
         return 0;
@@ -231,6 +235,64 @@ static void mark_clipboard_transient(void) {
     }
 }
 
+static void try_write_cf_dib_from_png(const uint8_t *png_ptr, uint64_t png_len) {
+    if (!png_ptr || png_len == 0) return;
+    if (spatter_decode_begin(png_ptr, png_len) == 0) {
+        spatter_decode_free();
+        return;
+    }
+    uint64_t w = spatter_decode_w();
+    uint64_t h = spatter_decode_h();
+    if (w == 0 || h == 0 || w > 16384u || h > 16384u) {
+        spatter_decode_free();
+        return;
+    }
+    uint64_t rgba_len = w * h * 4u;
+    uint8_t *rgba = (uint8_t *)malloc((size_t)rgba_len);
+    if (!rgba) {
+        spatter_decode_free();
+        return;
+    }
+    if (spatter_decode_copy(rgba, rgba_len) == rgba_len) {
+        SIZE_T dib_bytes = sizeof(BITMAPINFOHEADER) + (SIZE_T)(w * h * 4u);
+        HGLOBAL h_dib = GlobalAlloc(GMEM_MOVEABLE, dib_bytes);
+        if (h_dib) {
+            uint8_t *dst = (uint8_t *)GlobalLock(h_dib);
+            if (dst) {
+                BITMAPINFOHEADER bih;
+                ZeroMemory(&bih, sizeof(bih));
+                bih.biSize = sizeof(BITMAPINFOHEADER);
+                bih.biWidth = (LONG)w;
+                bih.biHeight = (LONG)h; // bottom-up for maximum CF_DIB compatibility
+                bih.biPlanes = 1;
+                bih.biBitCount = 32;
+                bih.biCompression = BI_RGB;
+                memcpy(dst, &bih, sizeof(bih));
+
+                uint8_t *px = dst + sizeof(bih);
+                for (uint64_t y = 0; y < h; ++y) {
+                    const uint8_t *src_row = rgba + ((h - 1u - y) * w * 4u);
+                    uint8_t *dst_row = px + (y * w * 4u);
+                    for (uint64_t x = 0; x < w; ++x) {
+                        dst_row[x * 4u + 0] = src_row[x * 4u + 2]; // B
+                        dst_row[x * 4u + 1] = src_row[x * 4u + 1]; // G
+                        dst_row[x * 4u + 2] = src_row[x * 4u + 0]; // R
+                        dst_row[x * 4u + 3] = src_row[x * 4u + 3]; // A
+                    }
+                }
+                GlobalUnlock(h_dib);
+                if (!SetClipboardData(CF_DIB, h_dib)) {
+                    GlobalFree(h_dib);
+                }
+            } else {
+                GlobalFree(h_dib);
+            }
+        }
+    }
+    free(rgba);
+    spatter_decode_free();
+}
+
 uint64_t spatter_clipboard_write_png_ex(const uint8_t *png_ptr, uint64_t png_len, uint32_t transient) {
     if (!png_ptr || png_len == 0) return 0;
     UINT fmt_png = RegisterClipboardFormatW(L"PNG");
@@ -258,6 +320,8 @@ uint64_t spatter_clipboard_write_png_ex(const uint8_t *png_ptr, uint64_t png_len
         CloseClipboard();
         return 0;
     }
+    // Also provide CF_DIB for apps that do not read the registered "PNG" format.
+    try_write_cf_dib_from_png(png_ptr, png_len);
     if (transient) {
         mark_clipboard_transient();
     }
@@ -358,6 +422,24 @@ void spatter_clipboard_free(void) {
     ReleaseSRWLockExclusive(&g_win_buf_lock);
 }
 
+#define WM_SPATTER_ACTIVATE (WM_USER + 102)
+
+static void enable_dpi_awareness_once(void) {
+    static bool s_done = false;
+    if (s_done) return;
+    s_done = true;
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32) return;
+    typedef BOOL (WINAPI *SetCtxFn)(HANDLE);
+    SetCtxFn fn = (SetCtxFn)(void *)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+    if (fn) {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+        fn((HANDLE)(intptr_t)-4);
+    } else {
+        SetProcessDPIAware();
+    }
+}
+
 static void hide_console_if_needed(void) {
     char dbg[8];
     DWORD n = GetEnvironmentVariableA("SPATTERSHOT_DEBUG_CONSOLE", dbg, (DWORD)sizeof(dbg));
@@ -370,11 +452,16 @@ static void hide_console_if_needed(void) {
 }
 
 uint32_t spatter_single_instance_acquire(void) {
+    enable_dpi_awareness_once();
     hide_console_if_needed();
     if (g_single_mutex) return 1u;
     HANDLE m = CreateMutexW(NULL, TRUE, L"Local\\SpatterShotSingleInstance");
     if (!m) return 0u;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND existing = FindWindowW(L"SpatterShotTrayClass", NULL);
+        if (existing) {
+            PostMessageW(existing, WM_SPATTER_ACTIVATE, 0, 0);
+        }
         CloseHandle(m);
         return 0u;
     }

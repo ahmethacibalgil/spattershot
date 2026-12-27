@@ -84,7 +84,17 @@ Outputs in `dist\`:
 - `SpatterShot-1.0.0-windows-x86_64.zip` + `.sha256` (Portable)
 - `SpatterShot-1.0.0-windows-x86_64-setup.exe` + `.sha256` (Inno Setup installer with Start Menu shortcut, optional Desktop icon, Launch at Login, and **Open With** image integration)
 
-Note: Unsigned Windows executables trigger a **Microsoft Defender SmartScreen** warning until code-signed; verify the download using the accompanying `.sha256` file before running.
+Note: Unsigned Windows executables trigger a **Microsoft Defender SmartScreen** warning until code-signed; verify the download using the accompanying `.sha256` file before running. For release binaries, link with the Windows GUI subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`) to avoid any launch-time console flash (at runtime, `hide_console_if_needed()` also detaches attached consoles unless `SPATTERSHOT_DEBUG_CONSOLE=1`).
+
+### Windows Verification Checklist
+
+- **Paths & UTF-8:** Open/save screenshots under paths with spaces and Turkish characters (e.g. `Masaüstü\örnek görüntü.png`).
+- **Multi-Monitor & DPI:** Test at `125%`, `150%`, and `200%` scaling and with a secondary monitor at negative coordinates (`SM_XVIRTUALSCREEN < 0`).
+- **Clipboard Interop:** Paste (`Ctrl+V`) into Paint, Word, PowerPoint, Slack/Teams (`CF_DIB`), and browsers/Discord (`PNG`).
+- **Shortcuts:** Test `Ctrl+Shift+4`, custom shortcuts (`Ctrl+Shift+S`, `Alt+4`, `PrintScreen`), and duplicate conflict blocking.
+- **Tray & Single Instance:** Verify bottom-right system tray icon, right-click menu, Corner Card placement, and second launch raising the existing window.
+- **WinRT OCR:** Confirm Auto-Redact detects secrets with local Windows OCR language packs (pass `-DisableWinRtOcr` only when building without Windows 10/11 SDK C++/WinRT headers).
+- **HDR / Fullscreen Games (Roadmap):** `BitBlt` (`CAPTUREBLT`) handles standard desktop/window capture; Windows Graphics Capture (WGC) can be added later for protected/HDR exclusive-fullscreen content.
 
 ## License
 

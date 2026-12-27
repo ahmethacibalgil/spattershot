@@ -76,7 +76,7 @@ extern "C" char *spatter_winrt_ocr_rgba(
     uint64_t h
 ) {
     if (!rgba_ptr || w == 0 || h == 0 || rgba_len < w * h * 4u) {
-        return dup_cstr("{\"lines\":[]}");
+        return dup_cstr("[]");
     }
 
     try {
@@ -84,7 +84,7 @@ extern "C" char *spatter_winrt_ocr_rgba(
 
         OcrEngine engine = OcrEngine::TryCreateFromUserProfileLanguages();
         if (!engine) {
-            return dup_cstr("{\"lines\":[]}");
+            return dup_cstr("[]");
         }
 
         // Convert straight RGBA8 to array_view for SoftwareBitmap
@@ -106,7 +106,7 @@ extern "C" char *spatter_winrt_ocr_rgba(
         double inv_h = 1.0 / static_cast<double>(h);
 
         std::ostringstream oss;
-        oss << "{\"lines\":[";
+        oss << "[";
         bool first_line = true;
 
         for (auto const &line : result.Lines()) {
@@ -159,10 +159,10 @@ extern "C" char *spatter_winrt_ocr_rgba(
                 << ",\"h\":" << (ry - ly)
                 << ",\"tokens\":" << toks.str() << "}";
         }
-        oss << "]}";
+        oss << "]";
         return dup_cstr(oss.str());
     } catch (...) {
-        return dup_cstr("{\"lines\":[]}");
+        return dup_cstr("[]");
     }
 }
 

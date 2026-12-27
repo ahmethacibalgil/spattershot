@@ -280,6 +280,9 @@ priv fn custom_key_name(key_ch: u32) -> str {
     if key_ch >= 1001u32 && key_ch <= 1012u32 {
         return "F${key_ch - 1000u32}"
     }
+    if key_ch == 1099u32 {
+        return "PrintScreen"
+    }
     "?"
 }
 
@@ -293,8 +296,8 @@ pub fn CustomHotkey.label(hk: CustomHotkey, is_windows: bool) -> str {
     "${out}${custom_key_name(hk.key_ch)}"
 }
 
-/// Parses user text like `"Ctrl+Shift+S"`, `"Alt+4"`, `"Ctrl+Alt+F9"`, `"Win+Shift+X"`.
-/// Requires at least one modifier key (`Ctrl`, `Alt`/`Opt`, `Shift`, or `Cmd`/`Win`) and a valid key.
+/// Parses user text like `"Ctrl+Shift+S"`, `"Alt+4"`, `"Ctrl+Alt+F9"`, `"Win+Shift+X"`, or `"PrintScreen"`.
+/// Requires at least one modifier key (except standalone `PrintScreen`/`PrtSc`) and a valid key.
 pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
     let hk = CustomHotkey { enabled: true }
     let start: u64 = 0u64
@@ -339,6 +342,8 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
                     hk.key_ch = 1011u32
                 } else if tok == "f12" {
                     hk.key_ch = 1012u32
+                } else if tok == "printscreen" || tok == "prtsc" || tok == "prtscr" || tok == "print" {
+                    hk.key_ch = 1099u32
                 } else {
                     return .None
                 }
@@ -348,7 +353,8 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
         i += 1u64
     }
     let has_mod = hk.ctrl || hk.alt || hk.shift || hk.meta
-    if !has_mod || hk.key_ch == 0u32 { return .None }
+    if hk.key_ch == 0u32 { return .None }
+    if !has_mod && hk.key_ch != 1099u32 { return .None }
     .Some(hk)
 }
 

@@ -562,3 +562,41 @@ uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len) {
     memcpy(out_ptr, g_cap_buf, (size_t)g_cap_len);
     return g_cap_len;
 }
+
+#ifndef DWMWA_EXTENDED_FRAME_BOUNDS
+#define DWMWA_EXTENDED_FRAME_BOUNDS 9
+#endif
+
+// Interactive window-under-cursor bounds helper (used by Windows Capture Window mode).
+uint32_t spatter_win_select_window_rect(void) {
+    POINT cursor;
+    GetCursorPos(&cursor);
+    HWND hit = WindowFromPoint(cursor);
+    if (!hit) return spatter_select_screen_rect();
+    HWND root = GetAncestor(hit, GA_ROOT);
+    if (!root) root = hit;
+
+    RECT rc;
+    ZeroMemory(&rc, sizeof(rc));
+    typedef HRESULT (WINAPI *DwmGetAttrFn)(HWND, DWORD, PVOID, DWORD);
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    bool got_dwm = false;
+    if (dwm) {
+        DwmGetAttrFn fn = (DwmGetAttrFn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        if (fn && SUCCEEDED(fn(root, DWMWA_EXTENDED_FRAME_BOUNDS, &rc, sizeof(rc)))) {
+            got_dwm = true;
+        }
+        FreeLibrary(dwm);
+    }
+    if (!got_dwm && !GetWindowRect(root, &rc)) {
+        return spatter_select_screen_rect();
+    }
+    if (rc.right <= rc.left || rc.bottom <= rc.top) {
+        return spatter_select_screen_rect();
+    }
+    g_sel_x = (int32_t)rc.left;
+    g_sel_y = (int32_t)rc.top;
+    g_sel_w = (uint32_t)(rc.right - rc.left);
+    g_sel_h = (uint32_t)(rc.bottom - rc.top);
+    return 1u;
+}

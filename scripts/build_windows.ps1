@@ -13,8 +13,10 @@
 param(
     [switch]$TestOnly,
     [switch]$SkipNativeCheck,
-    [switch]$EnableWinRtOcr
+    [switch]$DisableWinRtOcr
 )
+
+$UseWinRtOcr = -not $DisableWinRtOcr
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
@@ -59,8 +61,8 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
             $OutDir = Join-Path $RepoRoot "target\windows-bridge"
             New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
             $Sources = Get-ChildItem -Path (Join-Path $RepoRoot "windows\bridge_*.c")
-            $ExtraCFlags = if ($EnableWinRtOcr) { @("-DSPATTER_ENABLE_WINRT_OCR") } else { @() }
-            $ExtraMsvcFlags = if ($EnableWinRtOcr) { @("/DSPATTER_ENABLE_WINRT_OCR") } else { @() }
+            $ExtraCFlags = if ($UseWinRtOcr) { @("-DSPATTER_ENABLE_WINRT_OCR") } else { @() }
+            $ExtraMsvcFlags = if ($UseWinRtOcr) { @("/DSPATTER_ENABLE_WINRT_OCR") } else { @() }
             foreach ($Src in $Sources) {
                 $Obj = Join-Path $OutDir ($Src.BaseName + ".obj")
                 if ($ClangCmd) {
@@ -74,7 +76,7 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
                     throw "Failed to compile $($Src.Name) (exit code $LASTEXITCODE)"
                 }
             }
-            if ($EnableWinRtOcr) {
+            if ($UseWinRtOcr) {
                 $WinRtSrc = Join-Path $RepoRoot "windows\winrt_ocr.cpp"
                 $WinRtObj = Join-Path $OutDir "winrt_ocr.obj"
                 if ($MsvcCmd) {

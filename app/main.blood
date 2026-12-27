@@ -34,7 +34,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 write_line("spattershot ${spattershot.core.VERSION}")
                 return 0u8
             } else if a == "--help" || a == "-h" {
-                write_line("SpatterShot ${spattershot.core.VERSION} - 0-Network macOS Auto-Redact Screenshot Studio")
+                write_line("SpatterShot ${spattershot.core.VERSION} - 0-Network Auto-Redact Screenshot Studio")
                 write_line("Usage:")
                 write_line("  spattershot                Start in Menu Bar")
                 write_line("  spattershot --capture      Capture screen area immediately")

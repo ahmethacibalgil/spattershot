@@ -428,7 +428,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                     ui.kit.button(mut v, "s_dir_btn", "~/${set.save_dir.subpath()}", action_btn_style(false, false), .Dark, .CycleSaveDir)
                 }
                 ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
-                ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Retina Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
+                ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
                 ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
                 ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
             }
