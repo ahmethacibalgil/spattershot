@@ -219,9 +219,9 @@ priv fn exec_screencapture_to_temp(
     loaded
 }
 
-/// Runs native screen capture (Win32 region/window picker + BitBlt on Windows; macOS screencapture CLI on macOS).
+/// Runs native screen capture (Win32/BitBlt on Windows; Wayland portal/grim/slurp or X11 GTK on Linux; screencapture CLI on macOS).
 pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
-    if std.os.target() is .Windows {
+    if !(std.os.target() is .MacOs) {
         let picked = if window_mode {
             spattershot.macos.select_window_rect()
         } else {
@@ -243,13 +243,13 @@ pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.s
     exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
-/// Captures an exact screen-space rectangle (Win32 BitBlt on Windows; macOS screencapture `-R` on macOS).
+/// Captures an exact screen-space rectangle (native bridge on Windows/Linux; macOS screencapture `-R` on macOS).
 pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     if r.w == 0u32 || r.h == 0u32 { return .None }
     if spattershot.macos.capture_rect_rgba(r.x, r.y, r.w, r.h) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
-    if std.os.target() is .Windows { return .None }
+    if !(std.os.target() is .MacOs) { return .None }
     let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
     let argv: Vec<str> = [
         "/usr/sbin/screencapture",
@@ -260,12 +260,12 @@ pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Im
     exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
-/// Captures a full display (Win32 BitBlt on Windows; macOS screencapture `-D/-m` on macOS).
+/// Captures a full display (native bridge on Windows/Linux; macOS screencapture `-D/-m` on macOS).
 pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     if spattershot.macos.capture_fullscreen_rgba(display_idx) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
-    if std.os.target() is .Windows { return .None }
+    if !(std.os.target() is .MacOs) { return .None }
     let .Some(tmp_path) = secure_capture_temp_path() else { return .None }
     let argv: Vec<str> = if display_idx > 0u32 {
         ["/usr/sbin/screencapture", "-D", "${display_idx}", "-x"]

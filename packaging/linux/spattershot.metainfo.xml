@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.ahmethacibalgil.spattershot</id>
+  <name>SpatterShot</name>
+  <summary>0-Network GPU auto-redact screenshot studio</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>SpatterShot captures screen areas, windows, full displays, and scrolling views, detects sensitive data 100% locally with Tesseract OCR, and renders GPU annotations with zero network access and metadata-free exports.</p>
+  </description>
+  <launchable type="desktop-id">spattershot.desktop</launchable>
+  <url type="homepage">https://github.com/ahmethacibalgil/spattershot</url>
+  <url type="bugtracker">https://github.com/ahmethacibalgil/spattershot/issues</url>
+  <developer id="io.github.ahmethacibalgil">
+    <name>Ahmet Faruk Hacibalgil</name>
+  </developer>
+  <releases>
+    <release version="1.0.0" date="2026-12-27"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

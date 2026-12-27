@@ -76,28 +76,79 @@ jobs:
             dist/SpatterShot-*-windows-x86_64-setup.exe
             dist/SpatterShot-*-windows-x86_64-setup.exe.sha256
 
-  verify-linux-stubs:
+  verify-linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile-check Linux bridge stubs and verify ABI + Windows mirror sync
+      - name: Install Linux build, runtime, OCR, and packaging dependencies
         run: |
-          gcc -c -std=c17 -Wall -Wextra -Werror -I macos macos/linux_bridge_stubs.c -o /tmp/linux_bridge_stubs.o
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            clang lld libc6-dev pkg-config make python3 binutils dpkg-dev rpm \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libfreetype6-dev libharfbuzz-dev libfontconfig1-dev libdbus-1-dev \
+            libgtk-3-dev libgtk-layer-shell-dev libgdk-pixbuf-2.0-dev libcairo2-dev libpango1.0-dev \
+            libpng-dev libjpeg-turbo8-dev \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur \
+            xvfb xauth xclip wl-clipboard grim slurp dbus-x11
+
+      - name: Install Blood v0.0.23 (Linux x86-64)
+        run: |
+          mkdir -p "$HOME/.local/blood"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
+          BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -executable | head -n 1)"
+          if [[ -z "$BLOOD_FOUND" ]]; then
+            echo "error: blood binary not found in Linux release archive" >&2
+            exit 1
+          fi
+          cp -R "$(dirname "$BLOOD_FOUND")/." "$HOME/.local/blood/"
+          chmod +x "$HOME/.local/blood/blood"
+          "$HOME/.local/blood/blood" --version
+
+      - name: Verify Windows mirror sync and strict C compile of Linux bridge
+        run: |
           for f in capture image ocr overlay pins tray; do
             diff -u "macos/win_bridge_${f}.c" "windows/bridge_${f}.c"
           done
           diff -u macos/windows_bridge.h windows/windows_bridge.h
           diff -u macos/windows_bridge_internal.h windows/windows_bridge_internal.h
-          python3 - <<'PY'
-          import re, pathlib
-          def syms(path):
-              txt = pathlib.Path(path).read_text(encoding='utf-8')
-              return set(re.findall(r'"(spatter_[a-z0-9_]+)"', txt))
-          s_mac = syms("macos/package.blood")
-          s_win = syms("windows/package.blood")
-          s_lnx = set(re.findall(r'\b(spatter_[a-z0-9_]+)\s*\(', pathlib.Path("macos/linux_bridge_stubs.c").read_text(encoding='utf-8')))
-          assert s_mac == s_win == s_lnx, f"ABI mismatch: mac^win={s_mac ^ s_win}, mac^lnx={s_mac ^ s_lnx}"
-          print(f"Verified {len(s_mac)} shared FFI symbols across macOS, Windows, and Linux stubs.")
-          PY
+          for f in macos/linux_bridge_*.c; do
+            clang -c -std=c17 -Wall -Wextra -Werror -I macos \
+              $(pkg-config --cflags gtk+-3.0 gdk-pixbuf-2.0 pangocairo cairo dbus-1 libpng libjpeg) \
+              "$f" -o "/tmp/$(basename "$f").o"
+          done
+
+      - name: Run all Linux tests, release build, and 0-Network ELF audit
+        run: |
+          BLOOD_BIN="$HOME/.local/blood/blood" xvfb-run -a -s "-screen 0 1280x800x24" ./scripts/build_linux.sh
+
+      - name: Package .deb and .rpm (x86_64)
+        run: |
+          ./scripts/package_deb.sh
+          ./scripts/package_rpm.sh
+
+      - name: Package Arch Linux .pkg.tar.zst (x86_64)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux/archlinux:base-devel bash -lc '
+            set -euo pipefail
+            mkdir -p /work/dist/linux
+            cp -r /src/LICENSE /src/assets /src/packaging /src/scripts /work/
+            cp -f /out/linux/spattershot /work/dist/linux/spattershot
+            cd /work && ./scripts/package_arch.sh
+            cp -f dist/*.pkg.tar.* dist/*.pkg.tar.*.sha256 /out/
+          '
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: spattershot-linux-packages
+          path: |
+            dist/spattershot_*.deb
+            dist/spattershot_*.deb.sha256
+            dist/spattershot-*.rpm
+            dist/spattershot-*.rpm.sha256
+            dist/spattershot-*.pkg.tar.*
+            dist/spattershot-*.pkg.tar.*.sha256
 

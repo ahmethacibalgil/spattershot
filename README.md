@@ -76,6 +76,29 @@ scoop install spattershot
 - Unsigned executables trigger Microsoft Defender SmartScreen until code-signed; verify downloads using the accompanying `.sha256`.
 - On Turkish-Q keyboards, prefer `Ctrl+Shift+4`, `Ctrl+Shift+S`, or `PrintScreen` instead of `Ctrl+Alt+<key>` (AltGr).
 
+### Linux (Wayland & X11, `x86_64` / `arm64`)
+
+**Debian / Ubuntu (`.deb`):**
+
+```bash
+sudo apt install ./spattershot_1.0.0_amd64.deb
+```
+
+**Fedora / RHEL (`.rpm`):**
+
+```bash
+sudo dnf install ./spattershot-1.0.0-1.*.rpm
+```
+
+**Arch Linux (`.pkg.tar.zst`):**
+
+```bash
+sudo pacman -U ./spattershot-1.0.0-1-*.pkg.tar.zst
+```
+
+- Works on both **Wayland** (`xdg-desktop-portal` / `grim`+`slurp`, `wl-clipboard`, optional `gtk-layer-shell`) and **X11** (GTK3 overlay picker, `xclip`, `xdotool`).
+- Local OCR uses `tesseract-ocr` (`eng` + `tur` recommended; dark-mode auto-inversion and contrast stretching enabled).
+
 ---
 
 ## Key Features
@@ -101,7 +124,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 | `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~63%** (~14.9k LOC) | GPU editor UI, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
 | `macos/bridge_*.m` | Objective-C (ARC) | **~15%** (~3.6k LOC) | Apple Vision OCR, ImageIO/CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
 | `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~21%** (~5.0k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
-| `macos/linux_bridge_stubs.c` | C17 | **~1%** (~0.3k LOC) | 85-symbol POSIX ABI stub (Linux backend planned) |
+| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~5%** | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
 
 ### Platform Status
 
@@ -109,7 +132,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 |---|---|---|---|
 | **macOS 13+ (`arm64`)** | Ready (v1.0.0) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
 | **Windows 10/11 (`x86_64`)** | Ready (v1.0.0) | Native GPU + WinRT `SpatterShotOcr.dll` | Portable `.zip`, Inno Setup `.exe`, Scoop |
-| **Linux** | Planned | 85-symbol ABI stub verified in CI | Not packaged yet |
+| **Linux (Wayland & X11)** | Ready (v1.0.0) | Native GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
 
 ---
 

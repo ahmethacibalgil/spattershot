@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SpatterShot
+GenericName=Screenshot Studio
+Comment=0-Network GPU auto-redact screenshot studio
+Exec=spattershot %F
+Icon=spattershot
+Terminal=false
+Categories=Graphics;Utility;Photography;
+Keywords=screenshot;capture;redact;ocr;annotate;privacy;
+MimeType=image/png;image/jpeg;image/webp;image/tiff;
+StartupNotify=true
+StartupWMClass=spattershot

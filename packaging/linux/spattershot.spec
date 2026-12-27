@@ -1,0 +1,53 @@
+Name:           spattershot
+Version:        %{?_spatter_version}%{!?_spatter_version:1.0.0}
+Release:        1%{?dist}
+Summary:        0-Network GPU auto-redact screenshot studio
+License:        MIT
+URL:            https://github.com/ahmethacibalgil/spattershot
+
+Requires:       gtk3 >= 3.24
+Requires:       gdk-pixbuf2
+Requires:       pango
+Requires:       cairo
+Requires:       dbus-libs
+Requires:       libpng
+Requires:       libjpeg-turbo
+Recommends:     tesseract
+Recommends:     tesseract-langpack-eng
+Recommends:     tesseract-langpack-tur
+Recommends:     wl-clipboard
+Recommends:     xclip
+Recommends:     grim
+Recommends:     slurp
+Recommends:     xdg-desktop-portal
+Recommends:     gtk-layer-shell
+Recommends:     xdotool
+
+%description
+SpatterShot captures screen areas, windows, full displays, and scrolling views,
+detects sensitive data locally with OCR, and renders GPU annotations with zero
+network access and metadata-free exports.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}/usr/bin
+mkdir -p %{buildroot}/usr/share/applications
+mkdir -p %{buildroot}/usr/share/metainfo
+mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
+mkdir -p %{buildroot}/usr/share/licenses/%{name}
+install -m 0755 %{_sourcedir}/spattershot %{buildroot}/usr/bin/spattershot
+install -m 0644 %{_sourcedir}/spattershot.desktop %{buildroot}/usr/share/applications/spattershot.desktop
+install -m 0644 %{_sourcedir}/spattershot.metainfo.xml %{buildroot}/usr/share/metainfo/spattershot.metainfo.xml
+install -m 0644 %{_sourcedir}/spattershot.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/spattershot.png
+install -m 0644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/%{name}/LICENSE
+
+%files
+%license /usr/share/licenses/%{name}/LICENSE
+/usr/bin/spattershot
+/usr/share/applications/spattershot.desktop
+/usr/share/metainfo/spattershot.metainfo.xml
+/usr/share/icons/hicolor/512x512/apps/spattershot.png
+
+%changelog
+* Sun Dec 27 2026 Ahmet Faruk Hacibalgil - 1.0.0-1
+- Initial Linux package release (Wayland + X11, local OCR, 0-Network)

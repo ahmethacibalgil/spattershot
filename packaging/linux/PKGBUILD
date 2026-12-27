@@ -1,0 +1,45 @@
+pkgname=spattershot
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="0-Network GPU auto-redact screenshot studio"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ahmethacibalgil/spattershot"
+license=('MIT')
+options=('!debug' '!strip')
+depends=(
+  'gtk3'
+  'gdk-pixbuf2'
+  'pango'
+  'cairo'
+  'dbus'
+  'libpng'
+  'libjpeg-turbo'
+)
+optdepends=(
+  'tesseract: local OCR auto-redaction'
+  'tesseract-data-eng: English OCR language pack'
+  'tesseract-data-tur: Turkish OCR language pack'
+  'wl-clipboard: Wayland clipboard support'
+  'xclip: X11 clipboard support'
+  'grim: Wayland wlroots screen capture'
+  'slurp: Wayland wlroots region selection'
+  'xdg-desktop-portal: Wayland GNOME/KDE screenshot portal'
+  'gtk-layer-shell: Wayland overlay support'
+  'xdotool: X11 scrolling capture auto-wheel'
+)
+source=(
+  'spattershot'
+  'spattershot.desktop'
+  'spattershot.metainfo.xml'
+  'spattershot.png'
+  'LICENSE'
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 "$srcdir/spattershot" "$pkgdir/usr/bin/spattershot"
+  install -Dm644 "$srcdir/spattershot.desktop" "$pkgdir/usr/share/applications/spattershot.desktop"
+  install -Dm644 "$srcdir/spattershot.metainfo.xml" "$pkgdir/usr/share/metainfo/spattershot.metainfo.xml"
+  install -Dm644 "$srcdir/spattershot.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/spattershot.png"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
