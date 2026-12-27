@@ -7,6 +7,15 @@ priv fn persist_settings_or_toast(mut ui_state: UiState) needs { std.sys.Fs, std
     }
 }
 
+priv fn close_all_popovers(mut ui_state: UiState) {
+    ui_state.capture_menu_open = false
+    ui_state.frame_menu_open = false
+    ui_state.color_palette_open = false
+    ui_state.settings_open = false
+    ui_state.custom_hk_editing = 0u32
+    ui_state.custom_hk_recording = false
+}
+
 priv fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.macos.Sys } {
     let ok = spattershot.macos.check_screen_permission()
     ui_state.screen_perm_ok = ok
@@ -206,9 +215,9 @@ pub fn handle_editor_action(
             }
         }
         .ToggleCaptureMenu => {
-            ui_state.frame_menu_open = false
-            ui_state.color_palette_open = false
-            ui_state.capture_menu_open = !ui_state.capture_menu_open
+            let was_open = ui_state.capture_menu_open
+            close_all_popovers(mut ui_state)
+            ui_state.capture_menu_open = !was_open
         }
         .CloseCaptureMenu => {
             ui_state.capture_menu_open = false
@@ -284,9 +293,11 @@ pub fn handle_editor_action(
             ui_state.status_msg = "Color: ${spattershot.core.annotation_color_name(c)}"
         }
         .ToggleColorPalette => {
+            let was_open = ui_state.color_palette_open
+            close_all_popovers(mut ui_state)
             ui_state.drag = DragPreview {}
             ui_state.edit_drag = EditDrag {}
-            ui_state.color_palette_open = !ui_state.color_palette_open
+            ui_state.color_palette_open = !was_open
         }
         .CloseColorPalette => { ui_state.color_palette_open = false }
         .SetStrokeWidth(w) => {
@@ -607,14 +618,25 @@ pub fn handle_editor_action(
         .ClearBeautifyBg => {
             if ui_state.has_image {
                 doc.clear_beautify_bg()
+                ui_state.beautify_has_bg = false
+                ui_state.beautify_bg_mode = .Gradient
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
                 ui_state.status_msg = "Cleared custom background"
             }
         }
+        .SetBeautifyBgMode(mode) => {
+            if ui_state.has_image {
+                doc.set_beautify_bg_mode(mode)
+                ui_state.beautify_enabled = true
+                ui_state.beautify_bg_mode = mode
+                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+                ui_state.status_msg = "Frame background: ${mode.label()}"
+            }
+        }
         .ToggleFrameMenu => {
-            ui_state.capture_menu_open = false
-            ui_state.color_palette_open = false
-            ui_state.frame_menu_open = !ui_state.frame_menu_open
+            let was_open = ui_state.frame_menu_open
+            close_all_popovers(mut ui_state)
+            ui_state.frame_menu_open = !was_open
         }
         .CloseFrameMenu => {
             ui_state.frame_menu_open = false
@@ -748,19 +770,29 @@ pub fn handle_editor_action(
                 }
                 match save_clean_export_to_dir(doc, cache, ui_state.settings) {
                     .Some((saved, kb, ext)) => {
+                        let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
                         if ui_state.settings.auto_copy_on_save {
                             if export_clean_png_native(doc, cache, ui_state.settings.export_1x) is .Some(png) {
                                 let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
                             }
                             ui_state.status_msg = "Saved & copied: ${saved}"
-                            ui_state.show_toast("Saved .${ext} (${kb} KB) & copied to clipboard", std.perf.now_ns())
+                            let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
+                            ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
+                            spattershot.macos.hud_toast_show(tmsg, 3000u32)
                         } else {
                             ui_state.status_msg = "Saved: ${saved}"
-                            let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
-                            ui_state.show_toast("Saved clean .${ext} (${kb} KB) to ${dir_lbl}", std.perf.now_ns())
+                            let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB)"
+                            ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
+                            spattershot.macos.hud_toast_show(tmsg, 3000u32)
                         }
                     }
-                    .None => { ui_state.status_msg = "Failed to save image" }
+                    .None => {
+                        ui_state.status_msg = "Failed to save image"
+                        let err_msg = "Save failed - check folder permissions"
+                        ui_state.show_toast(err_msg.clone(), std.perf.now_ns())
+                        ui_state.last_hud_toast_msg = err_msg.clone()
+                        spattershot.macos.hud_toast_show(err_msg, 3500u32)
+                    }
                 }
             }
         }
@@ -804,17 +836,27 @@ pub fn handle_editor_action(
             ui_state.show_toast(m, std.perf.now_ns())
         }
         .ToggleSettings => {
+            let was_open = ui_state.settings_open
+            close_all_popovers(mut ui_state)
             ui_state.drag = DragPreview {}
             ui_state.edit_drag = EditDrag {}
             ui_state.pan_drag = PanDrag {}
-            ui_state.color_palette_open = false
-            ui_state.settings_open = !ui_state.settings_open
+            ui_state.settings_open = !was_open
             spattershot.macos.set_cursor_hidden(false)
             ui_state.last_cursor_hidden = false
             let _ = sh.set_cursor(.Default)
             ui_state.last_cursor_pointer = false
         }
-        .CloseSettings => { ui_state.settings_open = false }
+        .CloseSettings => {
+            ui_state.settings_open = false
+            ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_recording = false
+        }
+        .SetSettingsTab(tab) => {
+            ui_state.settings_tab = if tab > 3u32 { 0u32 } else { tab }
+            ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_recording = false
+        }
         .SetBlurRadius(r) => {
             let cr = if r < 16u32 { 16u32 } else if r > 32u32 { 32u32 } else { r }
             if cr == ui_state.settings.blur_radius { return }
@@ -965,15 +1007,35 @@ pub fn handle_editor_action(
             ui_state.show_toast(if ok && !dup { "Pin hotkey: ${lbl}" } else { "Pin hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .BeginCustomHotkey(slot_id) => {
-            ui_state.custom_hk_editing = slot_id
-            let cur_lbl = effective_hotkey_label(slot_id, ui_state.settings)
-            ui_state.custom_hk_text = if cur_lbl == "Disabled" { "" } else { cur_lbl }
+            if ui_state.custom_hk_editing == slot_id && !ui_state.custom_hk_recording {
+                ui_state.custom_hk_editing = 0u32
+                ui_state.custom_hk_text = ""
+                ui_state.custom_hk_recording = false
+            } else {
+                ui_state.custom_hk_editing = slot_id
+                ui_state.custom_hk_recording = false
+                let cur_lbl = effective_hotkey_label(slot_id, ui_state.settings)
+                ui_state.custom_hk_text = if cur_lbl == "Disabled" { "" } else { cur_lbl }
+            }
+        }
+        .ToggleRecordHotkey(slot_id) => {
+            if ui_state.custom_hk_editing == slot_id && ui_state.custom_hk_recording {
+                ui_state.custom_hk_recording = false
+                ui_state.custom_hk_editing = 0u32
+                ui_state.custom_hk_text = ""
+            } else {
+                ui_state.custom_hk_editing = slot_id
+                ui_state.custom_hk_recording = true
+                ui_state.custom_hk_text = ""
+                ui_state.status_msg = "Press shortcut key or combo (Esc cancels, Del clears)"
+            }
         }
         .CustomHotkeyInput(text) => {
             ui_state.custom_hk_text = move text
         }
         .CancelCustomHotkey => {
             ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_recording = false
             ui_state.custom_hk_text = ""
         }
         .ClearCustomHotkey(slot_id) => {
@@ -1179,9 +1241,10 @@ pub fn handle_editor_action(
             apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
         }
         .SetBeautifyRadius(r) => {
-            let cr = if r > 32u32 { 32u32 } else { r }
-            if cr == ui_state.settings.beautify_radius { return }
+            let cr = if r > 48u32 { 48u32 } else { r }
+            if cr == ui_state.settings.beautify_radius && (!ui_state.has_image || doc.beautify.radius == cr) { return }
             ui_state.settings = spattershot.core.AppSettings { beautify_radius: cr, ..ui_state.settings }
+            ui_state.beautify_radius = cr
             apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
         }
         .ToggleBeautifyShadow => {
@@ -1194,13 +1257,22 @@ pub fn handle_editor_action(
             let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
             ui_state.status_msg = "Save folder: ${dir_lbl}"
         }
+        .SetSaveDir(dir) => {
+            ui_state.settings = spattershot.core.AppSettings { save_dir: dir, ..ui_state.settings }
+            persist_settings_or_toast(mut ui_state)
+            let dir_lbl = if std.os.target() is .Windows { dir.subpath() } else { "~/${dir.subpath()}" }
+            ui_state.status_msg = "Save folder: ${dir_lbl}"
+            ui_state.show_toast("Save folder: ${dir_lbl}", std.perf.now_ns())
+        }
+        .SetCustomSaveDir(path) => {
+            ui_state.custom_save_dir = move path
+        }
+        .ClearCustomSaveDir => {
+            ui_state.custom_save_dir = ""
+            ui_state.show_toast("Using default save folder", std.perf.now_ns())
+        }
         .ResetSettings => {
-            let raw_def = spattershot.core.AppSettings.defaults()
-            let def = if std.os.target() is .Windows {
-                spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..raw_def }
-            } else {
-                raw_def
-            }
+            let def = default_settings_for_os()
             ui_state.settings = def
             ui_state.active_color_idx = def.annotation_color_idx
             ui_state.stroke_width = def.stroke_thickness
@@ -1221,7 +1293,15 @@ pub fn handle_editor_action(
             ui_state.show_toast("Settings reset to defaults", std.perf.now_ns())
         }
         .HandleEscape => {
-            if ui_state.drag.active {
+            if ui_state.custom_hk_recording {
+                ui_state.custom_hk_recording = false
+                ui_state.custom_hk_editing = 0u32
+                ui_state.custom_hk_text = ""
+                ui_state.status_msg = "Shortcut recording cancelled"
+            } else if ui_state.custom_hk_editing != 0u32 {
+                ui_state.custom_hk_editing = 0u32
+                ui_state.custom_hk_text = ""
+            } else if ui_state.drag.active {
                 ui_state.drag = DragPreview {}
                 ui_state.freehand_pts = []
                 ui_state.status_msg = "Cancelled"
@@ -1242,6 +1322,8 @@ pub fn handle_editor_action(
                 ui_state.color_palette_open = false
             } else if ui_state.settings_open {
                 ui_state.settings_open = false
+                ui_state.custom_hk_editing = 0u32
+                ui_state.custom_hk_recording = false
             } else if ui_state.selected is .Some(_) {
                 ui_state.selected = .None
                 ui_state.sel_freehand_pts = []

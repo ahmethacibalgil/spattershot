@@ -9,7 +9,33 @@ typedef struct {
     HBITMAP bmp;
     int w;
     int h;
+    int hover_btn; // -1 none, 0 copy, 1 save, 2 close
+    bool bar_hover;
+    bool tracking;
+    BYTE opacity;  // 90..255 (default 255)
 } PinEntry;
+
+static RECT pin_btn_rect(const RECT *client_rc, int btn_idx) {
+    // Top-right mini bar: [0: Copy 'C'] [1: Save 'S'] [2: Close 'X']
+    int sz = 24;
+    int gap = 4;
+    int pad = 8;
+    int from_right = (2 - btn_idx) * (sz + gap);
+    RECT r;
+    r.right = client_rc->right - pad - from_right;
+    r.left = r.right - sz;
+    r.top = pad;
+    r.bottom = r.top + sz;
+    return r;
+}
+
+static int pin_hit_btn(const RECT *client_rc, POINT pt) {
+    for (int i = 0; i < 3; ++i) {
+        RECT r = pin_btn_rect(client_rc, i);
+        if (PtInRect(&r, pt)) return i;
+    }
+    return -1;
+}
 
 static PinEntry g_pins[MAX_PINS];
 static uint64_t g_next_pin_id = 1;
@@ -94,14 +120,118 @@ static LRESULT CALLBACK pin_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             SelectObject(hdc, old_b);
             SelectObject(hdc, old_p);
             DeleteObject(border);
+
+            // Top-right mini bar: always show Close (X); reveal Copy (C) + Save (S) on hover
+            int active_hov = (idx >= 0) ? g_pins[idx].hover_btn : -1;
+            bool show_all = (idx >= 0 && g_pins[idx].bar_hover);
+            for (int b = (show_all ? 0 : 2); b <= 2; ++b) {
+                bool hov = (active_hov == b);
+                RECT cb = pin_btn_rect(&rc, b);
+                COLORREF bg_col = (b == 2)
+                    ? (hov ? RGB(220, 38, 56) : RGB(24, 28, 38))
+                    : (b == 0 ? (hov ? RGB(37, 99, 235) : RGB(24, 28, 38))
+                              : (hov ? RGB(22, 163, 74) : RGB(24, 28, 38)));
+                COLORREF bd_col = hov ? RGB(230, 238, 255) : RGB(110, 120, 145);
+                HBRUSH cb_bg = CreateSolidBrush(bg_col);
+                HPEN cb_pen = CreatePen(PS_SOLID, 1, bd_col);
+                HGDIOBJ old_cb_b = SelectObject(hdc, cb_bg);
+                HGDIOBJ old_cb_p = SelectObject(hdc, cb_pen);
+                Ellipse(hdc, cb.left, cb.top, cb.right, cb.bottom);
+                SelectObject(hdc, old_cb_p);
+                SelectObject(hdc, old_cb_b);
+                DeleteObject(cb_pen);
+                DeleteObject(cb_bg);
+
+                if (b == 2) {
+                    HPEN x_pen = CreatePen(PS_SOLID, 2, RGB(248, 250, 252));
+                    HGDIOBJ old_xp = SelectObject(hdc, x_pen);
+                    int m = 7;
+                    MoveToEx(hdc, cb.left + m, cb.top + m, NULL);
+                    LineTo(hdc, cb.right - m, cb.bottom - m);
+                    MoveToEx(hdc, cb.right - m, cb.top + m, NULL);
+                    LineTo(hdc, cb.left + m, cb.bottom - m);
+                    SelectObject(hdc, old_xp);
+                    DeleteObject(x_pen);
+                } else {
+                    SetBkMode(hdc, TRANSPARENT);
+                    SetTextColor(hdc, RGB(248, 250, 252));
+                    DrawTextW(hdc, (b == 0) ? L"C" : L"S", 1, &cb, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+            }
+
             EndPaint(hwnd, &ps);
             return 0;
         }
         case WM_NCHITTEST: {
+            POINT pt = { (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+            ScreenToClient(hwnd, &pt);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            if (pin_hit_btn(&rc, pt) >= 0) return HTCLIENT;
             LRESULT hit = DefWindowProcW(hwnd, msg, wp, lp);
             if (hit == HTCLIENT) return HTCAPTION;
             return hit;
         }
+        case WM_MOUSEWHEEL: {
+            if (idx >= 0) {
+                short delta = GET_WHEEL_DELTA_WPARAM(wp);
+                int op = (int)g_pins[idx].opacity + (delta > 0 ? 18 : -18);
+                if (op < 90) op = 90;
+                if (op > 255) op = 255;
+                g_pins[idx].opacity = (BYTE)op;
+                SetLayeredWindowAttributes(hwnd, 0, g_pins[idx].opacity, LWA_ALPHA);
+            }
+            return 0;
+        }
+        case WM_MOUSEMOVE: {
+            if (idx >= 0) {
+                if (!g_pins[idx].tracking) {
+                    TRACKMOUSEEVENT tme;
+                    ZeroMemory(&tme, sizeof(tme));
+                    tme.cbSize = sizeof(tme);
+                    tme.dwFlags = TME_LEAVE;
+                    tme.hwndTrack = hwnd;
+                    TrackMouseEvent(&tme);
+                    g_pins[idx].tracking = true;
+                }
+                POINT pt = { (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                int hb = pin_hit_btn(&rc, pt);
+                bool changed = (!g_pins[idx].bar_hover) || (hb != g_pins[idx].hover_btn);
+                g_pins[idx].bar_hover = true;
+                g_pins[idx].hover_btn = hb;
+                if (changed) InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            if (idx >= 0) {
+                g_pins[idx].tracking = false;
+                if (g_pins[idx].bar_hover || g_pins[idx].hover_btn != -1) {
+                    g_pins[idx].bar_hover = false;
+                    g_pins[idx].hover_btn = -1;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+            return 0;
+        case WM_SETCURSOR:
+            if (idx >= 0 && g_pins[idx].hover_btn >= 0) {
+                SetCursor(LoadCursorW(NULL, IDC_HAND));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONUP:
+            if (idx >= 0) {
+                POINT pt = { (int)(short)LOWORD(lp), (int)(short)HIWORD(lp) };
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                int hb = pin_hit_btn(&rc, pt);
+                if (hb == 0) { spatter_overlay_emit(SPATTER_OV_PIN_COPY, g_pins[idx].id); return 0; }
+                if (hb == 1) { spatter_overlay_emit(SPATTER_OV_PIN_SAVE, g_pins[idx].id); return 0; }
+                if (hb == 2) { spatter_overlay_emit(SPATTER_OV_PIN_CLOSE, g_pins[idx].id); return 0; }
+            }
+            break;
         case WM_NCRBUTTONUP:
         case WM_RBUTTONUP:
             if (idx >= 0) {
@@ -224,7 +354,7 @@ uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t
     if (y < mi.rcWork.top + 8) y = mi.rcWork.top + 8;
 
     HWND hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
         L"SpatterShotPinWindow", L"Pinned Screenshot",
         WS_POPUP, x, y, win_w, win_h,
         NULL, NULL, GetModuleHandleW(NULL), NULL
@@ -240,6 +370,11 @@ uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t
     g_pins[slot].bmp = bmp;
     g_pins[slot].w = (int)w;
     g_pins[slot].h = (int)h;
+    g_pins[slot].hover_btn = -1;
+    g_pins[slot].bar_hover = false;
+    g_pins[slot].tracking = false;
+    g_pins[slot].opacity = 255;
+    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
 
     spatter_apply_privacy_shield(hwnd, privacy_shield);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);

@@ -183,7 +183,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 ui_state.window_visible = true
             }
         } else {
-            let tray_lbl = if std.os.target() is .Macos { "Menu Bar" } else { "System Tray" }
+            let tray_lbl = if std.os.target() is .MacOs { "Menu Bar" } else { "System Tray" }
             std.sys.Stdio.eprintln("SpatterShot ${spattershot.core.VERSION} running in ${tray_lbl} (${effective_hotkey_label(HOTKEY_CAPTURE_AREA, persisted)})")
         }
 
@@ -285,7 +285,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 if ev.kind == ui.engine.EV_SCROLL && ui_state.has_image && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.capture_menu_open && !ui_state.frame_menu_open {
                     let smods = ui.engine.mac_mods(ev.mods)
-                    let zoom_mod = if std.os.target() is .Macos { smods.cmd } else { smods.ctrl }
+                    let zoom_mod = if std.os.target() is .MacOs { smods.cmd } else { smods.ctrl }
                     if zoom_mod {
                         let dy = ev.b.to_f32() / 16.0
                         if dy > 1.0 {
@@ -351,6 +351,92 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if ev.kind == EV_OCR_DONE { ocr_woke = true; continue }
                 if ev.kind == EV_OVERLAY_WAKE { overlay_woke = true; continue }
                 if sh.event_input(ev, ptr_x, ptr_y) is .Some(inp) {
+                    if ui_state.settings_open && ui_state.custom_hk_recording && ui_state.custom_hk_editing != 0u32 {
+                        if inp is ui.Input.Key { key, mods } {
+                            match key {
+                                .Escape => {
+                                    ui_state.custom_hk_recording = false
+                                    ui_state.custom_hk_editing = 0u32
+                                    ui_state.custom_hk_text = ""
+                                    ui_state.status_msg = "Shortcut recording cancelled"
+                                    dirty = true
+                                    continue
+                                }
+                                .Backspace | .Delete => {
+                                    let slot_clr = ui_state.custom_hk_editing
+                                    ui_state.custom_hk_recording = false
+                                    handle_editor_action(.ClearCustomHotkey(slot_clr), mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                                    dirty = true
+                                    continue
+                                }
+                                .F { n } => {
+                                    if n >= 1u8 && n <= 12u8 {
+                                        let hk = spattershot.core.CustomHotkey {
+                                            enabled: true,
+                                            ctrl: mods.ctrl,
+                                            alt: mods.opt,
+                                            shift: mods.shift,
+                                            meta: mods.cmd,
+                                            key_ch: 1000u32 + n.to_u32(),
+                                        }
+                                        ui_state.custom_hk_text = hk.label(is_windows_env())
+                                        ui_state.custom_hk_recording = false
+                                        handle_editor_action(.ApplyCustomHotkey, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                                        dirty = true
+                                        continue
+                                    }
+                                }
+                                .Char { ch } => {
+                                    let up = if ch >= 97u32 && ch <= 122u32 { ch - 32u32 } else { ch }
+                                    let is_alnum = (up >= 65u32 && up <= 90u32) || (up >= 48u32 && up <= 57u32)
+                                    let has_m = mods.ctrl || mods.opt || mods.shift || mods.cmd
+                                    if is_alnum && has_m {
+                                        let hk = spattershot.core.CustomHotkey {
+                                            enabled: true,
+                                            ctrl: mods.ctrl,
+                                            alt: mods.opt,
+                                            shift: mods.shift,
+                                            meta: mods.cmd,
+                                            key_ch: up,
+                                        }
+                                        ui_state.custom_hk_text = hk.label(is_windows_env())
+                                        ui_state.custom_hk_recording = false
+                                        handle_editor_action(.ApplyCustomHotkey, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                                        dirty = true
+                                        continue
+                                    } else if is_alnum && !has_m {
+                                        ui_state.show_toast("Hold Ctrl/Alt/Shift + key (or press F1-F12)", std.perf.now_ns())
+                                        dirty = true
+                                        continue
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if !ui_state.text_ed.open && !ui_state.custom_hk_recording && ui_state.custom_hk_editing == 0u32 && ui_state.has_image {
+                        if inp is ui.Input.Key { key, mods } {
+                            let is_primary = if std.os.target() is .MacOs {
+                                mods.cmd && !mods.ctrl && !mods.opt && !mods.shift
+                            } else {
+                                mods.ctrl && !mods.cmd && !mods.opt && !mods.shift
+                            }
+                            if is_primary {
+                                if key is ui.KeyIn.Char { ch } {
+                                    if ch == 99u32 || ch == 67u32 { // Ctrl+C / Cmd+C
+                                        handle_editor_action(.CopyPng, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                                        dirty = true
+                                        continue
+                                    }
+                                    if ch == 115u32 || ch == 83u32 { // Ctrl+S / Cmd+S
+                                        handle_editor_action(.SavePng, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+                                        dirty = true
+                                        continue
+                                    }
+                                }
+                            }
+                        }
+                    }
                     scene.input_with(mut ui_state, inp, draw_editor, handle_msg)
                 }
             }

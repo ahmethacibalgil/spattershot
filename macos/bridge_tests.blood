@@ -78,7 +78,9 @@ test "async OCR lifecycle starts, completes, cancels stale job, and destroys cle
     let px: Vec<u8> = Vec.filled<u8>(w * h * 4, 240u8)
     provide { spattershot.macos.Sys } {
         let fd = spattershot.macos.ocr_init_fd()
-        assert fd >= 0
+        if !(std.os.target() is .Windows) {
+            assert fd >= 0
+        }
         let j1 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
         let j2 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
         assert j1 > 0u64 && j2 > j1
@@ -142,7 +144,9 @@ test "overlay pipe lifecycle, CapturedRect, display index, sleep, and scroll per
 
     provide { spattershot.macos.Sys } {
         let fd = spattershot.macos.overlay_init_fd()
-        assert fd >= 0
+        if !(std.os.target() is .Windows) {
+            assert fd >= 0
+        }
         let (ev, eid) = spattershot.macos.overlay_poll_event()
         assert ev == spattershot.macos.OV_NONE && eid == 0u64
         spattershot.macos.overlay_destroy()
@@ -205,7 +209,9 @@ test "Quick Access, Countdown HUD, and Scroll HUD lifecycles run cleanly without
 
     provide { spattershot.macos.Sys } {
         let fd = spattershot.macos.overlay_init_fd()
-        assert fd >= 0
+        if !(std.os.target() is .Windows) {
+            assert fd >= 0
+        }
 
         let qa_id = spattershot.macos.qa_show(px.view_of(), w, h, "Scanning secrets...", true)
         assert qa_id > 0u64

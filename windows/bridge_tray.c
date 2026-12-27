@@ -14,6 +14,10 @@ static HANDLE g_single_mutex = NULL;
 
 static SRWLOCK g_tray_lock = SRWLOCK_INIT;
 static HWND g_tray_hwnd = NULL;
+static HWND g_toast_hwnd = NULL;
+static bool g_toast_class_reg = false;
+static wchar_t g_toast_text[256];
+static ULONGLONG g_toast_hide_tick = 0;
 static NOTIFYICONDATAW g_nid;
 static bool g_tray_added = false;
 static int32_t g_tray_queue[64];
@@ -290,6 +294,17 @@ int32_t spatter_tray_poll_fd(void) {
     if (!g_main_icon_applied) {
         try_apply_main_window_icon();
     }
+    if (g_toast_hwnd) {
+        MSG tmsg;
+        while (PeekMessageW(&tmsg, g_toast_hwnd, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&tmsg);
+            DispatchMessageW(&tmsg);
+        }
+        if (g_toast_hide_tick != 0 && GetTickCount64() >= g_toast_hide_tick) {
+            ShowWindow(g_toast_hwnd, SW_HIDE);
+            g_toast_hide_tick = 0;
+        }
+    }
     if (g_tray_hwnd) {
         MSG msg;
         while (PeekMessageW(&msg, g_tray_hwnd, 0, 0, PM_REMOVE)) {
@@ -457,7 +472,6 @@ static HGLOBAL build_cf_dib24_from_rgba(const uint8_t *rgba, uint64_t w, uint64_
 
 static bool open_clipboard_with_retry(void) {
     HWND owner = g_tray_hwnd ? g_tray_hwnd : GetActiveWindow();
-    if (!owner) return false;
     for (int attempt = 0; attempt < 10; ++attempt) {
         if (OpenClipboard(owner)) return true;
         Sleep(15);
@@ -944,21 +958,138 @@ void spatter_relaunch_self(void) {
     (void)spatter_single_instance_acquire();
 }
 
-void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms) {
-    (void)duration_ms;
-    if (!utf8_ptr || utf8_len == 0) return;
-    if (g_tray_added) {
-        wchar_t *msg = spatter_utf8_to_wide(utf8_ptr, utf8_len);
-        if (msg) {
-            // Use a LOCAL copy so g_nid.uFlags (NIF_MESSAGE|NIF_ICON|NIF_TIP) is never clobbered.
-            NOTIFYICONDATAW nid = g_nid;
-            nid.uFlags = NIF_INFO;
-            wcsncpy_s(nid.szInfoTitle, ARRAYSIZE(nid.szInfoTitle), L"SpatterShot", _TRUNCATE);
-            wcsncpy_s(nid.szInfo, ARRAYSIZE(nid.szInfo), msg, _TRUNCATE);
-            nid.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
-            free(msg);
+static LRESULT CALLBACK toast_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TIMER && wp == 1) {
+        KillTimer(hwnd, 1);
+        ShowWindow(hwnd, SW_HIDE);
+        g_toast_hide_tick = 0;
+        return 0;
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        bool is_saved = (wcsstr(g_toast_text, L"Saved") != NULL);
+        bool is_err = (wcsstr(g_toast_text, L"failed") != NULL || wcsstr(g_toast_text, L"Failed") != NULL);
+        COLORREF accent = is_err ? RGB(239, 68, 68) : (is_saved ? RGB(34, 197, 94) : RGB(59, 130, 246));
+        HBRUSH bg = CreateSolidBrush(RGB(18, 22, 32));
+        HPEN pen = CreatePen(PS_SOLID, 2, accent);
+        HGDIOBJ old_b = SelectObject(hdc, bg);
+        HGDIOBJ old_p = SelectObject(hdc, pen);
+        RoundRect(hdc, 1, 1, rc.right - 1, rc.bottom - 1, 14, 14);
+        SelectObject(hdc, old_p);
+        SelectObject(hdc, old_b);
+        DeleteObject(pen);
+        DeleteObject(bg);
+
+        HFONT font = CreateFontW(-14, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        HGDIOBJ old_f = font ? SelectObject(hdc, font) : NULL;
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(241, 245, 249));
+        if (is_saved) {
+            RECT top_rc = { 16, 6, rc.right - 16, 28 };
+            DrawTextW(hdc, g_toast_text, -1, &top_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+            HFONT sub_f = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            if (sub_f) SelectObject(hdc, sub_f);
+            SetTextColor(hdc, RGB(148, 163, 184));
+            RECT bot_rc = { 16, 26, rc.right - 16, 44 };
+            DrawTextW(hdc, L"Click to open folder", -1, &bot_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            if (sub_f) {
+                if (font) SelectObject(hdc, font);
+                DeleteObject(sub_f);
+            }
+        } else {
+            RECT trc = { 16, 0, rc.right - 16, rc.bottom };
+            DrawTextW(hdc, g_toast_text, -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
+        if (old_f) SelectObject(hdc, old_f);
+        if (font) DeleteObject(font);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_LBUTTONUP) {
+        KillTimer(hwnd, 1);
+        ShowWindow(hwnd, SW_HIDE);
+        g_toast_hide_tick = 0;
+        const wchar_t *sub = NULL;
+        if (wcsstr(g_toast_text, L"Downloads")) sub = L"\\Downloads";
+        else if (wcsstr(g_toast_text, L"Desktop")) sub = L"\\Desktop";
+        else if (wcsstr(g_toast_text, L"Pictures")) sub = L"\\Pictures";
+        if (sub) {
+            wchar_t prof[1024];
+            DWORD pn = GetEnvironmentVariableW(L"USERPROFILE", prof, ARRAYSIZE(prof));
+            if (pn > 0 && pn < ARRAYSIZE(prof) - 32) {
+                wcscat_s(prof, ARRAYSIZE(prof), sub);
+                ShellExecuteW(NULL, L"open", L"explorer.exe", prof, NULL, SW_SHOWNORMAL);
+            }
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms) {
+    if (!utf8_ptr || utf8_len == 0) return;
+    wchar_t *msg = spatter_utf8_to_wide(utf8_ptr, utf8_len);
+    if (!msg) return;
+
+    wcsncpy_s(g_toast_text, ARRAYSIZE(g_toast_text), msg, _TRUNCATE);
+    free(msg);
+
+    if (!g_toast_class_reg) {
+        WNDCLASSW wc;
+        ZeroMemory(&wc, sizeof(wc));
+        wc.lpfnWndProc = toast_wnd_proc;
+        wc.hInstance = GetModuleHandleW(NULL);
+        wc.lpszClassName = L"SpatterShotToastPill";
+        wc.hCursor = LoadCursorW(NULL, IDC_HAND);
+        RegisterClassW(&wc);
+        g_toast_class_reg = true;
+    }
+
+    POINT cursor;
+    GetCursorPos(&cursor);
+    HMONITOR hmon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi;
+    ZeroMemory(&mi, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(hmon, &mi)) {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
+    }
+
+    bool is_saved = (wcsstr(g_toast_text, L"Saved") != NULL);
+    int tw = (int)wcslen(g_toast_text) * 8 + 44;
+    if (tw < 280) tw = 280;
+    if (tw > 520) tw = 520;
+    int th = is_saved ? 52 : 40;
+    int px = mi.rcWork.right - tw - 24;
+    int py = mi.rcWork.bottom - th - 24;
+
+    if (!g_toast_hwnd) {
+        g_toast_hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            L"SpatterShotToastPill", L"SpatterShot Notification",
+            WS_POPUP, px, py, tw, th,
+            NULL, NULL, GetModuleHandleW(NULL), NULL
+        );
+    } else {
+        SetWindowPos(g_toast_hwnd, HWND_TOPMOST, px, py, tw, th, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    if (g_toast_hwnd) {
+        HRGN rgn = CreateRoundRectRgn(0, 0, tw + 1, th + 1, 14, 14);
+        SetWindowRgn(g_toast_hwnd, rgn, TRUE);
+        ShowWindow(g_toast_hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(g_toast_hwnd, HWND_TOPMOST, px, py, tw, th, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        RedrawWindow(g_toast_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        DWORD dur = (duration_ms < 2000u) ? 3200u : duration_ms;
+        SetTimer(g_toast_hwnd, 1, dur, NULL);
+        g_toast_hide_tick = GetTickCount64() + dur;
     }
 }
 

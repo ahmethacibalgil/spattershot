@@ -1,5 +1,6 @@
 #include "windows_bridge_internal.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,6 +69,51 @@ int32_t spatter_overlay_init_fd(void) {
     return -1;
 }
 
+static void qa_render_layered(void);
+static int radial_hit_sector(int x, int y, int w, int h);
+static int card_hit_button(int x, int y);
+static bool g_qa_prev_keys[7] = {false, false, false, false, false, false, false};
+
+static void qa_poll_hover_and_keys(void) {
+    if (!g_qa_hwnd || !IsWindowVisible(g_qa_hwnd)) return;
+    // Live cursor hover tracking (works reliably even on WS_EX_NOACTIVATE layered windows)
+    POINT pt;
+    if (GetCursorPos(&pt)) {
+        ScreenToClient(g_qa_hwnd, &pt);
+        RECT rc;
+        GetClientRect(g_qa_hwnd, &rc);
+        int w = rc.right - rc.left;
+        int h = rc.bottom - rc.top;
+        int idx = -1;
+        if (pt.x >= 0 && pt.y >= 0 && pt.x < w && pt.y < h) {
+            idx = (g_qa_style == 1u) ? radial_hit_sector(pt.x, pt.y, w, h) : card_hit_button(pt.x, pt.y);
+        }
+        if (idx != g_qa_hovered) {
+            g_qa_hovered = idx;
+            qa_render_layered();
+        }
+    }
+    // Non-focus-stealing keyboard shortcuts for Quick Access Radial / Card
+    static const int kKeys[7] = { VK_ESCAPE, 'C', 'S', 'O', 'E', 'P', VK_DELETE };
+    static const uint32_t kEvs[7] = {
+        SPATTER_OV_QA_DISMISS,
+        SPATTER_OV_QA_COPY,
+        SPATTER_OV_QA_SAVE,
+        SPATTER_OV_QA_OCR,
+        SPATTER_OV_QA_EDIT,
+        SPATTER_OV_QA_PIN,
+        SPATTER_OV_QA_DELETE,
+    };
+    for (int i = 0; i < 7; ++i) {
+        bool down = (GetAsyncKeyState(kKeys[i]) & 0x8000) != 0;
+        if (i == 6 && !down) down = (GetAsyncKeyState(VK_BACK) & 0x8000) != 0;
+        if (down && !g_qa_prev_keys[i]) {
+            spatter_overlay_emit(kEvs[i], g_qa_active_id);
+        }
+        g_qa_prev_keys[i] = down;
+    }
+}
+
 uint32_t spatter_overlay_poll_next(void) {
     if (g_qa_hwnd) {
         MSG msg;
@@ -75,6 +121,7 @@ uint32_t spatter_overlay_poll_next(void) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        qa_poll_hover_and_keys();
     }
     spatter_win_pump_capture_windows();
     spatter_win_pump_pin_windows();
@@ -364,29 +411,36 @@ static void qa_render_layered(void) {
                 else idx = 5;
 
                 bool hovered = (g_qa_hovered == idx);
-                double r_outer = (hovered ? 144.0 : 134.0) * s;
+                bool any_hovered = (g_qa_hovered >= 0 && g_qa_hovered < 6);
+                double r_in_eff = (hovered ? 56.0 : 60.0) * s;
+                double r_outer = (hovered ? 148.0 : 132.0) * s;
                 double a0 = kStartAngles[idx] + gap_deg;
                 double a1 = kStartAngles[idx] + 60.0 - gap_deg;
 
-                double edge_r_in = dist - r_inner;
+                double edge_r_in = dist - r_in_eff;
                 double edge_r_out = r_outer - dist;
                 double edge_a0 = (deg - a0) * (M_PI / 180.0) * dist;
                 double edge_a1 = (a1 - deg) * (M_PI / 180.0) * dist;
                 double sdf = fmin(fmin(edge_r_in, edge_r_out), fmin(edge_a0, edge_a1));
 
                 uint8_t *p = buf + ((size_t)py * (size_t)W + (size_t)px) * 4u;
-                if (sdf < 0.0 && sdf > -10.0 * s) {
-                    double sh = clamp01(1.0 + sdf / (10.0 * s));
-                    blend_pixel_straight(p, 0, 0, 0, (hovered ? 0.36 : 0.22) * sh * sh);
+                if (sdf < 0.0 && sdf > -12.0 * s) {
+                    double sh = clamp01(1.0 + sdf / (12.0 * s));
+                    if (hovered) {
+                        blend_pixel_straight(p, 110, 175, 255, 0.34 * sh * sh);
+                    } else {
+                        blend_pixel_straight(p, 0, 0, 0, 0.22 * sh * sh);
+                    }
                 }
 
                 if (sdf > -1.0) {
                     uint8_t fr, fg, fb, sr, sg, sb;
                     double fa, sa;
                     slice_colors(idx, hovered, &fr, &fg, &fb, &fa, &sr, &sg, &sb, &sa);
+                    if (any_hovered && !hovered) fa *= 0.68;
                     double cov = clamp01(sdf + 0.5);
                     if (cov > 0.0) blend_pixel_straight(p, fr, fg, fb, fa * cov);
-                    double border = clamp01(1.0 - fabs(sdf) / ((hovered ? 1.8 : 1.0) * s));
+                    double border = clamp01(1.0 - fabs(sdf) / ((hovered ? 2.2 : 1.0) * s));
                     if (border > 0.0) blend_pixel_straight(p, sr, sg, sb, sa * border);
                 }
             }
@@ -445,10 +499,17 @@ static void qa_render_layered(void) {
             render_text_into_argb(buf, W, H, lx, ly + (int)(10.0 * s), kRadialKeys[i], (int)(11.0 * s), FW_MEDIUM, 199, 219, 250, hovered ? 0.95 : 0.65);
         }
 
-        // Badge pill centered near bottom of donut hole (dynamic width)
+        // Badge pill centered near bottom of donut hole (shows hovered action + shortcut immediately)
+        wchar_t hover_badge[64];
         const wchar_t *badge = g_qa_badge[0] ? g_qa_badge : L"Clean";
         uint8_t br = 36, bg = 51, bb = 71, tr = 199, tg = 224, tb = 250;
-        if (wcsstr(badge, L"Scan") || wcsstr(badge, L"scan")) {
+        if (g_qa_hovered >= 0 && g_qa_hovered < 6) {
+            _snwprintf_s(hover_badge, ARRAYSIZE(hover_badge), _TRUNCATE, L"%s  [%s]", kRadialLabels[g_qa_hovered], kRadialKeys[g_qa_hovered]);
+            badge = hover_badge;
+            if (g_qa_hovered == 5) { br = 128; bg = 30; bb = 42; tr = 255; tg = 215; tb = 220; }
+            else if (g_qa_hovered == 0) { br = 32; bg = 82; bb = 168; tr = 225; tg = 240; tb = 255; }
+            else { br = 44; bg = 60; bb = 90; tr = 240; tg = 248; tb = 255; }
+        } else if (wcsstr(badge, L"Scan") || wcsstr(badge, L"scan")) {
             br = 115; bg = 76; bb = 15; tr = 255; tg = 219; tb = 115;
         } else if (wcsstr(badge, L"Redact") || wcsstr(badge, L"redact") || wcsstr(badge, L"secret") || wcsstr(badge, L"Detected")) {
             br = 20; bg = 89; bb = 51; tr = 148; tg = 245; tb = 184;
@@ -604,6 +665,13 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (wp == 'P') spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_active_id);
             return 0;
         }
+        case WM_SETCURSOR:
+            if (g_qa_hovered >= 0 && g_qa_hovered < 6) {
+                SetCursor(LoadCursorW(NULL, IDC_HAND));
+                return TRUE;
+            }
+            SetCursor(LoadCursorW(NULL, IDC_ARROW));
+            return TRUE;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
     }
@@ -659,6 +727,7 @@ uint64_t spatter_qa_show(
 
     g_qa_privacy = privacy_shield;
     g_qa_hovered = -1;
+    for (int i = 0; i < 7; ++i) g_qa_prev_keys[i] = false;
     qa_set_bitmap(rgba_ptr, rgba_len, w, h);
     qa_set_badge(badge_ptr, badge_len);
 

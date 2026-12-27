@@ -94,27 +94,33 @@ pub fn has_persisted_settings() -> bool needs { std.sys.Fs, std.sys.Env } {
     raw_opt is .Some(_)
 }
 
-pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
-    let win = is_windows_env()
-    let .Some((_, _, cfg_file)) = settings_paths() else {
-        let def = spattershot.core.AppSettings.defaults()
-        return if win {
-            spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..def }
-        } else {
-            def
+pub fn default_settings_for_os() -> spattershot.core.AppSettings {
+    let def = spattershot.core.AppSettings.defaults()
+    if is_windows_env() {
+        spattershot.core.AppSettings {
+            save_dir: .Pictures,
+            hotkey_preset: .CtrlShift4,
+            hotkey_fullscreen: .CtrlShift3,
+            hotkey_prev_area: .CtrlShiftR,
+            hotkey_scrolling: .CtrlShiftL,
+            hotkey_ocr: .CtrlShiftO,
+            hotkey_copy_redacted: .CtrlShiftC,
+            hotkey_pin: .CtrlShiftP,
+            ..def
         }
+    } else {
+        def
+    }
+}
+
+pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
+    let .Some((_, _, cfg_file)) = settings_paths() else {
+        return default_settings_for_os()
     }
     let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
     match raw_opt {
         .Some(raw) => spattershot.core.AppSettings.from_json_or_default(raw)
-        .None => {
-            let def = spattershot.core.AppSettings.defaults()
-            if win {
-                spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..def }
-            } else {
-                def
-            }
-        }
+        .None => default_settings_for_os()
     }
 }
 
@@ -606,7 +612,7 @@ priv fn normalize_hk_for_os(hk: spattershot.core.CustomHotkey, win: bool) -> spa
 }
 
 priv fn preset_label_for_os(raw_lbl: str, win: bool) -> str {
-    if !win { return raw_lbl }
+    if !win { return raw_lbl.clone() }
     if raw_lbl == "Cmd+Opt+Shift+4" { return "Ctrl+Alt+Shift+4" }
     if raw_lbl == "Cmd+Shift+2" { return "Ctrl+Shift+2" }
     if raw_lbl == "Cmd+Opt+Shift+3" { return "Ctrl+Alt+Shift+3" }
@@ -619,7 +625,7 @@ priv fn preset_label_for_os(raw_lbl: str, win: bool) -> str {
     if raw_lbl == "Cmd+Shift+C" { return "Ctrl+Shift+C" }
     if raw_lbl == "Cmd+Opt+Shift+P" { return "Ctrl+Alt+Shift+P" }
     if raw_lbl == "Cmd+Shift+P" { return "Ctrl+Shift+P" }
-    raw_lbl
+    raw_lbl.clone()
 }
 
 pub fn slot_has_conflict(slot_id: u32, set: spattershot.core.AppSettings) -> bool {

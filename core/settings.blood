@@ -371,8 +371,9 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
         i += 1u64
     }
     let has_mod = hk.ctrl || hk.alt || hk.shift || hk.meta
+    let is_standalone_ok = hk.key_ch == 1099u32 || (hk.key_ch >= 1001u32 && hk.key_ch <= 1012u32)
     if hk.key_ch == 0u32 { return .None }
-    if !has_mod && hk.key_ch != 1099u32 { return .None }
+    if !has_mod && !is_standalone_ok { return .None }
     .Some(hk)
 }
 

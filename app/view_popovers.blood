@@ -164,7 +164,17 @@ pub fn draw_frame_menu_popover(s: UiState, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "ft_oce", "Ocean", tool_btn_style(s.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
                         ui.kit.button(mut v, "ft_cri", "Crimson", tool_btn_style(s.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
                     }
-                    v.text("frm_bg_lbl", "BACKGROUND IMAGE", hdr_st)
+                    v.text("frm_bg_lbl", "BACKGROUND", hdr_st)
+                    v.row("frm_bgm_r", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
+                        ui.kit.button(mut v, "fbm_grad", "Gradient", tool_btn_style(s.beautify_bg_mode == .Gradient), .Dark, .SetBeautifyBgMode(.Gradient))
+                        ui.kit.button(mut v, "fbm_blur", "Blurred", tool_btn_style(s.beautify_bg_mode == .BlurredImage), .Dark, .SetBeautifyBgMode(.BlurredImage))
+                        ui.kit.button(mut v, "fbm_tran", "Transparent", tool_btn_style(s.beautify_bg_mode == .Transparent), .Dark, .SetBeautifyBgMode(.Transparent))
+                    }
+                    v.row("frm_rad_r", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("frm_rad_lbl", "Radius: ${s.beautify_radius}px", hdr_st)
+                        v.space()
+                        ui.kit.slider(mut v, "frm_rad_sl", "Corner radius", s.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 48.0, step: 2.0, width: 140.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
+                    }
                     v.row("frm_bg_r", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
                         ui.kit.button(mut v, "fbg_pick", "Choose Bg...", action_btn_style(false, !s.has_image), .Dark, .PickBeautifyBg)
                         if s.beautify_has_bg {
@@ -218,228 +228,317 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
         font: ui.Font.sized(11.0, ui.FACE_REGULAR)
         color: .Some(ui.Color.srgb(126u8, 138u8, 160u8, 1.0))
     })
-    let spec = ui.kit.DrawerSpec { edge: .Right, size: 460.0, dismiss_on_scrim: true, dismiss_on_escape: true }
+    let spec = ui.kit.DrawerSpec { edge: .Right, size: 480.0, dismiss_on_scrim: true, dismiss_on_escape: (s.custom_hk_editing == 0u32 && !s.custom_hk_recording) }
+    let tab_bar_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(15u8, 17u8, 24u8, 1.0))
+        pad: ui.Insets.all(4.0)
+        radius: 10.0
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(38u8, 44u8, 60u8, 1.0))
+    })
+    let rec_banner_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(52u8, 20u8, 26u8, 0.96))
+        pad: ui.Insets.xy(10.0, 8.0)
+        radius: 8.0
+        border_w: 1.5
+        border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.95))
+    })
+    let rec_txt_st = v.style(ui.Style {
+        font: ui.Font.sized(11.5, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(255u8, 210u8, 214u8, 1.0))
+    })
 
     ui.kit.drawer(mut v, "settings_drawer", s.settings_open, "Preferences", .Dark, spec, .CloseSettings) { mut v =>
+        // ---- Interactive Tab Bar (prevents clutter and overlapping controls) ----
+        v.row("s_tabs", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, style: tab_bar_st }) { mut v =>
+            ui.kit.button(mut v, "tab_hk", "Shortcuts", tool_btn_style(s.settings_tab == 0u32), .Dark, .SetSettingsTab(0u32))
+            ui.kit.button(mut v, "tab_red", "Redaction", tool_btn_style(s.settings_tab == 1u32), .Dark, .SetSettingsTab(1u32))
+            ui.kit.button(mut v, "tab_frm", "Frame", tool_btn_style(s.settings_tab == 2u32), .Dark, .SetSettingsTab(2u32))
+            ui.kit.button(mut v, "tab_exp", "Export", tool_btn_style(s.settings_tab == 3u32), .Dark, .SetSettingsTab(3u32))
+        }
+
         v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-            // ---- Card 1: Capture & Shortcuts ----
-            v.col("card_cap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
-                let lbl_area = effective_hotkey_label(HOTKEY_CAPTURE_AREA, set)
-                let lbl_full = effective_hotkey_label(HOTKEY_CAPTURE_FULLSCREEN, set)
-                let lbl_prev = effective_hotkey_label(HOTKEY_CAPTURE_PREV, set)
-                let lbl_scrl = effective_hotkey_label(HOTKEY_CAPTURE_SCROLL, set)
-                let lbl_ocr = effective_hotkey_label(HOTKEY_CAPTURE_OCR, set)
-                let lbl_copy = effective_hotkey_label(HOTKEY_CAPTURE_COPY, set)
-                let lbl_pin = effective_hotkey_label(HOTKEY_CAPTURE_PIN, set)
+            if s.settings_tab == 0u32 {
+                // ---- Tab 0: Capture & Shortcuts (with live key-press Recorder) ----
+                v.col("card_cap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_cap", "GLOBAL SHORTCUTS", section_st)
+                    let lbl_area = effective_hotkey_label(HOTKEY_CAPTURE_AREA, set)
+                    let lbl_full = effective_hotkey_label(HOTKEY_CAPTURE_FULLSCREEN, set)
+                    let lbl_prev = effective_hotkey_label(HOTKEY_CAPTURE_PREV, set)
+                    let lbl_scrl = effective_hotkey_label(HOTKEY_CAPTURE_SCROLL, set)
+                    let lbl_ocr = effective_hotkey_label(HOTKEY_CAPTURE_OCR, set)
+                    let lbl_copy = effective_hotkey_label(HOTKEY_CAPTURE_COPY, set)
+                    let lbl_pin = effective_hotkey_label(HOTKEY_CAPTURE_PIN, set)
 
-                v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hk_lbl", "Area", val_st)
-                    v.space()
-                    v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", lbl_area, key_txt_st) }
-                    ui.kit.button(mut v, "s_hk_btn", "Preset", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
-                    ui.kit.button(mut v, "s_hk_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_AREA, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_AREA))
+                    if s.custom_hk_recording && s.custom_hk_editing != 0u32 {
+                        v.row("s_rec_banner", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: rec_banner_st }) { mut v =>
+                            v.text("s_rec_txt", "Recording... press key or combo (Esc cancel, Del clear)", rec_txt_st)
+                            v.space()
+                            ui.kit.button(mut v, "s_rec_stop", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
+                        }
+                    }
+
+                    v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hk_lbl", "Area", val_st)
+                        v.space()
+                        v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA { "Press keys..." } else { lbl_area }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hk_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_AREA))
+                        ui.kit.button(mut v, "s_hk_btn", "Preset", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
+                        ui.kit.button(mut v, "s_hk_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_AREA && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_AREA))
+                    }
+                    if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - press Record or Preset", warn_st) }
+
+                    v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hkf_lbl", "Fullscreen", val_st)
+                        v.space()
+                        v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN { "Press keys..." } else { lbl_full }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hkf_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_FULLSCREEN))
+                        ui.kit.button(mut v, "s_hkf_btn", "Preset", action_btn_style(false, false), .Dark, .CycleFullHotkey)
+                        ui.kit.button(mut v, "s_hkf_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_FULLSCREEN))
+                    }
+                    if s.hotkey_full_conflict { v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st) }
+
+                    v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hkp_lbl", "Prev Area", val_st)
+                        v.space()
+                        v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV { "Press keys..." } else { lbl_prev }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hkp_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_PREV))
+                        ui.kit.button(mut v, "s_hkp_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
+                        ui.kit.button(mut v, "s_hkp_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PREV && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PREV))
+                    }
+                    if s.hotkey_prev_conflict { v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st) }
+
+                    v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hks_lbl", "Scroll Cap", val_st)
+                        v.space()
+                        v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL { "Press keys..." } else { lbl_scrl }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hks_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_SCROLL))
+                        ui.kit.button(mut v, "s_hks_btn", "Preset", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
+                        ui.kit.button(mut v, "s_hks_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_SCROLL))
+                    }
+                    if s.hotkey_scroll_conflict { v.text("s_hks_warn", "Scroll hotkey conflict", warn_st) }
+
+                    v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hko_lbl", "Capture OCR", val_st)
+                        v.space()
+                        v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR { "Press keys..." } else { lbl_ocr }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hko_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_OCR))
+                        ui.kit.button(mut v, "s_hko_btn", "Preset", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
+                        ui.kit.button(mut v, "s_hko_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_OCR && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_OCR))
+                    }
+                    if s.hotkey_ocr_conflict { v.text("s_hko_warn", "OCR hotkey conflict", warn_st) }
+
+                    v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hkc_lbl", "Capture Copy", val_st)
+                        v.space()
+                        v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY { "Press keys..." } else { lbl_copy }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hkc_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_COPY))
+                        ui.kit.button(mut v, "s_hkc_btn", "Preset", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
+                        ui.kit.button(mut v, "s_hkc_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_COPY && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_COPY))
+                    }
+                    if s.hotkey_copy_conflict { v.text("s_hkc_warn", "Copy hotkey conflict", warn_st) }
+
+                    v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        v.text("s_hkpin_lbl", "Capture Pin", val_st)
+                        v.space()
+                        v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN { "Press keys..." } else { lbl_pin }, key_txt_st) }
+                        ui.kit.button(mut v, "s_hkpin_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_PIN))
+                        ui.kit.button(mut v, "s_hkpin_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePinHotkey)
+                        ui.kit.button(mut v, "s_hkpin_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PIN && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PIN))
+                    }
+                    if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
+
+                    if s.custom_hk_editing != 0u32 && !s.custom_hk_recording {
+                        let hk_field_st = v.style(ui.Style {
+                            bg: .Some(ui.Color.srgb(20u8, 22u8, 30u8, 1.0))
+                            color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0))
+                            font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                            pad: ui.Insets.xy(8.0, 4.0)
+                            radius: 6.0
+                            border_w: 1.0
+                            border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.9))
+                        })
+                        v.row("s_hk_edit_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.field(
+                                "s_hk_custom_in",
+                                "e.g. Ctrl+Shift+S, F8, PrintScreen",
+                                s.custom_hk_text,
+                                ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: hk_field_st },
+                                |move next| Msg.CustomHotkeyInput(move next),
+                            )
+                            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .ApplyCustomHotkey)
+                            v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CancelCustomHotkey)
+                            ui.kit.button(mut v, "s_hk_save", "Save", action_btn_style(true, false), .Dark, .ApplyCustomHotkey)
+                            ui.kit.button(mut v, "s_hk_clr", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
+                            ui.kit.button(mut v, "s_hk_can", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
+                        }
+                        v.row("s_hk_quick_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.text("s_hk_qlbl", "Quick:", sub_st)
+                            if std.os.target() is .Windows {
+                                ui.kit.button(mut v, "s_hk_qpr", "PrintScreen", action_btn_style(false, false), .Dark, .CustomHotkeyInput("PrintScreen"))
+                            }
+                            ui.kit.button(mut v, "s_hk_qf8", "F8", action_btn_style(false, false), .Dark, .CustomHotkeyInput("F8"))
+                            ui.kit.button(mut v, "s_hk_qcs", "Ctrl+Shift+S", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+S"))
+                            ui.kit.button(mut v, "s_hk_qc4", "Ctrl+Shift+4", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+4"))
+                        }
+                        v.text("s_hk_fmt", "Click Record to capture key/combo, or type (F1-F12, PrintScreen, Ctrl/Alt/Shift+Key).", key_hint_st)
+                    }
                 }
-                if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - click Custom or Preset", warn_st) }
 
-                v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hkf_lbl", "Fullscreen", val_st)
-                    v.space()
-                    v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", lbl_full, key_txt_st) }
-                    ui.kit.button(mut v, "s_hkf_btn", "Preset", action_btn_style(false, false), .Dark, .CycleFullHotkey)
-                    ui.kit.button(mut v, "s_hkf_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_FULLSCREEN))
+                v.col("card_ed_keys", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
+                    v.text("sec_ed_keys", "EDITOR & RADIAL KEYS", section_st)
+                    v.text("s_ed_keys1", "V Select   B Redact   A Arrow   U Box   H Mark", key_hint_st)
+                    v.text("s_ed_keys2", "X Text   N Step   S Spot   F Pen   C Crop   Esc Close", key_hint_st)
+                    v.text("s_ed_keys3", "Radial: C Copy   S Save   O OCR   E Edit   P Pin   Del Delete   Esc Dismiss", key_hint_st)
                 }
-                if s.hotkey_full_conflict { v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st) }
 
-                v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hkp_lbl", "Prev Area", val_st)
-                    v.space()
-                    v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", lbl_prev, key_txt_st) }
-                    ui.kit.button(mut v, "s_hkp_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
-                    ui.kit.button(mut v, "s_hkp_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PREV, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PREV))
+                v.col("card_qa", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_qa", "QUICK ACCESS & STARTUP", section_st)
+                    ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+                    v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_qast_lbl", "Quick Access Style", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "s_qast_btn", set.quick_access_style.label(), tool_btn_style(set.quick_access_style == .Radial), .Dark, .CycleQuickAccessStyle)
+                    }
+                    v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
+                        v.text("s_qa_lbl", "Auto-Dismiss", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "s_qa_btn", qa_lbl, action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
+                    }
+                    ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
                 }
-                if s.hotkey_prev_conflict { v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st) }
-
-                v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hks_lbl", "Scroll Cap", val_st)
-                    v.space()
-                    v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", lbl_scrl, key_txt_st) }
-                    ui.kit.button(mut v, "s_hks_btn", "Preset", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
-                    ui.kit.button(mut v, "s_hks_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_SCROLL))
+            } else if s.settings_tab == 1u32 {
+                // ---- Tab 1: Redaction & Privacy ----
+                v.col("card_redact", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_redact", "REDACTION & PRIVACY", section_st)
+                    v.row("s_style_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_style_lbl", "Default style", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "st_solid", "Solid", tool_btn_style(set.default_redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
+                        ui.kit.button(mut v, "st_pix", "Pixel", tool_btn_style(set.default_redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
+                        ui.kit.button(mut v, "st_blur", "Blur", tool_btn_style(set.default_redact_style == .Blur), .Dark, .SetRedactStyle(.Blur))
+                    }
+                    v.row("s_blur_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_blur_lbl", "Blur: ${set.blur_radius}px", sub_st)
+                        v.space()
+                        ui.kit.slider(mut v, "s_blur_sl", "Blur radius", set.blur_radius.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 32.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBlurRadius((val + 0.5).to_u32()))
+                    }
+                    v.row("s_pix_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_pix_lbl", "Mosaic: ${set.pixelate_block}px", sub_st)
+                        v.space()
+                        ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
+                    }
+                    ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_shield_def", "Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_trans_clip", "Exclude From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
                 }
-                if s.hotkey_scroll_conflict { v.text("s_hks_warn", "Scroll hotkey conflict", warn_st) }
 
-                v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hko_lbl", "Capture OCR", val_st)
-                    v.space()
-                    v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", lbl_ocr, key_txt_st) }
-                    ui.kit.button(mut v, "s_hko_btn", "Preset", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
-                    ui.kit.button(mut v, "s_hko_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_OCR, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_OCR))
+                v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
+                    v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
+                        ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
+                        ui.kit.button(mut v, "c_tok", "Tokens", tool_btn_style(set.filter.auth_tokens), .Dark, .ToggleFilterAuthToken)
+                    }
+                    v.row("cat_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        ui.kit.button(mut v, "c_mail", "Emails", tool_btn_style(set.filter.emails), .Dark, .ToggleFilterEmail)
+                        ui.kit.button(mut v, "c_ip", "IPv4", tool_btn_style(set.filter.ip_addresses), .Dark, .ToggleFilterIp)
+                        ui.kit.button(mut v, "c_card", "Cards", tool_btn_style(set.filter.credit_cards), .Dark, .ToggleFilterCard)
+                        ui.kit.button(mut v, "c_url", "URLs", tool_btn_style(set.filter.url_secrets), .Dark, .ToggleFilterUrlSecret)
+                    }
+                    v.row("cat_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        ui.kit.button(mut v, "c_ph", "Phones", tool_btn_style(set.filter.phones), .Dark, .ToggleFilterPhone)
+                        ui.kit.button(mut v, "c_iban", "IBANs", tool_btn_style(set.filter.ibans), .Dark, .ToggleFilterIban)
+                        ui.kit.button(mut v, "c_path", "Home Paths", tool_btn_style(set.filter.local_paths), .Dark, .ToggleFilterLocalPath)
+                    }
                 }
-                if s.hotkey_ocr_conflict { v.text("s_hko_warn", "OCR hotkey conflict", warn_st) }
-
-                v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hkc_lbl", "Capture Copy", val_st)
-                    v.space()
-                    v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", lbl_copy, key_txt_st) }
-                    ui.kit.button(mut v, "s_hkc_btn", "Preset", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
-                    ui.kit.button(mut v, "s_hkc_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_COPY, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_COPY))
+            } else if s.settings_tab == 2u32 {
+                // ---- Tab 2: Annotations & Frame ----
+                v.col("card_ann", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_ann", "ANNOTATIONS & FRAME", section_st)
+                    v.row("s_stroke_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_stroke_lbl", "Stroke: ${set.stroke_thickness}px", sub_st)
+                        v.space()
+                        ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 160.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
+                    }
+                    v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
+                        ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
+                        ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
+                        ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
+                    }
+                    v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_pad_lbl", "Padding: ${set.beautify_padding}px", sub_st)
+                        v.space()
+                        ui.kit.slider(mut v, "s_pad_sl", "Frame padding", set.beautify_padding.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 96.0, step: 4.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyPadding((val + 0.5).to_u32()))
+                    }
+                    v.row("s_rad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_rad_lbl", "Radius: ${set.beautify_radius}px", sub_st)
+                        v.space()
+                        ui.kit.slider(mut v, "s_rad_sl", "Corner radius", set.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 48.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
+                    }
+                    v.row("s_bgm_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_bgm_lbl", "Background", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "sbm_grad", "Gradient", tool_btn_style(s.beautify_bg_mode == .Gradient), .Dark, .SetBeautifyBgMode(.Gradient))
+                        ui.kit.button(mut v, "sbm_blur", "Blurred", tool_btn_style(s.beautify_bg_mode == .BlurredImage), .Dark, .SetBeautifyBgMode(.BlurredImage))
+                        ui.kit.button(mut v, "sbm_tran", "Transparent", tool_btn_style(s.beautify_bg_mode == .Transparent), .Dark, .SetBeautifyBgMode(.Transparent))
+                    }
+                    ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
                 }
-                if s.hotkey_copy_conflict { v.text("s_hkc_warn", "Copy hotkey conflict", warn_st) }
-
-                v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_hkpin_lbl", "Capture Pin", val_st)
-                    v.space()
-                    v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", lbl_pin, key_txt_st) }
-                    ui.kit.button(mut v, "s_hkpin_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePinHotkey)
-                    ui.kit.button(mut v, "s_hkpin_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PIN, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PIN))
-                }
-                if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
-
-                if s.custom_hk_editing != 0u32 {
-                    let hk_field_st = v.style(ui.Style {
+            } else {
+                // ---- Tab 3: Display & Export ----
+                v.col("card_disp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
+                    v.text("sec_disp", "DISPLAY & EXPORT", section_st)
+                    v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("s_fmt_lbl", "Format", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "s_fmt_btn", set.export_format.label(), action_btn_style(false, false), .Dark, .CycleExportFormat)
+                    }
+                    v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_dir_lbl", "Save Folder", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "sd_desk", "Desktop", tool_btn_style(set.save_dir == .Desktop), .Dark, .SetSaveDir(.Desktop))
+                        ui.kit.button(mut v, "sd_down", "Downloads", tool_btn_style(set.save_dir == .Downloads), .Dark, .SetSaveDir(.Downloads))
+                        ui.kit.button(mut v, "sd_pics", "Pictures", tool_btn_style(set.save_dir == .Pictures), .Dark, .SetSaveDir(.Pictures))
+                    }
+                    let save_path_hint = if !s.custom_save_dir.is_empty() {
+                        "Saves to: ${s.custom_save_dir}"
+                    } else if std.os.target() is .Windows {
+                        "Saves to: %USERPROFILE%\\${set.save_dir.subpath()}\\spattershot-*.${set.export_format.ext()}"
+                    } else {
+                        "Saves to: ~/${set.save_dir.subpath()}/spattershot-*.${set.export_format.ext()}"
+                    }
+                    v.text("s_dir_hint", save_path_hint, key_hint_st)
+                    let dir_field_st = v.style(ui.Style {
                         bg: .Some(ui.Color.srgb(20u8, 22u8, 30u8, 1.0))
                         color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0))
-                        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                        font: ui.Font.sized(11.5, ui.FACE_REGULAR)
                         pad: ui.Insets.xy(8.0, 4.0)
                         radius: 6.0
                         border_w: 1.0
-                        border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.9))
+                        border: .Some(ui.Color.srgb(52u8, 60u8, 82u8, 1.0))
                     })
-                    v.row("s_hk_edit_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.row("s_cdir_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.field(
-                            "s_hk_custom_in",
-                            "e.g. Ctrl+Shift+S, Alt+4, PrintScreen",
-                            s.custom_hk_text,
-                            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: hk_field_st },
-                            |move next| Msg.CustomHotkeyInput(move next),
+                            "s_cdir_in",
+                            "Custom folder path (optional)",
+                            s.custom_save_dir,
+                            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: dir_field_st },
+                            |move next| Msg.SetCustomSaveDir(move next),
                         )
-                        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .ApplyCustomHotkey)
-                        v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CancelCustomHotkey)
-                        ui.kit.button(mut v, "s_hk_save", "Save", action_btn_style(true, false), .Dark, .ApplyCustomHotkey)
-                        ui.kit.button(mut v, "s_hk_clr", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
-                        ui.kit.button(mut v, "s_hk_can", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
-                    }
-                    v.row("s_hk_quick_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        v.text("s_hk_qlbl", "Quick:", sub_st)
-                        if std.os.target() is .Windows {
-                            ui.kit.button(mut v, "s_hk_qpr", "PrintScreen", action_btn_style(false, false), .Dark, .CustomHotkeyInput("PrintScreen"))
+                        if !s.custom_save_dir.is_empty() {
+                            ui.kit.button(mut v, "s_cdir_clr", "Clear", action_btn_style(false, false), .Dark, .ClearCustomSaveDir)
                         }
-                        ui.kit.button(mut v, "s_hk_qcs", "Ctrl+Shift+S", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+S"))
-                        ui.kit.button(mut v, "s_hk_qc4", "Ctrl+Shift+4", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+4"))
                     }
-                    v.text("s_hk_fmt", "Format: Ctrl/Alt/Opt/Win/Cmd/Shift + A-Z, 0-9, F1-F12 (or PrintScreen on Windows).", key_hint_st)
+                    ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
+                    ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
                 }
-
-                v.text("s_ed_keys1", "V Select  B Redact  A Arrow  U Box  H Mark  X Text  N Step  C Crop", key_hint_st)
-                ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
-                v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_qast_lbl", "Quick Access Style", sub_st)
-                    v.space()
-                    ui.kit.button(mut v, "s_qast_btn", set.quick_access_style.label(), tool_btn_style(set.quick_access_style == .Radial), .Dark, .CycleQuickAccessStyle)
-                }
-                v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
-                    v.text("s_qa_lbl", "Auto-Dismiss", sub_st)
-                    v.space()
-                    ui.kit.button(mut v, "s_qa_btn", qa_lbl, action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
-                }
-                ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
-            }
-
-            // ---- Card 2: Redaction & Privacy ----
-            v.col("card_redact", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                v.text("sec_redact", "REDACTION & PRIVACY", section_st)
-                v.row("s_style_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    v.text("s_style_lbl", "Default style", sub_st)
-                    v.space()
-                    ui.kit.button(mut v, "st_solid", "Solid", tool_btn_style(set.default_redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
-                    ui.kit.button(mut v, "st_pix", "Pixel", tool_btn_style(set.default_redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
-                    ui.kit.button(mut v, "st_blur", "Blur", tool_btn_style(set.default_redact_style == .Blur), .Dark, .SetRedactStyle(.Blur))
-                }
-                v.row("s_blur_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_blur_lbl", "Blur: ${set.blur_radius}px", sub_st)
-                    v.space()
-                    ui.kit.slider(mut v, "s_blur_sl", "Blur radius", set.blur_radius.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 32.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBlurRadius((val + 0.5).to_u32()))
-                }
-                v.row("s_pix_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_pix_lbl", "Mosaic: ${set.pixelate_block}px", sub_st)
-                    v.space()
-                    ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
-                }
-                ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
-                ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
-                ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
-                ui.kit.switch_compact(mut v, "sw_shield_def", "Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
-                ui.kit.switch_compact(mut v, "sw_trans_clip", "Exclude From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
-            }
-
-            // ---- Card 3: Auto-Detect Categories ----
-            v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
-                v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                    ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
-                    ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
-                    ui.kit.button(mut v, "c_tok", "Tokens", tool_btn_style(set.filter.auth_tokens), .Dark, .ToggleFilterAuthToken)
-                }
-                v.row("cat_r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                    ui.kit.button(mut v, "c_mail", "Emails", tool_btn_style(set.filter.emails), .Dark, .ToggleFilterEmail)
-                    ui.kit.button(mut v, "c_ip", "IPv4", tool_btn_style(set.filter.ip_addresses), .Dark, .ToggleFilterIp)
-                    ui.kit.button(mut v, "c_card", "Cards", tool_btn_style(set.filter.credit_cards), .Dark, .ToggleFilterCard)
-                    ui.kit.button(mut v, "c_url", "URLs", tool_btn_style(set.filter.url_secrets), .Dark, .ToggleFilterUrlSecret)
-                }
-                v.row("cat_r3", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
-                    ui.kit.button(mut v, "c_ph", "Phones", tool_btn_style(set.filter.phones), .Dark, .ToggleFilterPhone)
-                    ui.kit.button(mut v, "c_iban", "IBANs", tool_btn_style(set.filter.ibans), .Dark, .ToggleFilterIban)
-                    ui.kit.button(mut v, "c_path", "Home Paths", tool_btn_style(set.filter.local_paths), .Dark, .ToggleFilterLocalPath)
-                }
-            }
-
-            // ---- Card 4: Annotations & Frame ----
-            v.col("card_ann", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                v.text("sec_ann", "ANNOTATIONS & FRAME", section_st)
-                v.row("s_stroke_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_stroke_lbl", "Stroke: ${set.stroke_thickness}px", sub_st)
-                    v.space()
-                    ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 160.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
-                }
-                v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                    ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
-                    ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
-                    ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
-                    ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
-                }
-                v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_pad_lbl", "Padding: ${set.beautify_padding}px", sub_st)
-                    v.space()
-                    ui.kit.slider(mut v, "s_pad_sl", "Frame padding", set.beautify_padding.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 96.0, step: 4.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyPadding((val + 0.5).to_u32()))
-                }
-                v.row("s_rad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_rad_lbl", "Radius: ${set.beautify_radius}px", sub_st)
-                    v.space()
-                    ui.kit.slider(mut v, "s_rad_sl", "Corner radius", set.beautify_radius.to_f32(), ui.kit.SliderSpec { min: 0.0, max: 32.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetBeautifyRadius((val + 0.5).to_u32()))
-                }
-                ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
-            }
-
-            // ---- Card 5: Display & Export ----
-            v.col("card_disp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                v.text("sec_disp", "DISPLAY & EXPORT", section_st)
-                v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_fmt_lbl", "Format", sub_st)
-                    v.space()
-                    ui.kit.button(mut v, "s_fmt_btn", set.export_format.label(), action_btn_style(false, false), .Dark, .CycleExportFormat)
-                }
-                v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("s_dir_lbl", "Save Folder", sub_st)
-                    v.space()
-                    let save_dir_lbl = if std.os.target() is .Windows { set.save_dir.subpath() } else { "~/${set.save_dir.subpath()}" }
-                    ui.kit.button(mut v, "s_dir_btn", save_dir_lbl, action_btn_style(false, false), .Dark, .CycleSaveDir)
-                }
-                ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
-                ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
-                ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
-                ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
             }
 
             v.row("s_reset_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
