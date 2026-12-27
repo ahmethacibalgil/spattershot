@@ -439,6 +439,18 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                 ui.kit.button(mut v, "e_open", "Open File", action_btn_style(false, false), .Dark, .OpenFile)
                                 ui.kit.button(mut v, "e_clip", "Clipboard", action_btn_style(false, false), .Dark, .OpenClipboard)
                             }
+                            let tray_name = if is_mac { "Menu Bar" } else { "System Tray" }
+                            let login_card_st = v.style(ui.Style {
+                                bg: .Some(ui.Color.srgb(20u8, 23u8, 32u8, 1.0))
+                                pad: ui.Insets.xy(14.0, 8.0)
+                                radius: 10.0
+                                border_w: 1.0
+                                border: .Some(ui.Color.srgb(42u8, 49u8, 66u8, 1.0))
+                            })
+                            v.row("empty_login_card", ui.Box { w: .Hug, h: .Hug, gap: 14.0, align: .Center, style: login_card_st }) { mut v =>
+                                ui.kit.switch_compact(mut v, "e_sw_login", "Start automatically at login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
+                                v.text("e_tray_hint", "Closing this window keeps SpatterShot ready in your ${tray_name}", muted_style)
+                            }
                             if !s.screen_perm_ok {
                                 v.text("empty_perm", "Grant Screen Recording above to capture your screen. Reopen continues automatically.", hint_warn_st)
                             }

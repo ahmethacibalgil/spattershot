@@ -48,7 +48,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "autostart"; Description: "Launch SpatterShot at Windows sign-in"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "autostart"; Description: "Launch SpatterShot at Windows sign-in (stay ready in System Tray)"; GroupDescription: "Startup:"
 Name: "openwith"; Description: "Register 'Open With SpatterShot' for PNG/JPEG/WebP images"; GroupDescription: "File Integration:"; Flags: unchecked
 
 [Files]
