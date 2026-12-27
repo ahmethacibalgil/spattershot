@@ -298,19 +298,19 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                 if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
 
                 if s.custom_hk_editing != 0u32 {
-                    let hk_field_st = ui.Style {
+                    let hk_field_st = v.style(ui.Style {
                         bg: .Some(ui.Color.srgb(20u8, 22u8, 30u8, 1.0))
-                        fg: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0))
-                        border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.9))
-                        border_w: 1.0
+                        color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0))
+                        font: ui.Font.sized(12.0, ui.FACE_REGULAR)
+                        pad: ui.Insets.xy(8.0, 4.0)
                         radius: 6.0
-                        pad_x: 8.0
-                        pad_y: 4.0
-                    }
+                        border_w: 1.0
+                        border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.9))
+                    })
                     v.row("s_hk_edit_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.field(
                             "s_hk_custom_in",
-                            "e.g. Ctrl+Shift+S, Alt+4, Ctrl+F9",
+                            "e.g. Ctrl+Shift+S, Alt+4, PrintScreen",
                             s.custom_hk_text,
                             ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: hk_field_st },
                             |move next| Msg.CustomHotkeyInput(move next),
