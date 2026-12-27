@@ -225,61 +225,103 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
             // ---- Card 1: Capture & Shortcuts ----
             v.col("card_cap", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
                 v.text("sec_cap", "CAPTURE & SHORTCUTS", section_st)
+                let is_win_hk = std.os.target() is .Windows
+                let lbl_area = match set.custom_hotkey_area { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_preset.label() }
+                let lbl_full = match set.custom_hotkey_fullscreen { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_fullscreen.label() }
+                let lbl_prev = match set.custom_hotkey_prev_area { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_prev_area.label() }
+                let lbl_scrl = match set.custom_hotkey_scrolling { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_scrolling.label() }
+                let lbl_ocr = match set.custom_hotkey_ocr { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_ocr.label() }
+                let lbl_copy = match set.custom_hotkey_copy_redacted { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_copy_redacted.label() }
+                let lbl_pin = match set.custom_hotkey_pin { .Some(hk) => hk.label(is_win_hk), .None => set.hotkey_pin.label() }
+
                 v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hk_lbl", "Area", val_st)
                     v.space()
-                    v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", set.hotkey_preset.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hk_btn", "Change", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
+                    v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", lbl_area, key_txt_st) }
+                    ui.kit.button(mut v, "s_hk_btn", "Preset", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
+                    ui.kit.button(mut v, "s_hk_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_AREA, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_AREA))
                 }
-                if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - click Change", warn_st) }
+                if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - click Custom or Preset", warn_st) }
 
                 v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hkf_lbl", "Fullscreen", val_st)
                     v.space()
-                    v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", set.hotkey_fullscreen.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hkf_btn", "Change", action_btn_style(false, false), .Dark, .CycleFullHotkey)
+                    v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", lbl_full, key_txt_st) }
+                    ui.kit.button(mut v, "s_hkf_btn", "Preset", action_btn_style(false, false), .Dark, .CycleFullHotkey)
+                    ui.kit.button(mut v, "s_hkf_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_FULLSCREEN))
                 }
                 if s.hotkey_full_conflict { v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st) }
 
                 v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hkp_lbl", "Prev Area", val_st)
                     v.space()
-                    v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", set.hotkey_prev_area.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hkp_btn", "Change", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
+                    v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", lbl_prev, key_txt_st) }
+                    ui.kit.button(mut v, "s_hkp_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
+                    ui.kit.button(mut v, "s_hkp_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PREV, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PREV))
                 }
                 if s.hotkey_prev_conflict { v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st) }
 
                 v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hks_lbl", "Scroll Cap", val_st)
                     v.space()
-                    v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", set.hotkey_scrolling.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hks_btn", "Change", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
+                    v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", lbl_scrl, key_txt_st) }
+                    ui.kit.button(mut v, "s_hks_btn", "Preset", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
+                    ui.kit.button(mut v, "s_hks_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_SCROLL))
                 }
                 if s.hotkey_scroll_conflict { v.text("s_hks_warn", "Scroll hotkey conflict", warn_st) }
 
                 v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hko_lbl", "Capture OCR", val_st)
                     v.space()
-                    v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", set.hotkey_ocr.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hko_btn", "Change", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
+                    v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", lbl_ocr, key_txt_st) }
+                    ui.kit.button(mut v, "s_hko_btn", "Preset", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
+                    ui.kit.button(mut v, "s_hko_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_OCR, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_OCR))
                 }
                 if s.hotkey_ocr_conflict { v.text("s_hko_warn", "OCR hotkey conflict", warn_st) }
 
                 v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hkc_lbl", "Capture Copy", val_st)
                     v.space()
-                    v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", set.hotkey_copy_redacted.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hkc_btn", "Change", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
+                    v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", lbl_copy, key_txt_st) }
+                    ui.kit.button(mut v, "s_hkc_btn", "Preset", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
+                    ui.kit.button(mut v, "s_hkc_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_COPY, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_COPY))
                 }
                 if s.hotkey_copy_conflict { v.text("s_hkc_warn", "Copy hotkey conflict", warn_st) }
 
                 v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                     v.text("s_hkpin_lbl", "Capture Pin", val_st)
                     v.space()
-                    v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", set.hotkey_pin.label(), key_txt_st) }
-                    ui.kit.button(mut v, "s_hkpin_btn", "Change", action_btn_style(false, false), .Dark, .CyclePinHotkey)
+                    v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", lbl_pin, key_txt_st) }
+                    ui.kit.button(mut v, "s_hkpin_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePinHotkey)
+                    ui.kit.button(mut v, "s_hkpin_cst", "Custom", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PIN, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PIN))
                 }
                 if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
+
+                if s.custom_hk_editing != 0u32 {
+                    let hk_field_st = ui.Style {
+                        bg: .Some(ui.Color.srgb(20u8, 22u8, 30u8, 1.0))
+                        fg: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0))
+                        border: .Some(ui.Color.srgb(239u8, 68u8, 68u8, 0.9))
+                        border_w: 1.0
+                        radius: 6.0
+                        pad_x: 8.0
+                        pad_y: 4.0
+                    }
+                    v.row("s_hk_edit_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.field(
+                            "s_hk_custom_in",
+                            "e.g. Ctrl+Shift+S, Alt+4, Ctrl+F9",
+                            s.custom_hk_text,
+                            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 30.0 }, style: hk_field_st },
+                            |move next| Msg.CustomHotkeyInput(move next),
+                        )
+                        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .ApplyCustomHotkey)
+                        v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CancelCustomHotkey)
+                        ui.kit.button(mut v, "s_hk_save", "Save", action_btn_style(true, false), .Dark, .ApplyCustomHotkey)
+                        ui.kit.button(mut v, "s_hk_clr", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
+                        ui.kit.button(mut v, "s_hk_can", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
+                    }
+                }
 
                 v.text("s_ed_keys1", "V Select  B Redact  A Arrow  U Box  H Mark  X Text  N Step  C Crop", key_hint_st)
                 ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)

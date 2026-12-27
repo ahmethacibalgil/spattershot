@@ -249,6 +249,109 @@ pub fn PinHotkeyPreset.next(h: PinHotkeyPreset) -> PinHotkeyPreset {
     }
 }
 
+/// User-defined global hotkey combination (cross-platform, JSON-persisted).
+/// `key_ch` stores uppercase ASCII for A-Z (65..90), 0-9 (48..57),
+/// or synthetic codes 1001..1012 for F1..F12.
+@derive(Copy, Eq, Show, std.Json)
+pub struct CustomHotkey {
+    pub enabled: bool = false
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub meta: bool = false
+    pub key_ch: u32 = 0u32
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn custom_key_name(key_ch: u32) -> str {
+    if key_ch >= 65u32 && key_ch <= 90u32 {
+        let buf = std.bytes.Bytes.with_capacity(1u64)
+        buf.push_byte(key_ch.to_u8())
+        return try { std.text.from_utf8_slice(buf.view_of())? } catch { std.Malformed { .. } => "?" }
+    }
+    if key_ch >= 48u32 && key_ch <= 57u32 {
+        let buf = std.bytes.Bytes.with_capacity(1u64)
+        buf.push_byte(key_ch.to_u8())
+        return try { std.text.from_utf8_slice(buf.view_of())? } catch { std.Malformed { .. } => "?" }
+    }
+    if key_ch >= 1001u32 && key_ch <= 1012u32 {
+        return "F${key_ch - 1000u32}"
+    }
+    "?"
+}
+
+pub fn CustomHotkey.label(hk: CustomHotkey, is_windows: bool) -> str {
+    if !hk.enabled || hk.key_ch == 0u32 { return "Disabled" }
+    let out = ""
+    if hk.ctrl { out = "${out}Ctrl+" }
+    if hk.meta { out = if is_windows { "${out}Win+" } else { "${out}Cmd+" } }
+    if hk.alt { out = if is_windows { "${out}Alt+" } else { "${out}Opt+" } }
+    if hk.shift { out = "${out}Shift+" }
+    "${out}${custom_key_name(hk.key_ch)}"
+}
+
+/// Parses user text like `"Ctrl+Shift+S"`, `"Alt+4"`, `"Ctrl+Alt+F9"`, `"Win+Shift+X"`.
+/// Requires at least one modifier key (`Ctrl`, `Alt`/`Opt`, `Shift`, or `Cmd`/`Win`) and a valid key.
+pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
+    let hk = CustomHotkey { enabled: true }
+    let start: u64 = 0u64
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i <= n {
+        let is_sep = i == n || raw.byte(i) == 43u8 || raw.byte(i) == 32u8
+        if is_sep {
+            if i > start {
+                let b = std.bytes.Bytes.with_capacity(i - start)
+                for j in start..i {
+                    b.push_byte(ascii_lower_byte(raw.byte(j)))
+                }
+                let tok = try { std.text.from_utf8_slice(b.view_of())? } catch { std.Malformed { .. } => return .None }
+                if tok == "ctrl" || tok == "control" {
+                    hk.ctrl = true
+                } else if tok == "alt" || tok == "opt" || tok == "option" {
+                    hk.alt = true
+                } else if tok == "shift" {
+                    hk.shift = true
+                } else if tok == "cmd" || tok == "win" || tok == "super" || tok == "meta" {
+                    hk.meta = true
+                } else if tok.len() == 1u64 {
+                    let c = tok.byte(0)
+                    if c >= 97u8 && c <= 122u8 {
+                        hk.key_ch = (c - 32u8).to_u32()
+                    } else if c >= 48u8 && c <= 57u8 {
+                        hk.key_ch = c.to_u32()
+                    } else {
+                        return .None
+                    }
+                } else if tok.len() == 2u64 && tok.byte(0) == 102u8 {
+                    let d = tok.byte(1)
+                    if d >= 49u8 && d <= 57u8 {
+                        hk.key_ch = 1000u32 + (d - 48u8).to_u32()
+                    } else {
+                        return .None
+                    }
+                } else if tok == "f10" {
+                    hk.key_ch = 1010u32
+                } else if tok == "f11" {
+                    hk.key_ch = 1011u32
+                } else if tok == "f12" {
+                    hk.key_ch = 1012u32
+                } else {
+                    return .None
+                }
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    let has_mod = hk.ctrl || hk.alt || hk.shift || hk.meta
+    if !has_mod || hk.key_ch == 0u32 { return .None }
+    .Some(hk)
+}
+
 @derive(Copy, Eq, Show, std.Json)
 pub struct AppSettings {
     pub default_redact_style: RedactStyle = .Solid
@@ -279,6 +382,13 @@ pub struct AppSettings {
     pub hotkey_ocr: OcrHotkeyPreset = .Disabled
     pub hotkey_copy_redacted: CopyHotkeyPreset = .Disabled
     pub hotkey_pin: PinHotkeyPreset = .Disabled
+    pub custom_hotkey_area: Option<CustomHotkey> = .None
+    pub custom_hotkey_fullscreen: Option<CustomHotkey> = .None
+    pub custom_hotkey_prev_area: Option<CustomHotkey> = .None
+    pub custom_hotkey_scrolling: Option<CustomHotkey> = .None
+    pub custom_hotkey_ocr: Option<CustomHotkey> = .None
+    pub custom_hotkey_copy_redacted: Option<CustomHotkey> = .None
+    pub custom_hotkey_pin: Option<CustomHotkey> = .None
     pub quick_access_enabled: bool = true
     pub quick_access_style: QuickAccessStyle = .Radial
     pub quick_access_timeout_s: u32 = 0u32
@@ -331,6 +441,13 @@ priv struct AppSettingsWire {
     @std.Json(default: true) hotkey_ocr: Option<OcrHotkeyPreset>
     @std.Json(default: true) hotkey_copy_redacted: Option<CopyHotkeyPreset>
     @std.Json(default: true) hotkey_pin: Option<PinHotkeyPreset>
+    @std.Json(default: true) custom_hotkey_area: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_fullscreen: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_prev_area: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_scrolling: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_ocr: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_copy_redacted: Option<CustomHotkey>
+    @std.Json(default: true) custom_hotkey_pin: Option<CustomHotkey>
     @std.Json(default: true) quick_access_enabled: Option<bool>
     @std.Json(default: true) quick_access_style: Option<QuickAccessStyle>
     @std.Json(default: true) quick_access_timeout_s: Option<u32>
@@ -377,6 +494,13 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         hotkey_ocr: s.hotkey_ocr,
         hotkey_copy_redacted: s.hotkey_copy_redacted,
         hotkey_pin: s.hotkey_pin,
+        custom_hotkey_area: s.custom_hotkey_area,
+        custom_hotkey_fullscreen: s.custom_hotkey_fullscreen,
+        custom_hotkey_prev_area: s.custom_hotkey_prev_area,
+        custom_hotkey_scrolling: s.custom_hotkey_scrolling,
+        custom_hotkey_ocr: s.custom_hotkey_ocr,
+        custom_hotkey_copy_redacted: s.custom_hotkey_copy_redacted,
+        custom_hotkey_pin: s.custom_hotkey_pin,
         quick_access_enabled: s.quick_access_enabled,
         quick_access_style: s.quick_access_style,
         quick_access_timeout_s: clamp_u32(s.quick_access_timeout_s, 0u32, 60u32),
@@ -439,6 +563,13 @@ pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings {
         hotkey_ocr: wire.hotkey_ocr ?? def.hotkey_ocr,
         hotkey_copy_redacted: wire.hotkey_copy_redacted ?? def.hotkey_copy_redacted,
         hotkey_pin: wire.hotkey_pin ?? def.hotkey_pin,
+        custom_hotkey_area: wire.custom_hotkey_area,
+        custom_hotkey_fullscreen: wire.custom_hotkey_fullscreen,
+        custom_hotkey_prev_area: wire.custom_hotkey_prev_area,
+        custom_hotkey_scrolling: wire.custom_hotkey_scrolling,
+        custom_hotkey_ocr: wire.custom_hotkey_ocr,
+        custom_hotkey_copy_redacted: wire.custom_hotkey_copy_redacted,
+        custom_hotkey_pin: wire.custom_hotkey_pin,
         quick_access_enabled: wire.quick_access_enabled ?? def.quick_access_enabled,
         quick_access_style: wire.quick_access_style ?? def.quick_access_style,
         quick_access_timeout_s: wire.quick_access_timeout_s ?? def.quick_access_timeout_s,

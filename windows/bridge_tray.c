@@ -358,7 +358,19 @@ void spatter_clipboard_free(void) {
     ReleaseSRWLockExclusive(&g_win_buf_lock);
 }
 
+static void hide_console_if_needed(void) {
+    char dbg[8];
+    DWORD n = GetEnvironmentVariableA("SPATTERSHOT_DEBUG_CONSOLE", dbg, (DWORD)sizeof(dbg));
+    if (n > 0 && dbg[0] == '1') return;
+    HWND con = GetConsoleWindow();
+    if (con) {
+        ShowWindow(con, SW_HIDE);
+        FreeConsole();
+    }
+}
+
 uint32_t spatter_single_instance_acquire(void) {
+    hide_console_if_needed();
     if (g_single_mutex) return 1u;
     HANDLE m = CreateMutexW(NULL, TRUE, L"Local\\SpatterShotSingleInstance");
     if (!m) return 0u;

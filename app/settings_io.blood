@@ -513,6 +513,161 @@ pub fn unregister_all_hotkeys(mut sh: ui.Window) needs { ui.WindowHost } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PIN)
 }
 
+priv fn mac_keycode_for_custom(key_ch: u32) -> Option<u32> {
+    match key_ch {
+        65u32 => .Some(0u32),   // A
+        83u32 => .Some(1u32),   // S
+        68u32 => .Some(2u32),   // D
+        70u32 => .Some(3u32),   // F
+        72u32 => .Some(4u32),   // H
+        71u32 => .Some(5u32),   // G
+        90u32 => .Some(6u32),   // Z
+        88u32 => .Some(7u32),   // X
+        67u32 => .Some(8u32),   // C
+        86u32 => .Some(9u32),   // V
+        66u32 => .Some(11u32),  // B
+        81u32 => .Some(12u32),  // Q
+        87u32 => .Some(13u32),  // W
+        69u32 => .Some(14u32),  // E
+        82u32 => .Some(15u32),  // R
+        89u32 => .Some(16u32),  // Y
+        84u32 => .Some(17u32),  // T
+        49u32 => .Some(18u32),  // 1
+        50u32 => .Some(19u32),  // 2
+        51u32 => .Some(20u32),  // 3
+        52u32 => .Some(21u32),  // 4
+        54u32 => .Some(22u32),  // 6
+        53u32 => .Some(23u32),  // 5
+        57u32 => .Some(25u32),  // 9
+        55u32 => .Some(26u32),  // 7
+        56u32 => .Some(28u32),  // 8
+        48u32 => .Some(29u32),  // 0
+        79u32 => .Some(31u32),  // O
+        85u32 => .Some(32u32),  // U
+        73u32 => .Some(34u32),  // I
+        80u32 => .Some(35u32),  // P
+        76u32 => .Some(37u32),  // L
+        74u32 => .Some(38u32),  // J
+        75u32 => .Some(40u32),  // K
+        78u32 => .Some(45u32),  // N
+        77u32 => .Some(46u32),  // M
+        1001u32 => .Some(122u32), // F1
+        1002u32 => .Some(120u32), // F2
+        1003u32 => .Some(99u32),  // F3
+        1004u32 => .Some(118u32), // F4
+        1005u32 => .Some(96u32),  // F5
+        1006u32 => .Some(97u32),  // F6
+        1007u32 => .Some(98u32),  // F7
+        1008u32 => .Some(100u32), // F8
+        1009u32 => .Some(101u32), // F9
+        1010u32 => .Some(109u32), // F10
+        1011u32 => .Some(103u32), // F11
+        1012u32 => .Some(111u32), // F12
+        _ => .None
+    }
+}
+
+priv fn win_vk_for_custom(key_ch: u32) -> Option<u32> {
+    if (key_ch >= 65u32 && key_ch <= 90u32) || (key_ch >= 48u32 && key_ch <= 57u32) {
+        return .Some(key_ch)
+    }
+    if key_ch >= 1001u32 && key_ch <= 1012u32 {
+        return .Some(0x70u32 + (key_ch - 1001u32)) // VK_F1..VK_F12
+    }
+    .None
+}
+
+pub fn register_custom_hotkey(
+    mut sh: ui.Window,
+    hotkey_id: u32,
+    hk: spattershot.core.CustomHotkey,
+) -> bool needs { ui.WindowHost, std.sys.Env } {
+    let _ = sh.unregister_hotkey(hotkey_id)
+    if !hk.enabled { return true }
+    let win = is_windows_env()
+    let code_opt = if win { win_vk_for_custom(hk.key_ch) } else { mac_keycode_for_custom(hk.key_ch) }
+    let .Some(code) = code_opt else { return false }
+    let mods = if win {
+        ui.Mods { ctrl: hk.ctrl || hk.meta, opt: hk.alt, shift: hk.shift }
+    } else {
+        ui.Mods { cmd: hk.meta, ctrl: hk.ctrl, opt: hk.alt, shift: hk.shift }
+    }
+    sh.register_hotkey(hotkey_id, code, mods)
+}
+
+pub fn effective_hotkey_label(slot: u32, set: spattershot.core.AppSettings) -> str needs { std.sys.Env } {
+    let win = is_windows_env()
+    match slot {
+        HOTKEY_CAPTURE_AREA => match set.custom_hotkey_area {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_preset.label()
+        }
+        HOTKEY_CAPTURE_FULLSCREEN => match set.custom_hotkey_fullscreen {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_fullscreen.label()
+        }
+        HOTKEY_CAPTURE_PREV => match set.custom_hotkey_prev_area {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_prev_area.label()
+        }
+        HOTKEY_CAPTURE_SCROLL => match set.custom_hotkey_scrolling {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_scrolling.label()
+        }
+        HOTKEY_CAPTURE_OCR => match set.custom_hotkey_ocr {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_ocr.label()
+        }
+        HOTKEY_CAPTURE_COPY => match set.custom_hotkey_copy_redacted {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_copy_redacted.label()
+        }
+        HOTKEY_CAPTURE_PIN => match set.custom_hotkey_pin {
+            .Some(hk) => hk.label(win)
+            .None => set.hotkey_pin.label()
+        }
+        _ => "Disabled"
+    }
+}
+
+pub fn apply_slot_hotkey(
+    mut sh: ui.Window,
+    slot: u32,
+    set: spattershot.core.AppSettings,
+) -> bool needs { ui.WindowHost, std.sys.Env } {
+    match slot {
+        HOTKEY_CAPTURE_AREA => match set.custom_hotkey_area {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_hotkey_preset(mut sh, set.hotkey_preset)
+        }
+        HOTKEY_CAPTURE_FULLSCREEN => match set.custom_hotkey_fullscreen {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_full_hotkey_preset(mut sh, set.hotkey_fullscreen)
+        }
+        HOTKEY_CAPTURE_PREV => match set.custom_hotkey_prev_area {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_prev_hotkey_preset(mut sh, set.hotkey_prev_area)
+        }
+        HOTKEY_CAPTURE_SCROLL => match set.custom_hotkey_scrolling {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_scroll_hotkey_preset(mut sh, set.hotkey_scrolling)
+        }
+        HOTKEY_CAPTURE_OCR => match set.custom_hotkey_ocr {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_ocr_hotkey_preset(mut sh, set.hotkey_ocr)
+        }
+        HOTKEY_CAPTURE_COPY => match set.custom_hotkey_copy_redacted {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_copy_hotkey_preset(mut sh, set.hotkey_copy_redacted)
+        }
+        HOTKEY_CAPTURE_PIN => match set.custom_hotkey_pin {
+            .Some(hk) => register_custom_hotkey(mut sh, slot, hk)
+            .None => apply_pin_hotkey_preset(mut sh, set.hotkey_pin)
+        }
+        _ => true
+    }
+}
+
 /// One-shot session snapshot saved in user-private `0700` `~/.cache/spattershot/session/`
 /// so macOS "Quit & Reopen" after granting Screen Recording permission resumes seamlessly.
 @derive(Eq, Show, std.Json)

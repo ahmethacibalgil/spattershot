@@ -91,13 +91,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let overlay_fd = spattershot.macos.overlay_init_fd()
         let overlay_wake: Option<ui.FdWake> = if overlay_fd >= 0 { sh.watch_fd(overlay_fd, EV_OVERLAY_WAKE) } else { .None }
 
-        let hk_ok = apply_hotkey_preset(mut sh, persisted.hotkey_preset)
-        let hkf_ok = apply_full_hotkey_preset(mut sh, persisted.hotkey_fullscreen)
-        let hkp_ok = apply_prev_hotkey_preset(mut sh, persisted.hotkey_prev_area)
-        let hks_ok = apply_scroll_hotkey_preset(mut sh, persisted.hotkey_scrolling)
-        let hko_ok = apply_ocr_hotkey_preset(mut sh, persisted.hotkey_ocr)
-        let hkc_ok = apply_copy_hotkey_preset(mut sh, persisted.hotkey_copy_redacted)
-        let hkpin_ok = apply_pin_hotkey_preset(mut sh, persisted.hotkey_pin)
+        let hk_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, persisted)
+        let hkf_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, persisted)
+        let hkp_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PREV, persisted)
+        let hks_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_SCROLL, persisted)
+        let hko_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_OCR, persisted)
+        let hkc_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_COPY, persisted)
+        let hkpin_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PIN, persisted)
         spattershot.macos.qa_set_style_radial(persisted.quick_access_style == .Radial)
 
         let slot = ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }

@@ -895,7 +895,7 @@ pub fn handle_editor_action(
         }
         .CycleHotkeyPreset => {
             let next_hk = ui_state.settings.hotkey_preset.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_preset: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_preset: next_hk, custom_hotkey_area: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_conflict = !ok
@@ -903,7 +903,7 @@ pub fn handle_editor_action(
         }
         .CycleFullHotkey => {
             let next_hk = ui_state.settings.hotkey_fullscreen.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_fullscreen: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_fullscreen: next_hk, custom_hotkey_fullscreen: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_full_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_full_conflict = !ok
@@ -911,7 +911,7 @@ pub fn handle_editor_action(
         }
         .CyclePrevHotkey => {
             let next_hk = ui_state.settings.hotkey_prev_area.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_prev_area: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_prev_area: next_hk, custom_hotkey_prev_area: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_prev_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_prev_conflict = !ok
@@ -919,7 +919,7 @@ pub fn handle_editor_action(
         }
         .CycleScrollHotkey => {
             let next_hk = ui_state.settings.hotkey_scrolling.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_scrolling: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_scrolling: next_hk, custom_hotkey_scrolling: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_scroll_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_scroll_conflict = !ok
@@ -927,7 +927,7 @@ pub fn handle_editor_action(
         }
         .CycleOcrHotkey => {
             let next_hk = ui_state.settings.hotkey_ocr.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_ocr: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_ocr: next_hk, custom_hotkey_ocr: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_ocr_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_ocr_conflict = !ok
@@ -935,7 +935,7 @@ pub fn handle_editor_action(
         }
         .CycleCopyHotkey => {
             let next_hk = ui_state.settings.hotkey_copy_redacted.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_copy_redacted: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_copy_redacted: next_hk, custom_hotkey_copy_redacted: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_copy_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_copy_conflict = !ok
@@ -943,11 +943,80 @@ pub fn handle_editor_action(
         }
         .CyclePinHotkey => {
             let next_hk = ui_state.settings.hotkey_pin.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_pin: next_hk, ..ui_state.settings }
+            ui_state.settings = spattershot.core.AppSettings { hotkey_pin: next_hk, custom_hotkey_pin: .None, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
             let ok = apply_pin_hotkey_preset(mut sh, next_hk)
             ui_state.hotkey_pin_conflict = !ok
             ui_state.show_toast(if ok { "Pin hotkey: ${next_hk.label()}" } else { "Pin hotkey conflict: ${next_hk.label()}" }, std.perf.now_ns())
+        }
+        .BeginCustomHotkey(slot_id) => {
+            ui_state.custom_hk_editing = slot_id
+            ui_state.custom_hk_text = ""
+        }
+        .CustomHotkeyInput(move text) => {
+            ui_state.custom_hk_text = move text
+        }
+        .CancelCustomHotkey => {
+            ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_text = ""
+        }
+        .ClearCustomHotkey(slot_id) => {
+            let cur = ui_state.settings
+            ui_state.settings = match slot_id {
+                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .None, ..cur }
+                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .None, ..cur }
+                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .None, ..cur }
+                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .None, ..cur }
+                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .None, ..cur }
+                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .None, ..cur }
+                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .None, ..cur }
+                _ => cur
+            }
+            persist_settings_or_toast(mut ui_state)
+            let ok = apply_slot_hotkey(mut sh, slot_id, ui_state.settings)
+            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = !ok }
+            ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_text = ""
+            ui_state.show_toast("Shortcut reset to preset: ${effective_hotkey_label(slot_id, ui_state.settings)}", std.perf.now_ns())
+        }
+        .ApplyCustomHotkey => {
+            let slot_id = ui_state.custom_hk_editing
+            if slot_id == 0u32 { return }
+            let parsed_opt = spattershot.core.CustomHotkey.parse(ui_state.custom_hk_text)
+            let .Some(hk) = parsed_opt else {
+                ui_state.show_toast("Invalid shortcut. Example: Ctrl+Shift+S, Alt+4, Ctrl+F9", std.perf.now_ns())
+                return
+            }
+            let cur = ui_state.settings
+            ui_state.settings = match slot_id {
+                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..cur }
+                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..cur }
+                _ => cur
+            }
+            persist_settings_or_toast(mut ui_state)
+            let ok = apply_slot_hotkey(mut sh, slot_id, ui_state.settings)
+            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = !ok }
+            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = !ok }
+            let lbl = hk.label(is_windows_env())
+            ui_state.custom_hk_editing = 0u32
+            ui_state.custom_hk_text = ""
+            ui_state.show_toast(if ok { "Shortcut saved: ${lbl}" } else { "Shortcut conflict: ${lbl}" }, std.perf.now_ns())
         }
         .CaptureAreaOcr => {
             if !ensure_screen_permission_or_prompt(mut ui_state) {

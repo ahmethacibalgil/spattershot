@@ -157,6 +157,11 @@ pub enum Msg {
     CycleOcrHotkey
     CycleCopyHotkey
     CyclePinHotkey
+    BeginCustomHotkey(u32)
+    CustomHotkeyInput(str)
+    ApplyCustomHotkey
+    ClearCustomHotkey(u32)
+    CancelCustomHotkey
     CaptureAreaOcr
     CaptureAreaCopy
     CaptureAreaPin
@@ -646,6 +651,8 @@ pub struct UiState {
     pub hotkey_ocr_conflict: bool = false
     pub hotkey_copy_conflict: bool = false
     pub hotkey_pin_conflict: bool = false
+    pub custom_hk_editing: u32 = 0u32
+    pub custom_hk_text: str = ""
     pub launch_at_login: bool = false
     pub history_count: u64 = 0u64
     pub history_idx: u64 = 0u64
