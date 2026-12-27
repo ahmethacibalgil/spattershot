@@ -13,8 +13,10 @@
 param(
     [string]$Version = "1.0.0",
     [string]$ExePath = "",
+    [string]$OcrDllPath = "",
     [switch]$SkipInstaller,
-    [switch]$AllowMissingExe
+    [switch]$AllowMissingExe,
+    [switch]$RequireOcrDll
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,7 +52,10 @@ try {
 
     if (-not $ExePath) {
         $Candidates = @(
+            (Join-Path $RepoRoot "app\target\release\SpatterShot.exe"),
+            (Join-Path $RepoRoot "app\target\release\app.exe"),
             (Join-Path $RepoRoot "target\release\SpatterShot.exe"),
+            (Join-Path $RepoRoot "target\release\app.exe"),
             (Join-Path $RepoRoot "target\windows\SpatterShot.exe"),
             (Join-Path $RepoRoot "app\SpatterShot.exe"),
             (Join-Path $RepoRoot "app\app.exe")
@@ -76,6 +81,33 @@ try {
         Write-Warning "SpatterShot.exe not found; staging docs/assets only (-AllowMissingExe)."
     } else {
         throw "SpatterShot.exe not found. Build it first or pass -ExePath <path> (or -AllowMissingExe for dry-run packaging)."
+    }
+
+    if (-not $OcrDllPath) {
+        $DllCandidates = @()
+        if ($ExePath -and (Test-Path $ExePath)) {
+            $DllCandidates += Join-Path (Split-Path -Parent $ExePath) "SpatterShotOcr.dll"
+        }
+        $DllCandidates += @(
+            (Join-Path $RepoRoot "target\windows-bridge\SpatterShotOcr.dll"),
+            (Join-Path $RepoRoot "app\target\release\SpatterShotOcr.dll"),
+            (Join-Path $RepoRoot "app\SpatterShotOcr.dll")
+        )
+        foreach ($D in $DllCandidates) {
+            if ($D -and (Test-Path $D)) {
+                $OcrDllPath = $D
+                break
+            }
+        }
+    }
+
+    if ($OcrDllPath -and (Test-Path $OcrDllPath)) {
+        Copy-Item -Path $OcrDllPath -Destination (Join-Path $StageDir "SpatterShotOcr.dll") -Force
+        Write-Host "    Bundled OCR wrapper DLL: $OcrDllPath" -ForegroundColor Green
+    } elseif ($RequireOcrDll) {
+        throw "SpatterShotOcr.dll not found. Run scripts\build_windows.ps1 first with MSVC/Windows SDK available."
+    } else {
+        Write-Warning "SpatterShotOcr.dll not found; packaged build will run without local WinRT OCR."
     }
 
     Copy-Item -Path (Join-Path $RepoRoot "LICENSE") -Destination $StageDir -Force

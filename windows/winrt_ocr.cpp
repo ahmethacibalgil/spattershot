@@ -1,13 +1,18 @@
 // Real local Windows OCR implementation via C++/WinRT (Windows.Media.Ocr).
-// Enabled when compiled with MSVC / Clang-cl and `-DSPATTER_ENABLE_WINRT_OCR`
-// alongside Windows 10/11 SDK headers (cppwinrt).
+// Built either:
+//   1) As standalone native wrapper DLL `SpatterShotOcr.dll`
+//      (-DSPATTER_ENABLE_WINRT_OCR -DSPATTER_BUILD_OCR_DLL, linked against windowsapp.lib + ole32.lib)
+//      loaded at runtime by windows/bridge_ocr.c with safe DLL search flags.
+//   2) Or statically linked (-DSPATTER_ENABLE_WINRT_OCR).
 // Zero network access — uses only installed local OS OCR language packs.
 
 #ifdef SPATTER_ENABLE_WINRT_OCR
 
 #include <windows.h>
+#include <objbase.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Globalization.h>
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Media.Ocr.h>
 #include <winrt/Windows.Security.Cryptography.h>
@@ -19,7 +24,16 @@
 #include <string>
 #include <vector>
 
+#ifdef SPATTER_BUILD_OCR_DLL
+#define SPATTER_OCR_API __declspec(dllexport)
+#else
+#define SPATTER_OCR_API
+#endif
+
+#define SPATTER_WINRT_OCR_ABI_VERSION 1u
+
 using namespace winrt;
+using namespace Windows::Globalization;
 using namespace Windows::Graphics::Imaging;
 using namespace Windows::Media::Ocr;
 using namespace Windows::Security::Cryptography;
@@ -80,6 +94,46 @@ static char *dup_cstr(const std::string &s) {
     return buf;
 }
 
+static bool starts_with_ci_ascii(const std::string &s, const char *prefix) {
+    size_t i = 0;
+    while (prefix[i]) {
+        if (i >= s.size()) return false;
+        unsigned char a = static_cast<unsigned char>(s[i]);
+        unsigned char b = static_cast<unsigned char>(prefix[i]);
+        if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char>(a + 32);
+        if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char>(b + 32);
+        if (a != b) return false;
+        ++i;
+    }
+    return true;
+}
+
+static OcrEngine create_best_local_ocr_engine() {
+    OcrEngine engine = OcrEngine::TryCreateFromUserProfileLanguages();
+    if (engine) return engine;
+
+    // Fallback: pick any installed local OCR pack (preferring Turkish, then English).
+    auto langs = OcrEngine::AvailableRecognizerLanguages();
+    if (langs.Size() == 0) return OcrEngine{ nullptr };
+
+    Language preferred{ nullptr };
+    for (auto const &lang : langs) {
+        std::string tag = wide_to_utf8(lang.LanguageTag());
+        if (starts_with_ci_ascii(tag, "tr")) {
+            preferred = lang;
+            break;
+        }
+        if (!preferred && starts_with_ci_ascii(tag, "en")) {
+            preferred = lang;
+        }
+    }
+    if (preferred) {
+        engine = OcrEngine::TryCreateFromLanguage(preferred);
+        if (engine) return engine;
+    }
+    return OcrEngine::TryCreateFromLanguage(langs.GetAt(0));
+}
+
 static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
     if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) {
         return dup_cstr("[]");
@@ -90,14 +144,13 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
     }
 
     try {
-        // Tolerate threads already initialized in STA or MTA mode.
         try {
             init_apartment(apartment_type::multi_threaded);
         } catch (winrt::hresult_error const &e) {
             if (e.code() != RPC_E_CHANGED_MODE) throw;
         }
 
-        OcrEngine engine = OcrEngine::TryCreateFromUserProfileLanguages();
+        OcrEngine engine = create_best_local_ocr_engine();
         if (!engine) {
             return dup_cstr("[]");
         }
@@ -185,13 +238,48 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
     }
 }
 
-extern "C" char *spatter_winrt_ocr_rgba(
+struct StaBridgeCtx {
+    const uint8_t *rgba_ptr;
+    uint64_t rgba_len;
+    uint64_t w;
+    uint64_t h;
+    char *result;
+};
+
+static DWORD WINAPI sta_bridge_thread_proc(LPVOID param) {
+    auto *ctx = static_cast<StaBridgeCtx *>(param);
+    ctx->result = run_winrt_ocr_body(ctx->rgba_ptr, ctx->rgba_len, ctx->w, ctx->h);
+    return 0;
+}
+
+extern "C" SPATTER_OCR_API uint32_t spatter_winrt_ocr_version(void) {
+    return SPATTER_WINRT_OCR_ABI_VERSION;
+}
+
+extern "C" SPATTER_OCR_API char *spatter_winrt_ocr_rgba(
     const uint8_t *rgba_ptr,
     uint64_t rgba_len,
     uint64_t w,
     uint64_t h
 ) {
+    // WinRT RecognizeAsync().get() cannot block safely on an STA thread (e.g. sync call from UI).
+    // Hop onto a short-lived MTA worker thread only when the caller is already STA.
+    APTTYPE apt = APTTYPE_CURRENT;
+    APTTYPEQUALIFIER qual = APTTYPEQUALIFIER_NONE;
+    if (SUCCEEDED(CoGetApartmentType(&apt, &qual)) && (apt == APTTYPE_STA || apt == APTTYPE_MAINSTA)) {
+        StaBridgeCtx ctx{ rgba_ptr, rgba_len, w, h, nullptr };
+        HANDLE th = CreateThread(nullptr, 0, sta_bridge_thread_proc, &ctx, 0, nullptr);
+        if (th) {
+            WaitForSingleObject(th, INFINITE);
+            CloseHandle(th);
+            return ctx.result ? ctx.result : dup_cstr("[]");
+        }
+    }
     return run_winrt_ocr_body(rgba_ptr, rgba_len, w, h);
+}
+
+extern "C" SPATTER_OCR_API void spatter_winrt_ocr_free(char *ptr) {
+    if (ptr) std::free(ptr);
 }
 
 #endif // SPATTER_ENABLE_WINRT_OCR
