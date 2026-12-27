@@ -55,6 +55,37 @@ cd app && blood test
 ./scripts/package_dmg.sh
 ```
 
+## Windows (In Progress — Full Feature Parity)
+
+The repository includes a Windows native bridge in `windows/` matching the full 78-symbol ABI of `macos/macos_bridge.h`:
+
+- `windows/bridge_ocr.c` + `windows/winrt_ocr.cpp` — async/sync OCR worker (C++/WinRT `Windows.Media.Ocr`, enabled with `-DSPATTER_ENABLE_WINRT_OCR`)
+- `windows/bridge_image.c` — WIC decode, metadata-free WIC JPEG encode, bilinear subrect resampling, GDI UTF-8/Turkish text rendering
+- `windows/bridge_tray.c` — `Shell_NotifyIconW` tray, Win32 Clipboard with history/cloud exclusion flags, Named Mutex single-instance lock, `GetOpenFileNameW` picker, Registry Launch at Login, `localtime_s` timestamps
+- `windows/bridge_overlay.c` — Quick Access overlay (Radial pie donut + Corner Card) and thread-safe event queue
+- `windows/bridge_capture.c` — region picker, countdown HUD, `SendInput` scroll wheel, scrolling capture HUD, multi-monitor detection, and GDI/BitBlt capture helpers
+- `windows/bridge_pins.c` — up to 8 concurrent borderless always-on-top pinned windows with `WDA_EXCLUDEFROMCAPTURE` privacy shield
+
+Requirements on Windows 10/11 x86-64:
+
+- Blood `v0.0.23` (`blood-0.0.23-windows-x86_64.zip`, experimental in 0.x)
+- `clang` (LLVM) or MSVC (`cl.exe`) with Windows 10/11 SDK
+- Inno Setup 6 (`ISCC.exe`) for building the `.exe` installer (optional for Portable `.zip` only)
+
+Build and package both **Portable ZIP** and **Inno Setup installer**:
+
+```powershell
+.\scripts\build_windows.ps1
+.\scripts\package_windows.ps1
+```
+
+Outputs in `dist\`:
+
+- `SpatterShot-1.0.0-windows-x86_64.zip` + `.sha256` (Portable)
+- `SpatterShot-1.0.0-windows-x86_64-setup.exe` + `.sha256` (Inno Setup installer with Start Menu shortcut, optional Desktop icon, Launch at Login, and **Open With** image integration)
+
+Note: Unsigned Windows executables trigger a **Microsoft Defender SmartScreen** warning until code-signed; verify the download using the accompanying `.sha256` file before running.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

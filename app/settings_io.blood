@@ -19,12 +19,31 @@ pub const MAC_KEYCODE_O: u32 = 31u32
 pub const MAC_KEYCODE_C: u32 = 8u32
 pub const MAC_KEYCODE_P: u32 = 35u32
 
+priv fn user_home_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("HOME") is .Some(h) { return .Some(h) }
+    std.sys.Env.var("USERPROFILE")
+}
+
 priv fn settings_paths() -> Option<(str, str, str)> needs { std.sys.Env } {
-    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
-    let cfg_root = "${home}/.config"
-    let cfg_dir = "${cfg_root}/spattershot"
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let cfg_root = "${home}/.config"
+        let cfg_dir = "${cfg_root}/spattershot"
+        let cfg_file = "${cfg_dir}/settings.json"
+        return .Some((cfg_root, cfg_dir, cfg_file))
+    }
+    let .Some(appdata) = std.sys.Env.var("APPDATA") else { return .None }
+    let cfg_dir = "${appdata}/SpatterShot"
     let cfg_file = "${cfg_dir}/settings.json"
-    .Some((cfg_root, cfg_dir, cfg_file))
+    .Some((appdata, cfg_dir, cfg_file))
+}
+
+priv fn cache_root_dir() -> Option<(str, str)> needs { std.sys.Env } {
+    if std.sys.Env.var("HOME") is .Some(home) {
+        let c0 = "${home}/.cache"
+        return .Some((c0, "${c0}/spattershot"))
+    }
+    let .Some(local_app) = std.sys.Env.var("LOCALAPPDATA") else { return .None }
+    .Some((local_app, "${local_app}/SpatterShot"))
 }
 
 pub fn has_persisted_settings() -> bool needs { std.sys.Fs, std.sys.Env } {
@@ -74,8 +93,8 @@ pub fn save_persisted_settings(s: spattershot.core.AppSettings) -> bool needs { 
 
 /// Removes leftover unredacted temp capture files after a crash or SIGKILL.
 pub fn sweep_stale_cache_dirs() needs { std.sys.Fs, std.sys.Env } {
-    let .Some(home) = std.sys.Env.var("HOME") else { return }
-    let tmp_dir = "${home}/.cache/spattershot/tmp"
+    let .Some((_, c1)) = cache_root_dir() else { return }
+    let tmp_dir = "${c1}/tmp"
     match try std.sys.Fs.list(tmp_dir) {
         .Ok(entries) => {
             for i in 0..entries.len() {
@@ -87,13 +106,11 @@ pub fn sweep_stale_cache_dirs() needs { std.sys.Fs, std.sys.Env } {
     }
 }
 
-/// Creates a user-private `0700` temp directory (`~/.cache/spattershot/tmp`).
-/// Never falls back to world-readable `/tmp`.
+/// Creates a user-private `0700` temp directory (`~/.cache/spattershot/tmp` on macOS/Linux,
+/// `%LOCALAPPDATA%/SpatterShot/tmp` on Windows). Never falls back to world-readable `/tmp`.
 priv fn secure_capture_temp_path() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let ts = std.perf.now_ns()
-    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
-    let c0 = "${home}/.cache"
-    let c1 = "${c0}/spattershot"
+    let .Some((c0, c1)) = cache_root_dir() else { return .None }
     let c2 = "${c1}/tmp"
     let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
     let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)
@@ -249,7 +266,7 @@ pub fn save_clean_export_to_dir(
     cache: RenderCache,
     settings: spattershot.core.AppSettings,
 ) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
-    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let .Some(home) = user_home_dir() else { return .None }
     let ts = spattershot.macos.format_local_timestamp()
     let sub = settings.save_dir.subpath()
     let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else {
@@ -468,9 +485,7 @@ pub fn restore_document_from_session(
 }
 
 priv fn session_dir_paths() -> Option<(str, str)> needs { std.sys.Fs, std.sys.Env } {
-    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
-    let c0 = "${home}/.cache"
-    let c1 = "${c0}/spattershot"
+    let .Some((c0, c1)) = cache_root_dir() else { return .None }
     let c2 = "${c1}/session"
     let _ = try std.sys.Fs.create_dir_mode(c0, 448u32)
     let _ = try std.sys.Fs.create_dir_mode(c1, 448u32)

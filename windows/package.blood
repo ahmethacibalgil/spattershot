@@ -1,0 +1,122 @@
+/// Thin Windows native bridge: full ABI parity with `spattershot.macos`.
+/// Targets Win32, DXGI/GDI screen capture, WIC image codec/resampling, DirectWrite UTF-8/Turkish
+/// text rendering, Windows OCR (WinRT Windows.Media.Ocr), Shell_NotifyIconW tray, Win32 Clipboard
+/// with privacy exclusion formats, IFileOpenDialog, Named Mutex single-instance lock, and
+/// topmost layered Quick Access / Pinned / Scroll HUD windows with WDA_EXCLUDEFROMCAPTURE.
+/// Zero network libraries linked.
+Package {
+    name: "spattershot.windows"
+    version: "1.0.0"
+    src: "."
+    caps: []
+    test_caps: [.Stdio]
+    ffi: Ffi {
+        symbols: [
+            "spatter_ocr_rgba",
+            "spatter_ocr_free",
+            "spatter_ocr_init_fd",
+            "spatter_ocr_start",
+            "spatter_ocr_poll_result_job",
+            "spatter_ocr_take_result",
+            "spatter_ocr_destroy",
+            "spatter_decode_begin",
+            "spatter_decode_w",
+            "spatter_decode_h",
+            "spatter_decode_copy",
+            "spatter_decode_free",
+            "spatter_resample_rgba",
+            "spatter_measure_text_px",
+            "spatter_draw_text_rgba",
+            "spatter_encode_jpeg_begin",
+            "spatter_encode_jpeg_len",
+            "spatter_encode_jpeg_copy",
+            "spatter_encode_jpeg_free",
+            "spatter_check_screen_permission",
+            "spatter_request_screen_permission",
+            "spatter_open_screen_settings",
+            "spatter_prompt_screen_permission_alert",
+            "spatter_relaunch_self",
+            "spatter_hud_toast_show",
+            "spatter_tray_init",
+            "spatter_tray_poll_fd",
+            "spatter_tray_destroy",
+            "spatter_clipboard_write_png",
+            "spatter_clipboard_write_png_ex",
+            "spatter_clipboard_read_png_len",
+            "spatter_clipboard_read_png_copy",
+            "spatter_clipboard_free",
+            "spatter_single_instance_acquire",
+            "spatter_single_instance_release",
+            "spatter_install_open_file_handler",
+            "spatter_poll_opened_file_len",
+            "spatter_poll_opened_file_copy",
+            "spatter_poll_opened_file_free",
+            "spatter_pick_image_file_len",
+            "spatter_pick_image_file_copy",
+            "spatter_pick_image_file_free",
+            "spatter_get_launch_at_login",
+            "spatter_set_launch_at_login",
+            "spatter_set_cursor_hidden",
+            "spatter_overlay_init_fd",
+            "spatter_overlay_poll_next",
+            "spatter_overlay_last_id",
+            "spatter_overlay_destroy",
+            "spatter_qa_show",
+            "spatter_qa_update",
+            "spatter_qa_close",
+            "spatter_qa_set_privacy",
+            "spatter_qa_set_style",
+            "spatter_select_screen_rect",
+            "spatter_picker_smoke_test",
+            "spatter_selected_x",
+            "spatter_selected_y",
+            "spatter_selected_w",
+            "spatter_selected_h",
+            "spatter_display_index_at_cursor",
+            "spatter_sleep_ms",
+            "spatter_countdown_show",
+            "spatter_countdown_update",
+            "spatter_countdown_close",
+            "spatter_can_post_scroll",
+            "spatter_scroll_send_wheel",
+            "spatter_scroll_hud_show",
+            "spatter_scroll_hud_update",
+            "spatter_scroll_hud_close",
+            "spatter_pin_create",
+            "spatter_pin_close",
+            "spatter_pin_close_all",
+            "spatter_pin_count",
+            "spatter_pins_set_privacy",
+            "spatter_pin_action_bar_fits",
+            "spatter_clipboard_write_text_ex",
+            "spatter_format_local_timestamp",
+        ]
+        windows: Link {
+            c_sources: [
+                "bridge_ocr.c",
+                "bridge_image.c",
+                "bridge_tray.c",
+                "bridge_overlay.c",
+                "bridge_capture.c",
+                "bridge_pins.c",
+            ]
+            include_dirs: ["."]
+            c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN"]
+            libs: [
+                "user32",
+                "gdi32",
+                "shell32",
+                "ole32",
+                "uuid",
+                "advapi32",
+                "comdlg32",
+                "windowscodecs",
+                "d2d1",
+                "dwrite",
+                "dwmapi",
+                "shlwapi",
+                "gdiplus",
+            ]
+        }
+    }
+}

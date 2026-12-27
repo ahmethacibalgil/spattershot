@@ -800,6 +800,10 @@ test "secret detect ignores doc IPv4 and placeholder home paths and catches wrap
     assert !is_local_home_path("/home/user/src")
     assert !is_local_home_path("/Users//foo")
     assert is_local_home_path("/Users/ahmet/secrets.txt")
+    assert is_local_home_path("C:\\Users\\ahmet\\secrets.txt")
+    assert is_local_home_path("d:/users/gokhan/docs/key.pem")
+    assert !is_local_home_path("C:\\Users\\Public\\Documents")
+    assert !is_local_home_path("C:\\Users\\username\\project")
 
     // Line-wrapped API key across two consecutive OCR lines should redact both fragments
     let lines: Vec<OcrLine> = [
