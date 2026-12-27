@@ -676,7 +676,7 @@ pub struct UiState {
     pub pending_capture_window: bool = false
     pub last_cursor_hidden: bool = false
     pub last_cursor_pointer: bool = false
-    pub status_msg: str = "Ready - Cmd+Opt+Shift+4 to capture"
+    pub status_msg: str = "Ready - press your capture hotkey to capture"
     pub pending_msgs: Vec<Msg> = []
 }
 

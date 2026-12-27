@@ -30,6 +30,25 @@ pub const WIN_VK_O: u32 = 0x4Fu32
 pub const WIN_VK_C: u32 = 0x43u32
 pub const WIN_VK_P: u32 = 0x50u32
 
+pub fn is_windows_env() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var("OS") is .Some(os_name) {
+        if os_name == "Windows_NT" { return true }
+    }
+    std.sys.Env.var("HOME") is .None && std.sys.Env.var("USERPROFILE") is .Some(_)
+}
+
+pub fn mod_key_label() -> str needs { std.sys.Env } {
+    if is_windows_env() { "Ctrl" } else { "Cmd" }
+}
+
+pub fn alt_key_label() -> str needs { std.sys.Env } {
+    if is_windows_env() { "Alt" } else { "Opt" }
+}
+
+priv fn hk_code(mac_code: u32, win_vk: u32) -> u32 needs { std.sys.Env } {
+    if is_windows_env() { win_vk } else { mac_code }
+}
+
 priv fn user_home_dir() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("HOME") is .Some(h) { return .Some(h) }
     std.sys.Env.var("USERPROFILE")
@@ -64,13 +83,26 @@ pub fn has_persisted_settings() -> bool needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
+    let win = is_windows_env()
     let .Some((_, _, cfg_file)) = settings_paths() else {
-        return spattershot.core.AppSettings.defaults()
+        let def = spattershot.core.AppSettings.defaults()
+        return if win {
+            spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..def }
+        } else {
+            def
+        }
     }
     let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
     match raw_opt {
         .Some(raw) => spattershot.core.AppSettings.from_json_or_default(raw)
-        .None => spattershot.core.AppSettings.defaults()
+        .None => {
+            let def = spattershot.core.AppSettings.defaults()
+            if win {
+                spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, ..def }
+            } else {
+                def
+            }
+        }
     }
 }
 
@@ -306,87 +338,154 @@ pub fn save_clean_export_to_dir(
 pub fn apply_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.HotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_AREA)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { cmd: true, opt: true, shift: true })
-        .CmdShift2 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_2, ui.Mods { cmd: true, shift: true })
-        .CtrlShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShift4 => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_AREA, WIN_VK_4, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CmdShift2 => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_AREA, WIN_VK_2, ui.Mods { ctrl: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_2, ui.Mods { cmd: true, shift: true })
+            }
+        }
+        .CtrlShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, hk_code(MAC_KEYCODE_4, WIN_VK_4), ui.Mods { ctrl: true, shift: true })
     }
 }
 
 pub fn apply_full_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.FullHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_FULLSCREEN)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { cmd: true, opt: true, shift: true })
-        .CmdShiftF => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_F, ui.Mods { cmd: true, shift: true })
-        .CtrlShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShift3 => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_3, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CmdShiftF => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_F, ui.Mods { ctrl: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_F, ui.Mods { cmd: true, shift: true })
+            }
+        }
+        .CtrlShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, hk_code(MAC_KEYCODE_3, WIN_VK_3), ui.Mods { ctrl: true, shift: true })
     }
 }
 
 pub fn apply_prev_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.PrevHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PREV)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { cmd: true, opt: true, shift: true })
-        .CtrlShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShiftR => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_PREV, WIN_VK_R, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CtrlShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, hk_code(MAC_KEYCODE_R, WIN_VK_R), ui.Mods { ctrl: true, shift: true })
     }
 }
 
 pub fn apply_scroll_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.ScrollHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_SCROLL)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { cmd: true, opt: true, shift: true })
-        .CtrlShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShiftL => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, WIN_VK_L, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CtrlShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, hk_code(MAC_KEYCODE_L, WIN_VK_L), ui.Mods { ctrl: true, shift: true })
     }
 }
 
 pub fn apply_ocr_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.OcrHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_OCR)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, opt: true, shift: true })
-        .CtrlShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { ctrl: true, shift: true })
-        .CmdShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, shift: true })
+        .CmdOptShiftO => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CtrlShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, hk_code(MAC_KEYCODE_O, WIN_VK_O), ui.Mods { ctrl: true, shift: true })
+        .CmdShiftO => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, shift: true })
+            }
+        }
     }
 }
 
 pub fn apply_copy_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.CopyHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_COPY)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { cmd: true, opt: true, shift: true })
-        .CtrlShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShiftC => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_COPY, WIN_VK_C, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CtrlShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, hk_code(MAC_KEYCODE_C, WIN_VK_C), ui.Mods { ctrl: true, shift: true })
     }
 }
 
 pub fn apply_pin_hotkey_preset(
     mut sh: ui.Window,
     preset: spattershot.core.PinHotkeyPreset,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(HOTKEY_CAPTURE_PIN)
+    let win = is_windows_env()
     match preset {
         .Disabled => true
-        .CmdOptShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { cmd: true, opt: true, shift: true })
-        .CtrlShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { ctrl: true, shift: true })
+        .CmdOptShiftP => {
+            if win {
+                sh.register_hotkey(HOTKEY_CAPTURE_PIN, WIN_VK_P, ui.Mods { ctrl: true, opt: true, shift: true })
+            } else {
+                sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { cmd: true, opt: true, shift: true })
+            }
+        }
+        .CtrlShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, hk_code(MAC_KEYCODE_P, WIN_VK_P), ui.Mods { ctrl: true, shift: true })
     }
 }
 

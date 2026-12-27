@@ -444,7 +444,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                     } else {
                         v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
                             v.text("empty_title", "SpatterShot 1.0", title_style)
-                            v.text("empty_hint", "0-Network Auto-Redact Studio  |  Hotkey: ${s.settings.hotkey_preset.label()}  |  Cmd+O: Open File", muted_style)
+                            v.text("empty_hint", "0-Network Auto-Redact Studio  |  Hotkey: ${s.settings.hotkey_preset.label()}  |  Ctrl/Cmd+O: Open File", muted_style)
                             v.row("empty_btns", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
                                 ui.kit.button(mut v, "e_cap", "Capture Area", action_btn_style(true, false), .Dark, .CaptureArea)
                                 ui.kit.button(mut v, "e_win", "Capture Window", action_btn_style(false, false), .Dark, .CaptureWindow)

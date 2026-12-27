@@ -109,12 +109,12 @@ pub fn draw_capture_menu_popover(s: UiState, mut v: ui.View<Msg>) {
                     v.text("cap_hdr", "CAPTURE MODE", hdr_st)
                     ui.kit.button(mut v, "cm_area", "Area (${s.settings.hotkey_preset.label()})", action_btn_style(true, false), .Dark, .CaptureArea)
                     ui.kit.button(mut v, "cm_win", "Window", action_btn_style(false, false), .Dark, .CaptureWindow)
-                    ui.kit.button(mut v, "cm_full", "Fullscreen (Cmd+Shift+F)", action_btn_style(false, false), .Dark, .CaptureFullscreen)
-                    ui.kit.button(mut v, "cm_prev", "Prev Area (Cmd+Shift+R)", action_btn_style(false, s.last_capture_rect is .None), .Dark, .CapturePreviousArea)
-                    ui.kit.button(mut v, "cm_t3", "Timer 3s Area (Cmd+Opt+3)", action_btn_style(false, false), .Dark, .CaptureTimerArea(3u32))
-                    ui.kit.button(mut v, "cm_t5", "Timer 5s Area (Cmd+Opt+5)", action_btn_style(false, false), .Dark, .CaptureTimerArea(5u32))
+                    ui.kit.button(mut v, "cm_full", "Fullscreen", action_btn_style(false, false), .Dark, .CaptureFullscreen)
+                    ui.kit.button(mut v, "cm_prev", "Previous Area", action_btn_style(false, s.last_capture_rect is .None), .Dark, .CapturePreviousArea)
+                    ui.kit.button(mut v, "cm_t3", "Timer 3s Area", action_btn_style(false, false), .Dark, .CaptureTimerArea(3u32))
+                    ui.kit.button(mut v, "cm_t5", "Timer 5s Area", action_btn_style(false, false), .Dark, .CaptureTimerArea(5u32))
                     ui.kit.button(mut v, "cm_t3f", "Timer 3s Fullscreen", action_btn_style(false, false), .Dark, .CaptureTimerFullscreen(3u32))
-                    ui.kit.button(mut v, "cm_scr", "Scroll Capture (Cmd+Shift+L)", action_btn_style(false, false), .Dark, .CaptureScrolling)
+                    ui.kit.button(mut v, "cm_scr", "Scroll Capture", action_btn_style(false, false), .Dark, .CaptureScrolling)
                 }
             }
         }

@@ -466,7 +466,7 @@ pub fn handle_editor_action(
                     if doc.delete_selection(sel) {
                         ui_state.selected = .None
                         ui_state.edit_drag = EditDrag {}
-                        ui_state.status_msg = "Deleted (Cmd+Z to undo)"
+                        ui_state.status_msg = "Deleted (${mod_key_label()}+Z to undo)"
                         refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
                     }
                 }
@@ -637,7 +637,7 @@ pub fn handle_editor_action(
             if ui_state.has_image && doc.reset_crop() {
                 ui_state.pan_x = 0
                 ui_state.pan_y = 0
-                ui_state.status_msg = "Crop cleared (Cmd+Z to undo)"
+                ui_state.status_msg = "Crop cleared (${mod_key_label()}+Z to undo)"
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
             }
         }
@@ -659,7 +659,7 @@ pub fn handle_editor_action(
             if ui_state.has_image && doc.clear_annotations() {
                 ui_state.selected = .None
                 ui_state.edit_drag = EditDrag {}
-                ui_state.status_msg = "Cleared annotations (Cmd+Z to undo)"
+                ui_state.status_msg = "Cleared annotations (${mod_key_label()}+Z to undo)"
                 refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
             }
         }

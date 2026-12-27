@@ -739,7 +739,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                                 }
                                 let hc = doc.auto_redacts.len()
                                 ui_state.status_msg = if hc > 0u64 {
-                                    "Detected ${hc} secret(s) - click to edit, Cmd+C to copy"
+                                    "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
                                 } else {
                                     "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
                                 }
