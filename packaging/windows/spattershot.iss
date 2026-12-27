@@ -13,7 +13,7 @@
 #endif
 
 #define MyAppName "SpatterShot"
-#define MyAppPublisher "SpatterShot Contributors"
+#define MyAppPublisher "Ahmet Faruk Hacıbalgil"
 #define MyAppURL "https://github.com/ahmethacibalgil/spattershot"
 #define MyAppExeName "SpatterShot.exe"
 

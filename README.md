@@ -40,7 +40,16 @@ SpatterShot captures screen areas, windows, full displays, scrolling views, clip
 
 ### macOS (Apple Silicon, macOS 13+)
 
-1. Download `SpatterShot-1.0.0-arm64.dmg` (verify checksum against `SpatterShot-1.0.0-arm64.dmg.sha256`).
+**Via Homebrew:**
+
+```bash
+brew tap ahmethacibalgil/tap
+brew install --cask spattershot
+```
+
+**Or Manual DMG:**
+
+1. Download `SpatterShot-1.0.0-arm64.dmg` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) (verify checksum against `SpatterShot-1.0.0-arm64.dmg.sha256`).
 2. Drag `SpatterShot.app` into `/Applications`.
 3. Because v1.0.0 is ad-hoc signed (not Apple notarized yet), remove the quarantine flag once:
 
@@ -53,7 +62,16 @@ xattr -dr com.apple.quarantine /Applications/SpatterShot.app
 
 ### Windows (Windows 10/11 x86-64)
 
-- **Installer:** Run `SpatterShot-1.0.0-windows-x86_64-setup.exe` (verify `.sha256`). Includes `SpatterShotOcr.dll`, Start Menu shortcut, optional Desktop icon, Launch at Login, and **Open With** image integration.
+**Via Scoop:**
+
+```powershell
+scoop bucket add ahmethacibalgil https://github.com/ahmethacibalgil/scoop-bucket
+scoop install spattershot
+```
+
+**Or Manual Installer / Portable:**
+
+- **Installer:** Run `SpatterShot-1.0.0-windows-x86_64-setup.exe` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) (verify `.sha256`). Includes `SpatterShotOcr.dll`, Start Menu shortcut, optional Desktop icon, Launch at Login, and **Open With** image integration.
 - **Portable:** Extract `SpatterShot-1.0.0-windows-x86_64.zip` and run `SpatterShot.exe` (keep `SpatterShotOcr.dll` beside it for local WinRT OCR).
 - Unsigned builds trigger **Microsoft Defender SmartScreen** until code-signed; verify downloads against `.sha256`.
 - On Turkish-Q keyboards, prefer `Ctrl+Shift+4`, `Ctrl+Shift+S`, or `PrintScreen` instead of `Ctrl+Alt+<key>` (AltGr).
@@ -89,6 +107,6 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1 -RequireOcr
 powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1 -RequireOcrDll
 ```
 
-## License
+## Author & License
 
-MIT. See [LICENSE](LICENSE).
+Created by **Ahmet Faruk Hacıbalgil**. MIT License, see [LICENSE](LICENSE).

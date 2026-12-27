@@ -331,6 +331,8 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <string>$VERSION</string>
     <key>CFBundleShortVersionString</key>
     <string>$VERSION</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Ahmet Faruk Hacıbalgil</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
