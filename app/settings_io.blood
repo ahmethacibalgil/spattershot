@@ -19,6 +19,17 @@ pub const MAC_KEYCODE_O: u32 = 31u32
 pub const MAC_KEYCODE_C: u32 = 8u32
 pub const MAC_KEYCODE_P: u32 = 35u32
 
+// Win32 Virtual-Key codes for Windows global hotkey parity (matching ASCII/VK_* values)
+pub const WIN_VK_4: u32 = 0x34u32
+pub const WIN_VK_3: u32 = 0x33u32
+pub const WIN_VK_2: u32 = 0x32u32
+pub const WIN_VK_F: u32 = 0x46u32
+pub const WIN_VK_R: u32 = 0x52u32
+pub const WIN_VK_L: u32 = 0x4Cu32
+pub const WIN_VK_O: u32 = 0x4Fu32
+pub const WIN_VK_C: u32 = 0x43u32
+pub const WIN_VK_P: u32 = 0x50u32
+
 priv fn user_home_dir() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("HOME") is .Some(h) { return .Some(h) }
     std.sys.Env.var("USERPROFILE")

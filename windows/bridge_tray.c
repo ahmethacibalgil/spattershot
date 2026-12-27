@@ -68,6 +68,65 @@ static void show_tray_context_menu(HWND hwnd) {
     }
 }
 
+static UINT g_wm_taskbar_created = 0;
+static HICON g_tray_icon = NULL;
+
+static HICON create_spatter_tray_icon(void) {
+    const int S = 32;
+    BITMAPINFO bmi;
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = S;
+    bmi.bmiHeader.biHeight = -S;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HDC hdc = GetDC(NULL);
+    HBITMAP color_bmp = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    HBITMAP mask_bmp = CreateBitmap(S, S, 1, 1, NULL);
+    ReleaseDC(NULL, hdc);
+    if (!color_bmp || !bits || !mask_bmp) {
+        if (color_bmp) DeleteObject(color_bmp);
+        if (mask_bmp) DeleteObject(mask_bmp);
+        return LoadIconW(NULL, IDI_APPLICATION);
+    }
+
+    uint8_t *px = (uint8_t *)bits;
+    for (int y = 0; y < S; ++y) {
+        for (int x = 0; x < S; ++x) {
+            double dx = (double)x + 0.5 - 16.0;
+            double dy = (double)y + 0.5 - 16.0;
+            double dist = dx * dx + dy * dy;
+            uint8_t *p = px + ((size_t)y * (size_t)S + (size_t)x) * 4u;
+            if (dist <= 13.0 * 13.0) {
+                // Dark slate squircle/circle with crimson droplet accent
+                bool dot = (dx * dx + (dy - 1.0) * (dy - 1.0)) <= 5.5 * 5.5;
+                if (dot) {
+                    p[0] = 68; p[1] = 68; p[2] = 239; p[3] = 255; // BGRA crimson
+                } else {
+                    p[0] = 36; p[1] = 24; p[2] = 20; p[3] = 255;  // BGRA dark slate
+                }
+            } else if (dist <= 14.5 * 14.5) {
+                p[0] = 100; p[1] = 100; p[2] = 239; p[3] = 220;
+            } else {
+                p[0] = p[1] = p[2] = p[3] = 0;
+            }
+        }
+    }
+
+    ICONINFO ii;
+    ZeroMemory(&ii, sizeof(ii));
+    ii.fIcon = TRUE;
+    ii.hbmMask = mask_bmp;
+    ii.hbmColor = color_bmp;
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(color_bmp);
+    DeleteObject(mask_bmp);
+    return icon ? icon : LoadIconW(NULL, IDI_APPLICATION);
+}
+
 static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SPATTER_TRAY) {
         if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
@@ -77,11 +136,17 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
+    if (g_wm_taskbar_created != 0 && msg == g_wm_taskbar_created) {
+        g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
 int32_t spatter_tray_init(void) {
     if (g_tray_hwnd) return 1;
+    g_wm_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+
     WNDCLASSW wc;
     ZeroMemory(&wc, sizeof(wc));
     wc.lpfnWndProc = tray_wnd_proc;
@@ -89,11 +154,14 @@ int32_t spatter_tray_init(void) {
     wc.lpszClassName = L"SpatterShotTrayClass";
     RegisterClassW(&wc);
 
+    // Hidden top-level window (NOT HWND_MESSAGE) so we receive TaskbarCreated broadcasts.
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"SpatterShot Tray",
-        0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL
+        WS_EX_TOOLWINDOW, wc.lpszClassName, L"SpatterShot Tray",
+        WS_POPUP, 0, 0, 0, 0, NULL, NULL, wc.hInstance, NULL
     );
     if (!hwnd) return -1;
+
+    g_tray_icon = create_spatter_tray_icon();
 
     ZeroMemory(&g_nid, sizeof(g_nid));
     g_nid.cbSize = sizeof(g_nid);
@@ -101,7 +169,7 @@ int32_t spatter_tray_init(void) {
     g_nid.uID = SPATTER_TRAY_ID;
     g_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     g_nid.uCallbackMessage = WM_SPATTER_TRAY;
-    g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    g_nid.hIcon = g_tray_icon;
     wcsncpy_s(g_nid.szTip, ARRAYSIZE(g_nid.szTip), L"SpatterShot", _TRUNCATE);
 
     g_tray_hwnd = hwnd;
@@ -110,6 +178,13 @@ int32_t spatter_tray_init(void) {
 }
 
 int32_t spatter_tray_poll_fd(void) {
+    if (g_tray_hwnd) {
+        MSG msg;
+        while (PeekMessageW(&msg, g_tray_hwnd, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
     AcquireSRWLockExclusive(&g_tray_lock);
     int32_t code = 0;
     if (g_tray_head != g_tray_tail) {
@@ -128,6 +203,10 @@ void spatter_tray_destroy(void) {
     if (g_tray_hwnd) {
         DestroyWindow(g_tray_hwnd);
         g_tray_hwnd = NULL;
+    }
+    if (g_tray_icon) {
+        DestroyIcon(g_tray_icon);
+        g_tray_icon = NULL;
     }
 }
 

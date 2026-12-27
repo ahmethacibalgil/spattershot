@@ -80,11 +80,17 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Backspace, ui.Mods {}, .DeleteSelected)
             v.key(ui.KeyIn.Space, ui.Mods {}, .ToggleSelectedAuto)
             v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { cmd: true }, .ToggleSettings)    // Cmd+,
+            v.key(ui.KeyIn.Char { ch: 44u32 }, ui.Mods { ctrl: true }, .ToggleSettings)   // Ctrl+, (Windows/Linux)
             v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { cmd: true }, .DuplicateSelected) // Cmd+D
+            v.key(ui.KeyIn.Char { ch: 100u32 }, ui.Mods { ctrl: true }, .DuplicateSelected) // Ctrl+D
             v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { cmd: true }, .ZoomIn)             // Cmd+=
+            v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods { ctrl: true }, .ZoomIn)            // Ctrl+=
             v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { cmd: true }, .ZoomOut)            // Cmd+-
+            v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods { ctrl: true }, .ZoomOut)           // Ctrl+-
             v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { cmd: true }, .ZoomFit)            // Cmd+0
+            v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods { ctrl: true }, .ZoomFit)           // Ctrl+0
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { cmd: true }, .Zoom100)            // Cmd+1
+            v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { ctrl: true }, .Zoom100)           // Ctrl+1
             v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, .SelectTool(.AutoToggle))       // 1
             v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, .SelectTool(.ManualRedact))     // 2
             v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, .SelectTool(.Arrow))            // 3
@@ -110,18 +116,32 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods {}, .ToggleBeautify)               // g
             v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods {}, .CycleBeautifyPreset)          // p
             v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true }, .Undo)              // Cmd+Z
+            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { ctrl: true }, .Undo)             // Ctrl+Z
             v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { cmd: true, shift: true }, .Redo) // Cmd+Shift+Z
+            v.key(ui.KeyIn.Char { ch: 122u32 }, ui.Mods { ctrl: true, shift: true }, .Redo) // Ctrl+Shift+Z
+            v.key(ui.KeyIn.Char { ch: 121u32 }, ui.Mods { ctrl: true }, .Redo)             // Ctrl+Y (Windows)
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true }, .CopyPng)            // Cmd+C
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { ctrl: true }, .CopyPng)           // Ctrl+C
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { cmd: true, shift: true }, .CopyOcrText) // Cmd+Shift+C
+            v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { ctrl: true, shift: true }, .CopyOcrText) // Ctrl+Shift+C
             v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { cmd: true }, .PinCurrent)        // Cmd+P
+            v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, .PinCurrent)       // Ctrl+P
             v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { cmd: true, shift: true }, .CaptureFullscreen) // Cmd+Shift+F
+            v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods { ctrl: true, shift: true }, .CaptureFullscreen) // Ctrl+Shift+F
             v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { cmd: true, shift: true }, .CapturePreviousArea) // Cmd+Shift+R
+            v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods { ctrl: true, shift: true }, .CapturePreviousArea) // Ctrl+Shift+R
             v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { cmd: true, opt: true }, .CaptureTimerArea(3u32)) // Cmd+Opt+3
+            v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods { ctrl: true, opt: true }, .CaptureTimerArea(3u32)) // Ctrl+Alt+3
             v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods { cmd: true, opt: true }, .CaptureTimerArea(5u32)) // Cmd+Opt+5
+            v.key(ui.KeyIn.Char { ch: 53u32 }, ui.Mods { ctrl: true, opt: true }, .CaptureTimerArea(5u32)) // Ctrl+Alt+5
             v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods { cmd: true, shift: true }, .CaptureScrolling) // Cmd+Shift+L
+            v.key(ui.KeyIn.Char { ch: 108u32 }, ui.Mods { ctrl: true, shift: true }, .CaptureScrolling) // Ctrl+Shift+L
             v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { cmd: true }, .OpenFile)           // Cmd+O
+            v.key(ui.KeyIn.Char { ch: 111u32 }, ui.Mods { ctrl: true }, .OpenFile)          // Ctrl+O
             v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { cmd: true }, .SavePng)           // Cmd+S
+            v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .SavePng)          // Ctrl+S
             v.key(ui.KeyIn.Char { ch: 113u32 }, ui.Mods { cmd: true }, .QuitApp)           // Cmd+Q
+            v.key(ui.KeyIn.Char { ch: 113u32 }, ui.Mods { ctrl: true }, .QuitApp)          // Ctrl+Q
 
             // Row 1: Icon-only 3-zone macOS titlebar (78pt traffic lights safe | 10 vector tool icons | export icons)
             v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 4.0, align: .Center, style: titlebar_bg }) { mut v =>
