@@ -1,18 +1,18 @@
 # Changelog
 
-## 1.0.0 - 2026-12-26
+## 1.0.0 - 2026-12-27
 
-Initial public MVP release of SpatterShot (macOS 13+ Apple Silicon, 0-Network).
+Initial public release of SpatterShot (macOS 13+ Apple Silicon & Windows 10/11 x86-64, 0-Network).
 
 ### Added
-- Native Metal GPU screenshot studio with Retina 1:1 sharpness and live previews.
-- Local Apple Vision OCR secret detection: API keys, JWTs, auth tokens, emails, IPv4, credit cards, URL credentials, phone numbers, TR/EU IBANs, and opt-in home paths.
-- 8 tools: `Select`, `Redact` (`Solid` / `Pixelate` / `Blur`), `Arrow`, `Box`, `Mark` (highlighter), `Text` (CoreText SF Pro UTF-8 / Turkish with inline IME bar), `Step`, and `Crop`.
-- Post-placement editing: move, resize, restyle, recolor, `Back`/`Fwd` Z-order, duplicate (`Cmd+D`), delete, and live hide-on-drag rendering.
-- 40-step full snapshot Undo/Redo covering annotations, auto-redacts, `Crop`, and `Beautify` frames.
-- 5-capture in-memory history switcher and floating toast notifications.
-- Metadata-free `PNG` and `JPEG` export, `@1x` web sizing, and clipboard manager privacy exclusion (`TransientType` / `ConcealedType`).
-- First-launch visible welcome screen, Screen Recording permission banner with one-click System Settings link, and automatic one-shot session resume after macOS **Quit & Reopen**.
-- Single-instance advisory lock, Finder **Open With** AppleEvent handling, `Cmd+O` native `NSOpenPanel`, and **Launch at Login** (`SMAppService`).
-- Configurable global hotkey presets with conflict detection and menu bar tray controls.
-- Release packaging scripts: `scripts/bundle_macos.sh` (`dist/SpatterShot.app`) and `scripts/package_dmg.sh` (`dist/SpatterShot-1.0.0-arm64.dmg` + SHA256).
+- **Cross-Platform Native Bridges (85-symbol shared ABI):**
+  - macOS: Metal GPU, Apple Vision local OCR, ImageIO/CoreGraphics/CoreText, NSStatusItem tray, native overlays, and `SMAppService` Launch at Login.
+  - Windows: Win32/WIC/GDI native bridge, standalone C++/WinRT `SpatterShotOcr.dll` (static `/MT` CRT, dark-mode auto-invert + contrast preprocessing), `Shell_NotifyIconW` tray, `CF_DIB`/`CF_DIBV5`/`PNG` clipboard interop, PerMonitorV2 DPI, `AppIcon.ico` PE embedding, Portable ZIP, and Inno Setup `.exe` installer.
+  - Linux: 85-symbol POSIX compile stub (`macos/linux_bridge_stubs.c`) verified in CI.
+- **Interactive Radial Quick Access (Default) & Corner Card:** 6-slice donut radial menu at cursor with hover pop-out, single-key shortcuts (`C/S/O/E/P/Del/Esc`), and Corner Card fallback.
+- **Local Auto-Redact & OCR Privacy Masking:** Detects API keys, JWTs, auth tokens, emails, IPv4 (ignoring RFC 5737 doc ranges), credit cards (Luhn), URL credentials, phone numbers, TR/EU IBANs (Mod-97), line-wrapped secrets, and opt-in home paths (`/Users/`, `/home/`, `C:\Users\`). OCR text copy masks detected secrets by default.
+- **10 GPU Tools & Beautify Modes:** `Select`, `Redact` (`Solid`/`Pixelate`/`Blur`), `Arrow`, `Box`, `Mark`, `Text` (UTF-8 / Turkish), `Step`, `Spotlight`, `Freehand`, `Crop`, plus `Gradient`, `Custom Image`, `Blurred`, and `Transparent` frame backgrounds.
+- **Tabbed Preferences & Live Hotkey Recorder:** 4-tab drawer (`Shortcuts`, `Redaction`, `Frame`, `Export`), 7 global capture shortcut slots (`Area`, `Fullscreen`, `Prev Area`, `Scroll`, `Capture OCR`, `Capture Copy`, `Capture Pin`), and conflict detection.
+- **Capture Modes & Overlays:** Area, Window, Fullscreen, Previous Area, Countdown Timer (`3s`/`5s`), Scrolling Capture with vertical stitching, up to 8 concurrent Pinned floating windows (opacity scroll + Privacy Shield), and non-activating background HUD toasts.
+- **macOS Permission UX & Packaging:** `CGRequestScreenCaptureAccess` registration, 3-button Screen Recording alert (`Open System Settings` / `Try Capture Anyway` / `Cancel`), live permission polling, `Restart App`, custom Dexter blood-slide `AppIcon.png`, stable local dev cert helper (`scripts/setup_dev_cert.sh`), `.dmg` + SHA256, and Homebrew Cask.
+- **0-Network Verification & CI:** GitHub Actions matrix (`macos-latest`, `windows-latest`, `ubuntu-24.04`) verifying 0-Network linkage/PE imports, ABI parity, and Windows mirror sync.

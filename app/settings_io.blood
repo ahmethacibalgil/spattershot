@@ -34,12 +34,16 @@ pub fn is_windows_env() -> bool {
     std.os.target() is .Windows
 }
 
+pub fn is_macos_env() -> bool {
+    std.os.target() is .MacOs
+}
+
 pub fn mod_key_label() -> str {
-    if is_windows_env() { "Ctrl" } else { "Cmd" }
+    if is_macos_env() { "Cmd" } else { "Ctrl" }
 }
 
 pub fn alt_key_label() -> str {
-    if is_windows_env() { "Alt" } else { "Opt" }
+    if is_macos_env() { "Opt" } else { "Alt" }
 }
 
 priv fn hk_code(mac_code: u32, win_vk: u32) -> u32 {
@@ -339,8 +343,34 @@ pub fn export_configured_file_bytes(
     }
 }
 
+priv fn dir_exists(path: str) -> bool needs { std.sys.Fs } {
+    let exists_opt: Option<bool> = try std.sys.Fs.exists(path)
+    exists_opt ?? false
+}
+
+priv fn resolve_export_dir(home: str, sub: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    let primary = "${home}/${sub}"
+    if dir_exists(primary) {
+        return primary
+    }
+    if std.os.target() is .Windows {
+        if std.sys.Env.var("OneDrive") is .Some(od) {
+            let od_dir = "${od}/${sub}"
+            if dir_exists(od_dir) {
+                return od_dir
+            }
+        }
+        let od_fallback = "${home}/OneDrive/${sub}"
+        if dir_exists(od_fallback) {
+            return od_fallback
+        }
+    }
+    let _ = try std.sys.Fs.create_dir_mode(primary, 448u32)
+    primary
+}
+
 /// Saves clean PNG/JPEG to the configured directory (`~/Desktop`, `~/Downloads`, or `~/Pictures`)
-/// with collision-safe unique filenames (never overwrites prior exports).
+/// with OneDrive/missing-folder resilience and collision-safe unique filenames (never overwrites prior exports).
 pub fn save_clean_export_to_dir(
     doc: spattershot.core.Document,
     cache: RenderCache,
@@ -353,7 +383,7 @@ pub fn save_clean_export_to_dir(
         return .None
     }
     let size_kb = if file_bytes.len() < 1024u64 { 1u64 } else { file_bytes.len() / 1024u64 }
-    let base_dir = "${home}/${sub}"
+    let base_dir = resolve_export_dir(home, sub)
     let seq: u32 = 0u32
     let chosen = "${base_dir}/spattershot-${ts}.${ext}"
     while seq < 1000u32 {

@@ -1,11 +1,11 @@
 cask "spattershot" do
   version "1.0.0"
-  sha256 :no_check # Replace with dist/SpatterShot-#{version}-arm64.dmg.sha256 on release
+  sha256 "ccac5d860eaeec2d04a8969b026b9c4726c83b90d0010f5162e0b54343284e83"
 
-  url "https://github.com/OWNER/spattershot/releases/download/v#{version}/SpatterShot-#{version}-arm64.dmg"
+  url "https://github.com/ahmethacibalgil/spattershot/releases/download/v#{version}/SpatterShot-#{version}-arm64.dmg"
   name "SpatterShot"
-  desc "0-Network macOS Metal GPU auto-redact screenshot studio"
-  homepage "https://github.com/OWNER/spattershot"
+  desc "0-Network macOS & Windows GPU auto-redact screenshot studio"
+  homepage "https://github.com/ahmethacibalgil/spattershot"
 
   depends_on arch: :arm64
   depends_on macos: ">= :ventura"

@@ -11,23 +11,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check Blood compiler availability
+      - name: Install Blood v0.0.23 (macOS arm64)
         run: |
-          BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
-          if [[ ! -x "$BLOOD_BIN" ]]; then
-            echo "error: Blood compiler not found at $BLOOD_BIN" >&2
-            exit 1
+          if [[ ! -x "$HOME/.local/blood/blood" ]]; then
+            mkdir -p "$HOME/.local/blood"
+            curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+            tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
+            BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -perm -u+x | head -n 1)"
+            if [[ -z "$BLOOD_FOUND" ]]; then
+              echo "error: blood binary not found in macOS release archive" >&2
+              exit 1
+            fi
+            cp -R "$(dirname "$BLOOD_FOUND")/." "$HOME/.local/blood/"
+            chmod +x "$HOME/.local/blood/blood"
           fi
-          "$BLOOD_BIN" --version || true
+          "$HOME/.local/blood/blood" --version || true
 
       - name: Run workspace tests
         run: |
-          BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
-          cd app && "$BLOOD_BIN" test
+          cd app && "$HOME/.local/blood/blood" test
 
       - name: Build macOS release app bundle and verify 0-Network linkage
         run: |
-          ./scripts/bundle_macos.sh
+          BLOOD_BIN="$HOME/.local/blood/blood" ./scripts/bundle_macos.sh
           codesign --verify --deep --strict dist/SpatterShot.app
 
   verify-windows:
@@ -74,9 +80,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compile-check Linux bridge stubs (exact 85-symbol ABI)
+      - name: Compile-check Linux bridge stubs and verify ABI + Windows mirror sync
         run: |
           gcc -c -std=c17 -Wall -Wextra -Werror -I macos macos/linux_bridge_stubs.c -o /tmp/linux_bridge_stubs.o
+          for f in capture image ocr overlay pins tray; do
+            diff -u "macos/win_bridge_${f}.c" "windows/bridge_${f}.c"
+          done
+          diff -u macos/windows_bridge.h windows/windows_bridge.h
+          diff -u macos/windows_bridge_internal.h windows/windows_bridge_internal.h
           python3 - <<'PY'
           import re, pathlib
           def syms(path):
@@ -84,7 +95,8 @@ jobs:
               return set(re.findall(r'"(spatter_[a-z0-9_]+)"', txt))
           s_mac = syms("macos/package.blood")
           s_win = syms("windows/package.blood")
-          assert s_mac == s_win, f"ABI mismatch: {s_mac ^ s_win}"
-          print(f"Verified {len(s_mac)} shared FFI symbols across macos/windows manifests.")
+          s_lnx = set(re.findall(r'\b(spatter_[a-z0-9_]+)\s*\(', pathlib.Path("macos/linux_bridge_stubs.c").read_text(encoding='utf-8')))
+          assert s_mac == s_win == s_lnx, f"ABI mismatch: mac^win={s_mac ^ s_win}, mac^lnx={s_mac ^ s_lnx}"
+          print(f"Verified {len(s_mac)} shared FFI symbols across macOS, Windows, and Linux stubs.")
           PY
 
