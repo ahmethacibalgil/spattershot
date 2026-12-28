@@ -332,6 +332,14 @@ pub struct CaptureHistory {
     pub active_idx: u64 = 0u64
 }
 
+/// A capture in the background with drawings that were not saved.
+pub fn CaptureHistory.unsaved_slot(h: CaptureHistory) -> Option<u64> {
+    for i in 0u64..h.docs.len() {
+        if i != h.active_idx && h.docs[i].has_unsaved_work() { return .Some(i) }
+    }
+    .None
+}
+
 pub fn CaptureHistory.new() -> CaptureHistory {
     CaptureHistory { docs: [], active_idx: 0u64 }
 }

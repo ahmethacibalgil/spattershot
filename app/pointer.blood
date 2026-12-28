@@ -38,6 +38,19 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
             copy_reading(at.hex(), mut app)
             return (true, true)
         }
+        if app.ui_state.text_ed.open {
+            let (fx, fy, fw, fh) = app.ui_state.text_ed.field_rect(vt, app.doc.base.w, app.doc.base.h)
+            let (tx, ty) = (px - img_rect.x, py - img_rect.y)
+            // The field handles clicks inside it, and the bars around the stage their own.
+            if tx >= fx && ty >= fy && tx <= fx + fw && ty <= fy + fh { return (false, false) }
+            let on_stage = match scene.rect_of(stage_key()) {
+                .Some(r) => px >= r.x && py >= r.y && px <= r.x + r.w && py <= r.y + r.h
+                .None => false
+            }
+            if !on_stage { return (false, false) }
+            commit_text(mut app)
+            return (true, true)
+        }
         let .Some((bx, by)) = screen_to_base_image(vt, px, py, img_rect) else { return (false, false) }
 
         // Priority 1: Direct manipulation of already-selected object (hides old pixels on drag start!)
@@ -74,15 +87,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
         app.ui_state.sync_selection_overlay(app.doc)
 
         if app.ui_state.tool == .Text {
-            let lx = px - img_rect.x
-            let ly = py - img_rect.y
-            app.ui_state.text_ed = TextEditorState {
-                open: true, editing_idx: .None,
-                anchor_bx: bx, anchor_by: by, anchor_lx: lx, anchor_ly: ly,
-                draft: "", font_size: app.ui_state.text_ed.font_size, with_bg: app.ui_state.text_ed.with_bg,
-            }
-            app.redraw_view()
-            app.ui_state.status_msg = "Type text above and press Enter to place"
+            if text_at(app.doc, bx, by, hit_tol_px) is .Some(idx) { edit_text_at(idx, mut app) } else { open_text_field(bx, by, mut app) }
             return (true, true)
         }
 
@@ -264,7 +269,12 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
                 }
                 app.redraw()
             } else {
-                if app.cache.skipped_sel is .Some(_) {
+                let now = std.perf.now_ns()
+                let twice = now < app.ui_state.text_click_ns + 400_000_000u64
+                app.ui_state.text_click_ns = now
+                if twice && text_at(app.doc, ed.curr_bx, ed.curr_by, hit_tol_px) is .Some(idx) {
+                    edit_text_at(idx, mut app)
+                } else if app.cache.skipped_sel is .Some(_) {
                     app.redraw()
                 } else {
                     app.ui_state.sync_selection_overlay(app.doc)

@@ -17,12 +17,6 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
         border_w: 1.0
         border: .Some(ui.Color.srgb(33u8, 38u8, 51u8, 1.0))
     })
-    let textbar_bg = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(20u8, 26u8, 39u8, 1.0))
-        pad: ui.Insets.xy(14.0, 6.0)
-        border_w: 1.0
-        border: .Some(ui.Color.srgb(96u8, 165u8, 250u8, 0.45))
-    })
     let permbar_bg = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(42u8, 30u8, 18u8, 1.0))
         pad: ui.Insets.xy(14.0, 6.0)
@@ -46,15 +40,6 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
         bg: .Some(ui.Color.srgb(11u8, 13u8, 18u8, 1.0))
         pad: ui.Insets.all(STAGE_PAD_PT)
         clip_children: true
-    })
-    let field_st = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(14u8, 17u8, 25u8, 1.0))
-        color: .Some(ui.Color.srgb(241u8, 245u8, 249u8, 1.0))
-        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
-        pad: ui.Insets.xy(10.0, 6.0)
-        radius: 8.0
-        border_w: 1.0
-        border: .Some(ui.Color.srgb(96u8, 165u8, 250u8, 0.65))
     })
     let toast_st = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(24u8, 28u8, 39u8, 0.96))
@@ -260,7 +245,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                     }
                     ui.kit.button(mut v, "del_sel", "Del", action_btn_style(false, false), .Dark, .DeleteSelected)
                 } else {
-                    match s.tool {
+                    match if s.text_ed.open { Tool.Text } else { s.tool } {
                         .Arrow | .Rect | .Freehand => {
                             draw_color_trigger(mut v, s.active_color_idx, s.color_palette_open)
                             v.row("stroke_pill", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, style: pill_track_st }) { mut v =>
@@ -289,7 +274,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                 ui.kit.button(mut v, "tf_lg", "L", seg_btn_style(s.text_ed.font_size > 28u32), .Dark, .SetTextFontSize(36u32))
                             }
                             ui.kit.button(mut v, "tf_bg", if s.text_ed.with_bg { "Pill BG" } else { "Plain" }, tool_btn_style(s.text_ed.with_bg), .Dark, .ToggleTextPillBg)
-                            v.text("tf_hint", "Click image to type", muted_style)
+                            v.text("tf_hint", if s.text_ed.open { "Enter places the text" } else { "Click the image to type" }, muted_style)
                         }
                         .Step => {
                             draw_color_trigger(mut v, s.active_color_idx, s.color_palette_open)
@@ -374,24 +359,6 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                 }
             }
 
-            // Optional inline UTF-8/Turkish Text Callout editor bar
-            if s.text_ed.open {
-                v.row("text_bar", ui.Box { w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center, style: textbar_bg }) { mut v =>
-                    v.text("tb_lbl", "Text:", sel_tag_style)
-                    v.field(
-                        "text_input",
-                        "Type callout text...",
-                        s.text_ed.draft,
-                        ui.FieldSpec { w: .Fill, h: .Fixed { pt: 32.0 }, style: field_st },
-                        |move next| Msg.SetTextDraft(move next),
-                    )
-                    v.on_key(ui.KeyIn.Enter, ui.Mods {}, .CommitTextCallout)
-                    v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CancelTextEditor)
-                    ui.kit.button(mut v, "tb_ok", "Place", action_btn_style(true, s.text_ed.draft.is_empty()), .Dark, .CommitTextCallout)
-                    ui.kit.button(mut v, "tb_can", "Cancel", action_btn_style(false, false), .Dark, .CancelTextEditor)
-                }
-            }
-
             // Center Retina image stage (exact integer physical-pixel centering + floating Toast)
             v.stack("stage_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("stage", ui.Box { w: .Fill, h: .Fill, style: stage_bg }) { mut v =>
@@ -417,9 +384,6 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                 let cur_hover = s.hover
                                 let cur_sel = s.sel_overlay
                                 let cur_inspect = s.inspect
-                                let t_open = s.text_ed.open
-                                let t_ax = s.text_ed.anchor_lx
-                                let t_ay = s.text_ed.anchor_ly
                                 let boxes = s.auto_boxes
                                 let fpts = s.freehand_pts
                                 let sfpts = s.sel_freehand_pts
@@ -428,7 +392,6 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                         cur_tool, cur_style, cur_color, cur_stroke, cur_dim,
                                         bw, bh, cur_vt,
                                         cur_drag, cur_hover, cur_sel,
-                                        t_open, t_ax, t_ay,
                                         boxes.view_of(),
                                         fpts.view_of(),
                                         sfpts.view_of(),
@@ -438,12 +401,13 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                         paint_ruler_cross(cur_inspect, cur_hover.x, cur_hover.y, mut c)
                                     }
                                 }
+                                draw_text_field(s, vt, mut v)
                                 draw_reading(s, mut v)
                             }
                         }
                     } else {
                         v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center }) { mut v =>
-                            v.text("empty_title", "SpatterShot 1.0", title_style)
+                            v.text("empty_title", "SpatterShot ${spattershot.core.VERSION}", title_style)
                             let open_hk = if is_mac { "Cmd+O" } else { "Ctrl+O" }
                             v.text("empty_hint", "0-Network Auto-Redact Studio  |  Hotkey: ${effective_hotkey_label(HOTKEY_CAPTURE_AREA, s.settings)}  |  ${open_hk}: Open File", muted_style)
                             v.row("empty_btns", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
@@ -520,6 +484,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
 
         draw_capture_menu_popover(s, mut v)
         draw_recent_popover(s, mut v)
+        draw_quit_question(s, mut v)
         draw_frame_menu_popover(s, mut v)
         draw_color_palette_popover(s, mut v)
         draw_settings_drawer(s, mut v)
@@ -527,7 +492,44 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
     }
 }
 
+/// The text being typed, on the image where it will stay.
+fn draw_text_field(s: UiState, vt: ViewTransform, mut v: ui.View<Msg>) {
+    if !s.text_ed.open { return }
+    let (x, y, w, h) = s.text_ed.field_rect(vt, s.base_w, s.base_h)
+    let scale = vt.pt_per_px
+    let c = spattershot.core.annotation_color(s.active_color_idx)
+    // Dark ink turns white on the dark background, as in the finished image.
+    let light = s.text_ed.with_bg && c.r <= 40u8 && c.g <= 40u8 && c.b <= 50u8
+    let ink = if light { ui.Color.srgb(247u8, 250u8, 255u8, 1.0) } else { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
+    let fpx = s.text_ed.font_px.to_f32()
+    let st = v.style(ui.Style {
+        bg: .Some(if s.text_ed.with_bg { ui.Color.srgb(15u8, 18u8, 28u8, 0.97) } else { ui.Color.srgb(15u8, 18u8, 28u8, 0.18) })
+        color: .Some(ink)
+        font: ui.Font.sized(fpx * scale, ui.FACE_SEMIBOLD)
+        pad: ui.Insets.xy((if s.text_ed.with_bg { fpx * 0.42 + 2.0 } else { fpx * 0.18 }) * scale, 0.0)
+        radius: if s.text_ed.with_bg { fpx * 0.3 * scale } else { 3.0 }
+        border_w: 1.0
+        border: .Some(ui.Color.srgb(96u8, 165u8, 250u8, 0.9))
+    })
+    v.col("text_layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if y > 0.0 { v.spacer("text_top", .Fixed { pt: 0.0 }, .Fixed { pt: y }) }
+        v.row("text_row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            if x > 0.0 { v.spacer("text_left", .Fixed { pt: x }, .Fixed { pt: 0.0 }) }
+            v.field("text_input", "Type here", s.text_ed.draft, ui.FieldSpec { w: .Fixed { pt: w }, h: .Fixed { pt: h }, style: st }, |move next| Msg.SetTextDraft(move next))
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .CommitTextCallout)
+            v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CommitTextCallout)
+        }
+    }
+}
+
 pub fn handle_msg(mut s: UiState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // Fields need their new text before the next key; the queue runs only after all keys of a round.
+    match msg {
+        .SetTextDraft(next) => { s.text_ed.draft = next.clone() }
+        .SetCustomSaveDir(next) => { s.custom_save_dir = next.clone() }
+        .CustomHotkeyInput(next) => { s.custom_hk_text = next.clone() }
+        _ => {}
+    }
     s.pending_msgs.push(move msg)
     cmds
 }

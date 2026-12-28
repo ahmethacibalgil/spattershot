@@ -2,6 +2,7 @@
 namespace spattershot.app
 
 pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    commit_text(mut app)
     app.ui_state.tool = t
     app.ui_state.inspect = Inspect {}
     app.ui_state.color_palette_open = false
@@ -13,7 +14,6 @@ pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, ui.Wayl
         let _ = app.sh.set_cursor(.Default)
         app.ui_state.last_cursor_pointer = false
     }
-    if t != .Text { app.ui_state.text_ed.open = false }
     if t == .Crop {
         app.ui_state.selected = .None
         app.ui_state.sel_overlay = SelectedOverlay {}
@@ -73,6 +73,12 @@ pub fn on_set_spotlight_dim(dim: u8, mut app: AppState) needs { ui.WindowHost, u
 }
 
 pub fn on_set_text_font_size(fs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.text_ed.open {
+        app.ui_state.text_ed.font_size = fs
+        app.ui_state.text_ed.font_px = effective_font_px(fs, app.doc.base.w, app.doc.base.h)
+        measure_text_field(mut app)
+        return
+    }
     if app.ui_state.has_image && app.ui_state.selected is .Some(sel) && app.ui_state.sel_overlay.kind == .Text {
         if mutate_selected_text_style(mut app.doc, sel, .Some(fs), false) {
             app.redraw()
@@ -84,6 +90,11 @@ pub fn on_set_text_font_size(fs: u32, mut app: AppState) needs { ui.WindowHost, 
 }
 
 pub fn on_toggle_text_pill_bg(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.text_ed.open {
+        app.ui_state.text_ed.with_bg = !app.ui_state.text_ed.with_bg
+        measure_text_field(mut app)
+        return
+    }
     if app.ui_state.has_image && app.ui_state.selected is .Some(sel) && app.ui_state.sel_overlay.kind == .Text {
         if mutate_selected_text_style(mut app.doc, sel, .None, true) {
             app.redraw()
@@ -94,70 +105,101 @@ pub fn on_toggle_text_pill_bg(mut app: AppState) needs { ui.WindowHost, ui.Wayla
     app.ui_state.text_ed.with_bg = !app.ui_state.text_ed.with_bg
 }
 
-pub fn on_commit_text_callout(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if !app.ui_state.has_image || !app.ui_state.text_ed.open { return }
+/// Measures the text again after a change.
+pub fn measure_text_field(mut app: AppState) needs { spattershot.native.Sys } {
+    let shown = if app.ui_state.text_ed.draft.is_empty() { "Type here" } else { app.ui_state.text_ed.draft.clone() }
+    let (w, h) = spattershot.native.measure_text_px(shown, app.ui_state.text_ed.font_px, app.ui_state.text_ed.with_bg)
+    app.ui_state.text_ed.w = w
+    app.ui_state.text_ed.h = h
+}
+
+/// Opens the text field on the image.
+pub fn open_text_field(bx: i32, by: i32, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    let fs = app.ui_state.text_ed.font_size
+    app.ui_state.text_ed = TextEditorState {
+        open: true, anchor_bx: bx, anchor_by: by, font_size: fs,
+        font_px: effective_font_px(fs, app.doc.base.w, app.doc.base.h), with_bg: app.ui_state.text_ed.with_bg,
+    }
+    measure_text_field(mut app)
+    app.ui_state.status_msg = "Type your text. Enter, Escape, or a click beside it places it"
+}
+
+/// Puts the typed text on the image. Without text nothing is added, and an emptied text goes away.
+pub fn commit_text(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    if !app.ui_state.text_ed.open { return }
     let txt = app.ui_state.text_ed.draft.clone()
     app.ui_state.text_ed.open = false
     app.ui_state.text_ed.draft = ""
-    if txt.is_empty() {
-        app.redraw_view()
+    let editing = app.ui_state.text_ed.editing_idx
+    if !app.ui_state.has_image { return }
+    if txt.trim().is_empty() {
+        if editing is .Some(idx) {
+            let _ = app.doc.delete_selection(.Manual { idx })
+            app.ui_state.text_ed.editing_idx = .None
+        }
+        app.redraw()
         return
     }
-    let fpx = effective_font_px(app.ui_state.text_ed.font_size, app.doc.base.w, app.doc.base.h)
+    let fpx = app.ui_state.text_ed.font_px
     let with_bg = app.ui_state.text_ed.with_bg
     let (mw, mh) = spattershot.native.measure_text_px(txt, fpx, with_bg)
-
-    match app.ui_state.text_ed.editing_idx {
+    app.ui_state.text_ed.w = mw
+    app.ui_state.text_ed.h = mh
+    let (x, y) = app.ui_state.text_ed.place(app.doc.base.w, app.doc.base.h)
+    let color = spattershot.core.annotation_color(app.ui_state.active_color_idx)
+    app.ui_state.text_ed.editing_idx = .None
+    match editing {
         .Some(idx) => {
-            app.ui_state.text_ed.editing_idx = .None
             if idx < app.doc.annotations.len() {
-                match app.doc.annotations[idx] {
-                    .TextCallout { x, y, color, font_size, with_bg: wb, .. } => {
-                        let (ew, eh) = spattershot.native.measure_text_px(txt, font_size, wb)
-                        if app.doc.update_annotation(idx, .TextCallout { x, y, w: ew, h: eh, text: txt, color, font_size, with_bg: wb }) {
-                            app.ui_state.selected = .Some(.Manual { idx })
-                            app.ui_state.status_msg = "Updated text callout"
-                        }
-                    }
-                    _ => {}
+                let same = match app.doc.annotations[idx] {
+                    .TextCallout { text, color: c, font_size, with_bg: b, .. } => text == txt && c == color && font_size == fpx && b == with_bg
+                    _ => true
                 }
+                if !same { let _ = app.doc.update_annotation(idx, .TextCallout { x, y, w: mw, h: mh, text: txt, color, font_size: fpx, with_bg }) }
+                app.ui_state.selected = .Some(.Manual { idx })
             }
         }
         .None => {
-            let col = spattershot.core.annotation_color(app.ui_state.active_color_idx)
-            let max_x = if app.doc.base.w > mw { (app.doc.base.w - mw).to_i32() } else { 0 }
-            let max_y = if app.doc.base.h > mh { (app.doc.base.h - mh).to_i32() } else { 0 }
-            let ax = if app.ui_state.text_ed.anchor_bx < 0 { 0 } else if app.ui_state.text_ed.anchor_bx > max_x { max_x } else { app.ui_state.text_ed.anchor_bx }
-            let ay = if app.ui_state.text_ed.anchor_by < 0 { 0 } else if app.ui_state.text_ed.anchor_by > max_y { max_y } else { app.ui_state.text_ed.anchor_by }
-            app.doc.push_annotation(.TextCallout { x: ax, y: ay, w: mw, h: mh, text: txt, color: col, font_size: fpx, with_bg })
+            app.doc.push_annotation(.TextCallout { x, y, w: mw, h: mh, text: txt, color, font_size: fpx, with_bg })
             app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
-            app.ui_state.status_msg = "Placed text callout"
         }
     }
+    app.ui_state.status_msg = "Placed the text. Double-click it to edit"
     app.redraw()
 }
 
-pub fn on_begin_edit_selected_text(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if app.ui_state.has_image && app.ui_state.selected is .Some(.Manual { idx }) && idx < app.doc.annotations.len() {
-        match app.doc.annotations[idx] {
-            .TextCallout { x, y, text, font_size, with_bg, .. } => {
-                let (lx, ly) = base_to_canvas_local(app.ui_state.view_tx, x.to_f32(), y.to_f32())
-                app.ui_state.text_ed = TextEditorState {
-                    open: true,
-                    editing_idx: .Some(idx),
-                    anchor_bx: x,
-                    anchor_by: y,
-                    anchor_lx: lx,
-                    anchor_ly: ly,
-                    draft: text.clone(),
-                    font_size: font_px_to_setting(font_size, app.doc.base.w, app.doc.base.h),
-                    with_bg,
-                }
-                app.redraw_view()
-            }
-            _ => {}
-        }
+/// The text annotation under a point of the image.
+pub fn text_at(doc: spattershot.core.Document, bx: i32, by: i32, tol: f64) -> Option<u64> {
+    match doc.hit_test(bx, by, tol) {
+        .Some(.Manual { idx }) => if idx < doc.annotations.len() && (doc.annotations[idx] is .TextCallout { .. }) { .Some(idx) } else { .None }
+        _ => .None
     }
+}
+
+/// Edits a text in place; the image leaves it out until it is placed again.
+pub fn edit_text_at(idx: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    if !app.ui_state.has_image || idx >= app.doc.annotations.len() { return }
+    app.ui_state.selected = .Some(.Manual { idx })
+    app.ui_state.sync_selection_overlay(app.doc)
+    let color_idx = app.ui_state.sel_overlay.color_idx
+    match app.doc.annotations[idx] {
+        .TextCallout { x, y, text, font_size, with_bg, .. } => {
+            app.ui_state.text_ed = TextEditorState {
+                open: true, editing_idx: .Some(idx), anchor_bx: x, anchor_by: y, draft: text.clone(),
+                font_size: font_px_to_setting(font_size, app.doc.base.w, app.doc.base.h), font_px: font_size, with_bg,
+            }
+        }
+        _ => { return }
+    }
+    app.ui_state.active_color_idx = color_idx
+    app.ui_state.selected = .None
+    app.ui_state.sync_selection_overlay(app.doc)
+    measure_text_field(mut app)
+    refresh_texture_with_skip(app.doc, .Some(.Manual { idx }), mut app.cache, mut app.ui_state, mut app.sh, app.slot)
+}
+
+pub fn on_begin_edit_selected_text(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    if app.ui_state.selected is .Some(.Manual { idx }) { edit_text_at(idx, mut app) }
 }
 
 pub fn on_step_blur_radius(delta: i32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {

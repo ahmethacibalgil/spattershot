@@ -278,12 +278,22 @@ pub struct Document {
     /// Name of the stored copy, empty when there is none, and the version that was stored.
     pub stored_as: str = ""
     pub stored_version: u64 = 0u64
+    /// The version that was last saved or copied.
+    pub exported_version: u64 = 0u64
 }
 
 /// Changes whenever the finished image does.
 pub fn Document.version(doc: Document) -> u64 { doc.render_gen * 100_000u64 + doc.annotations.len() }
 
 pub fn Document.wants_storing(doc: Document) -> bool { doc.keep && !doc.unscanned && doc.version() != doc.stored_version }
+
+pub fn Document.mark_exported(mut doc: Document) { doc.exported_version = doc.version() }
+
+/// The user drew something that would be lost on quit.
+pub fn Document.has_unsaved_work(doc: Document) -> bool {
+    let v = doc.version()
+    !doc.annotations.is_empty() && v != doc.exported_version && (doc.stored_as.is_empty() || v != doc.stored_version)
+}
 
 pub fn Document.mark_stored(mut doc: Document) { doc.stored_version = doc.version() }
 

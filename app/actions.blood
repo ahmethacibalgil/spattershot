@@ -33,7 +33,18 @@ pub fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs {
     ok
 }
 
+/// Actions that use the whole image, so text that is still being typed belongs to it.
+fn finishes_text(msg: Msg) -> bool {
+    match msg {
+        .CopyPng | .SavePng | .PinCurrent | .CopyOcrText | .Undo | .Redo | .ClearAnnotations | .ResetCrop
+            | .HistoryPrev | .HistoryNext | .OpenClipboard | .OpenFile | .OpenRecent | .ToggleBeautify | .ToggleFrameMenu
+            | .ToggleAutoRedact | .HideWindow | .QuitApp => true
+        _ => false
+    }
+}
+
 pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.text_ed.open && finishes_text(msg) { commit_text(mut app) }
     match move msg {
         .CaptureArea => on_capture_area(mut app)
         .CaptureWindow => on_capture_window(mut app)
@@ -77,16 +88,11 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .SetSpotlightDim(dim) => on_set_spotlight_dim(dim, mut app)
         .SetTextDraft(next) => {
             app.ui_state.text_ed.draft = move next
+            measure_text_field(mut app)
         }
         .SetTextFontSize(fs) => on_set_text_font_size(fs, mut app)
         .ToggleTextPillBg => on_toggle_text_pill_bg(mut app)
-        .CommitTextCallout => on_commit_text_callout(mut app)
-        .CancelTextEditor => {
-            app.ui_state.text_ed.open = false
-            app.ui_state.text_ed.editing_idx = .None
-            app.ui_state.text_ed.draft = ""
-            if app.ui_state.has_image { app.redraw_view() }
-        }
+        .CommitTextCallout => commit_text(mut app)
         .BeginEditSelectedText => on_begin_edit_selected_text(mut app)
         .ResetStepCounter => {
             app.doc.next_step = 1u32
@@ -389,6 +395,14 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .HandleEscape => on_handle_escape(mut app)
         .HideWindow => on_hide_window(mut app)
         .QuitApp => on_quit_app(mut app)
+        .CancelQuit => { app.ui_state.quit_ask = false }
+        .QuitNow => quit_now(mut app)
+        .SaveAndQuit => {
+            app.ui_state.quit_ask = false
+            on_save_png(mut app)
+            // Stays open when the save failed; another capture may have changes too.
+            if !app.doc.has_unsaved_work() { on_quit_app(mut app) }
+        }
     }
 }
 
@@ -401,6 +415,8 @@ pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost
     } else if app.ui_state.custom_hk_editing != 0u32 {
         app.ui_state.custom_hk_editing = 0u32
         app.ui_state.custom_hk_text = ""
+    } else if app.ui_state.quit_ask {
+        app.ui_state.quit_ask = false
     } else if app.ui_state.drag.active {
         app.ui_state.drag = DragPreview {}
         app.ui_state.freehand_pts = []
@@ -411,9 +427,7 @@ pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost
         app.redraw()
         app.ui_state.status_msg = "Cancelled move/resize"
     } else if app.ui_state.text_ed.open {
-        app.ui_state.text_ed.open = false
-        app.ui_state.text_ed.draft = ""
-        if app.ui_state.has_image { app.redraw_view() }
+        commit_text(mut app)
     } else if app.ui_state.recent.open {
         app.ui_state.recent.open = false
         app.ui_state.recent.confirm = false
@@ -451,7 +465,26 @@ pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, 
     if prev > 0 { let _ = app.sh.hide_to_app(prev) }
 }
 
+/// Quits, or asks first when drawings would be lost. Quitting again while it asks means yes.
 pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    commit_text(mut app)
+    // Without the permission macOS itself restarts the app, and the session is kept.
+    if app.ui_state.has_image && app.ui_state.screen_perm_ok && !app.ui_state.quit_ask {
+        flush_archive(mut app)
+        let at: Option<u64> = if app.doc.has_unsaved_work() { .Some(app.history.active_idx) } else { app.history.unsaved_slot() }
+        if at is .Some(i) {
+            switch_history_slot(i, mut app)
+            close_all_popovers(mut app.ui_state)
+            app.ui_state.quick_menu.close()
+            app.ui_state.quit_ask = true
+            show_editor_window(mut app)
+            return
+        }
+    }
+    quit_now(mut app)
+}
+
+fn quit_now(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     spattershot.native.set_cursor_hidden(false)
     if !app.ui_state.screen_perm_ok {
         let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, true)

@@ -82,6 +82,34 @@ pub fn draw_color_palette_popover(s: UiState, mut v: ui.View<Msg>) {
     }
 }
 
+/// "Quit without saving?", for drawings that were neither saved nor copied.
+pub fn draw_quit_question(s: UiState, mut v: ui.View<Msg>) {
+    if !s.quit_ask { return }
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.5)) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26u8, 28u8, 38u8, 1.0)), pad: ui.Insets.all(18.0), radius: 12.0,
+        border_w: 1.0, border: .Some(ui.Color.srgb(60u8, 65u8, 86u8, 1.0)),
+    })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0)) })
+    let small_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(150u8, 160u8, 180u8, 1.0)) })
+    v.stack("quit_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CancelQuit)
+        v.key(ui.KeyIn.Enter, ui.Mods {}, .SaveAndQuit)
+        v.col("quit_pos", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("quit_card", ui.Box { w: .Fixed { pt: 400.0 }, h: .Hug, gap: 12.0, style: card_st }) { mut v =>
+                v.text("quit_title", "Quit without saving?", title_st)
+                v.text("quit_text", "This image has changes that you did not save or copy.", small_st)
+                v.row("quit_btns", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    ui.kit.button(mut v, "quit_now", "Quit Without Saving", action_btn_style(false, false), .Dark, .QuitNow)
+                    v.space()
+                    ui.kit.button(mut v, "quit_cancel", "Cancel", action_btn_style(false, false), .Dark, .CancelQuit)
+                    ui.kit.button(mut v, "quit_save", "Save and Quit", action_btn_style(true, false), .Dark, .SaveAndQuit)
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_capture_menu_popover(s: UiState, mut v: ui.View<Msg>) {
     if !s.capture_menu_open { return }
     let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.16)) })

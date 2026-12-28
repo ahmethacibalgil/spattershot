@@ -400,6 +400,8 @@ pub struct AppSettings {
     pub beautify_aspect: BeautifyAspect = .Auto
     pub last_capture_rect: Option<ScreenRect> = .None
     pub keep_history: bool = false
+    /// The user was told that closing the window does not quit the app.
+    pub close_hint_shown: bool = false
 }
 
 @derive(std.Json, Eq)
@@ -460,6 +462,7 @@ priv struct AppSettingsWire {
     @std.Json(default: true) beautify_aspect: Option<BeautifyAspect>
     @std.Json(default: true) last_capture_rect: Option<ScreenRect>
     @std.Json(default: true) keep_history: Option<bool>
+    @std.Json(default: true) close_hint_shown: Option<bool>
 }
 
 priv fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32 {
@@ -514,6 +517,7 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         beautify_aspect: s.beautify_aspect,
         last_capture_rect: s.last_capture_rect,
         keep_history: s.keep_history,
+        close_hint_shown: s.close_hint_shown,
     }
 }
 
@@ -585,6 +589,7 @@ pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings {
         ocr_mask_secrets: wire.ocr_mask_secrets ?? def.ocr_mask_secrets,
         beautify_aspect: wire.beautify_aspect ?? def.beautify_aspect,
         keep_history: wire.keep_history ?? def.keep_history,
+        close_hint_shown: wire.close_hint_shown ?? def.close_hint_shown,
         last_capture_rect: match wire.last_capture_rect {
             .Some(r) => .Some(r)
             .None => def.last_capture_rect

@@ -92,9 +92,17 @@ fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut in
     if ev.kind == ui.engine.EV_QUIT {
         if (ev.mods & ui.QUIT_APP) != 0u32 {
             on_quit_app(mut app)
+            input.dirty = true
             return
         }
+        commit_text(mut app)
         on_hide_window(mut app)
+        if !app.ui_state.settings.close_hint_shown {
+            let place = if std.os.target() is .MacOs { "menu bar" } else { "system tray" }
+            app.ui_state.hud_toast.show("SpatterShot keeps running in the ${place}", .Info, "", 6000u32)
+            app.ui_state.settings = spattershot.core.AppSettings { close_hint_shown: true, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
+        }
         input.dirty = true
         return
     }
@@ -175,8 +183,11 @@ fn press_global_shortcut(id: u32, mut app: AppState) -> bool needs { ui.WindowHo
 
 /// Ctrl+C and Ctrl+S (Cmd on macOS) in the editor. The other shortcuts belong to `draw_editor`.
 fn press_editor_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if !app.ui_state.has_image || app.ui_state.text_ed.open || !is_primary_only(mods) { return false }
+    if !app.ui_state.has_image || !is_primary_only(mods) { return false }
     if app.ui_state.custom_hk_recording || app.ui_state.custom_hk_editing != 0u32 { return false }
+    // In the text field, Ctrl+C copies the selected letters.
+    if app.ui_state.text_ed.open && !(key is ui.KeyIn.Char { ch: 115u32 } || key is ui.KeyIn.Char { ch: 83u32 }) { return false }
+    commit_text(mut app)
     if key is ui.KeyIn.Char { ch } {
         if ch == 99u32 || ch == 67u32 {
             on_copy_png(mut app)

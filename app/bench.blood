@@ -225,7 +225,7 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
         ui_state.selected = .None
         ui_state.screen_perm_ok = false
         ui_state.perm_banner_dismissed = false
-        ui_state.text_ed = TextEditorState { open: true, draft: "Şifre gizlendi", anchor_lx: 240.0, anchor_ly: 180.0 }
+        ui_state.text_ed = TextEditorState { open: true, draft: "Şifre gizlendi", anchor_bx: 240, anchor_by: 180, w: 200u32, h: 40u32 }
         refresh_texture(doc, mut cache, mut ui_state, mut sh_min, slot)
         sc_min.invalidate()
         let k2 = sc_min.step_host_with(ui_state, mut sh_min, draw_editor)

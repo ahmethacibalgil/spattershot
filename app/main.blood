@@ -218,6 +218,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     scene.invalidate()
                     scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
                 }
+                if app.ui_state.text_ed.open && !app.ui_state.menu_open() && scene.focused() != text_field_key() {
+                    // Also after a click on a size or color button.
+                    scene.input_with(mut app.ui_state, .Focus { id: text_field_key() }, draw_editor, handle_msg)
+                }
                 let kind = scene.step_host_with(app.ui_state, mut app.sh, draw_editor)
                 if !(kind is ui.engine.FrameKind.Idle) {
                     let _ = app.sh.present(mut scene, kind, scene.wants_frame())

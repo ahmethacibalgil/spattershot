@@ -276,9 +276,6 @@ pub fn paint_canvas_overlay(
     drag: DragPreview,
     hover: HoverState,
     sel_overlay: SelectedOverlay,
-    text_anchor_open: bool,
-    text_ax: f32,
-    text_ay: f32,
     auto_boxes: [AutoBoxOverlay],
     freehand_pts: [spattershot.core.StrokePt],
     sel_freehand_pts: [spattershot.core.StrokePt],
@@ -337,12 +334,6 @@ pub fn paint_canvas_overlay(
     }
 
     // 3. Active Text insertion point marker when Text composer bar is open
-    if text_anchor_open {
-        let m_st = ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.srgb(56u8, 189u8, 248u8, 0.98), caps: ui.CAP_ROUND }
-        c.line(ui.canvas.Pt.new(text_ax, text_ay), ui.canvas.Pt.new(text_ax, text_ay + 22.0), m_st)
-        draw_handle_dot(mut c, text_ax, text_ay)
-    }
-
     let sel_ink = swatch_ui_color(color_idx)
     let eff_px = effective_stroke_px(stroke_width, base_w, base_h).to_f32()
     let raw_pt_w = eff_px * pt_per_px

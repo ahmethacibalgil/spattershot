@@ -101,7 +101,7 @@ test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for ev
         let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 500.0, 400.0), 0u64)
         paint_canvas_overlay(
             t, .Pixelate, 0u32, 5u32, 165u8, 1920u32, 1080u32, vt,
-            drag, hover, sel, true, 80.0, 80.0, boxes.view_of(), dense_pts.view_of(), [], mut ctx,
+            drag, hover, sel, boxes.view_of(), dense_pts.view_of(), [], mut ctx,
         )
         assert ctx.dropped() == 0u64
     }
@@ -113,7 +113,7 @@ test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for ev
     let ctx_sel = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 500.0, 400.0), 0u64)
     paint_canvas_overlay(
         .AutoToggle, .Solid, 0u32, 5u32, 165u8, 1920u32, 1080u32, vt,
-        DragPreview {}, hover, sel_free, false, 0.0, 0.0, boxes.view_of(), [], dense_pts.view_of(), mut ctx_sel,
+        DragPreview {}, hover, sel_free, boxes.view_of(), [], dense_pts.view_of(), mut ctx_sel,
     )
     assert ctx_sel.dropped() == 0u64
 }
@@ -936,4 +936,28 @@ test "only finished captures of the screen are stored, and only our own files ar
     assert !spattershot.core.AppSettings {}.keep_history
     let list = RecentList { total: 25u64 }
     assert list.pages() == 3u64
+}
+
+test "typed text stays inside the image, and edited text stays where it was" {
+    let t = TextEditorState { open: true, anchor_bx: 390, anchor_by: 5, w: 100u32, h: 30u32 }
+    let (x, y) = t.place(400u32, 200u32)
+    assert x == 300 && y == 5
+    t.editing_idx = .Some(0u64)
+    let (ex, _) = t.place(400u32, 200u32)
+    assert ex == 390
+}
+
+test "quitting asks only about drawings that were neither saved nor stored" {
+    let doc = spattershot.core.Document.new(image.Image { w: 2u32, h: 2u32, pixels: Vec<u8>.filled(16u64, 9u8) })
+    assert !doc.has_unsaved_work()
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(0u32, 0u32, 1u32, 1u32), dim_opacity: 100u8 })
+    assert doc.has_unsaved_work()
+    doc.mark_exported()
+    assert !doc.has_unsaved_work()
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(0u32, 0u32, 1u32, 1u32), dim_opacity: 100u8 })
+    assert doc.has_unsaved_work()
+    doc.mark_stored()
+    assert doc.has_unsaved_work()
+    doc.stored_as = "2026-12-28_14-05-33"
+    assert !doc.has_unsaved_work()
 }

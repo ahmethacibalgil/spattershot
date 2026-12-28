@@ -102,6 +102,16 @@ sudo pacman -U ./spattershot-1.1.0-1-*.pkg.tar.zst
 - Window capture lists windows on X11, Sway, and Hyprland; other Wayland desktops fall back to area selection. Automatic scrolling needs X11 and `xdotool`; on Wayland, scroll yourself and use `+Snap` / `Done`.
 - Local OCR uses `tesseract-ocr` (`eng` + `tur` recommended; dark-mode auto-inversion and contrast stretching enabled).
 
+### Uninstall
+
+Closing the window keeps SpatterShot running in the menu bar or system tray, so choose **Quit** there first. The system does not delete an app that is running.
+
+- **macOS:** `brew uninstall --cask spattershot`, or move `SpatterShot.app` from Applications to the Trash.
+- **Windows:** use **Settings > Apps**, `scoop uninstall spattershot`, or delete the portable folder.
+- **Linux:** `sudo apt remove spattershot`, `sudo dnf remove spattershot`, or `sudo pacman -R spattershot`.
+
+Settings stay in `~/.config/spattershot` on macOS and Linux. If you turned on Recent Captures, delete them in the app before you uninstall it.
+
 ---
 
 ## Key Features

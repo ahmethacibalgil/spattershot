@@ -76,7 +76,6 @@ pub enum Msg {
     SetTextFontSize(u32)
     ToggleTextPillBg
     CommitTextCallout
-    CancelTextEditor
     BeginEditSelectedText
     ResetStepCounter
     StepBlurRadius(i32)
@@ -174,6 +173,9 @@ pub enum Msg {
     HandleEscape
     HideWindow
     QuitApp
+    SaveAndQuit
+    QuitNow
+    CancelQuit
 }
 
 @derive(Copy, Eq, Show)
@@ -548,7 +550,7 @@ pub struct HoverState {
 
 /// A menu or panel covers the canvas.
 pub fn UiState.menu_open(s: UiState) -> bool {
-    s.settings_open || s.color_palette_open || s.capture_menu_open || s.frame_menu_open || s.recent.open
+    s.settings_open || s.color_palette_open || s.capture_menu_open || s.frame_menu_open || s.recent.open || s.quit_ask
 }
 
 /// What the color picker and the ruler show at the pointer.
@@ -608,11 +610,35 @@ pub struct TextEditorState {
     pub editing_idx: Option<u64> = .None
     pub anchor_bx: i32 = 0
     pub anchor_by: i32 = 0
-    pub anchor_lx: f32 = 0.0
-    pub anchor_ly: f32 = 0.0
+    /// Size of the finished text, in image pixels.
+    pub w: u32 = 0u32
+    pub h: u32 = 0u32
+    pub font_px: u32 = 24u32
     pub draft: str = ""
     pub font_size: u32 = 24u32
     pub with_bg: bool = true
+}
+
+/// Where the finished text goes. New text moves left or up when it would leave the image.
+pub fn TextEditorState.place(t: TextEditorState, base_w: u32, base_h: u32) -> (i32, i32) {
+    if t.editing_idx is .Some(_) { return (t.anchor_bx, t.anchor_by) }
+    let max_x = if base_w > t.w { (base_w - t.w).to_i32() } else { 0 }
+    let max_y = if base_h > t.h { (base_h - t.h).to_i32() } else { 0 }
+    (if t.anchor_bx < 0 { 0 } else if t.anchor_bx > max_x { max_x } else { t.anchor_bx },
+     if t.anchor_by < 0 { 0 } else if t.anchor_by > max_y { max_y } else { t.anchor_by })
+}
+
+/// The text field on the canvas as x, y, width, and height in points, with room for the caret.
+pub fn TextEditorState.field_rect(t: TextEditorState, vt: ViewTransform, base_w: u32, base_h: u32) -> (f32, f32, f32, f32) {
+    let (bx, by) = t.place(base_w, base_h)
+    let (lx, ly) = base_to_canvas_local(vt, bx.to_f32(), by.to_f32())
+    let w = (t.w.to_f32() + t.font_px.to_f32() * 0.7) * vt.pt_per_px
+    let h = t.h.to_f32() * vt.pt_per_px
+    (lx, ly, if w < 36.0 { 36.0 } else { w }, if h < 14.0 { 14.0 } else { h })
+}
+
+pub fn text_field_key() -> ui.Id {
+    stage_key().child("stage_row").child("frame").child("text_layer").child("text_row").child("text_input")
 }
 
 /// UI snapshot passed to `editor_view.blood`.
@@ -679,6 +705,10 @@ pub struct UiState {
     pub color_palette_open: bool = false
     pub capture_menu_open: bool = false
     pub recent: RecentList = RecentList {}
+    /// Asks whether to quit with unsaved work.
+    pub quit_ask: bool = false
+    /// Last click on a text that was already selected, for the double-click.
+    pub text_click_ns: u64 = 0u64
     pub frame_menu_open: bool = false
     pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
     pub quick_menu: QuickMenu = QuickMenu {}
@@ -751,7 +781,6 @@ pub fn stage_avail(win_w: f32, win_h: f32, extra_top_bars_pt: f32) -> (f32, f32)
 pub fn UiState.extra_top_bars_pt(s: UiState) -> f32 {
     let mut_h: f32 = 0.0
     if !s.screen_perm_ok && !s.perm_banner_dismissed { mut_h += 36.0 }
-    if s.text_ed.open { mut_h += 44.0 }
     mut_h
 }
 

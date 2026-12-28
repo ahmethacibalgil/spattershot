@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Text (`X`) is typed on the image, where it will stay, and no longer in a bar at the top. The cursor is ready at once, and color, size, and background change while you type. `Enter`, `Escape`, or a click beside the text places it, and so do copying, saving, and changing the tool. Before, some of these threw the text away.
+- A double-click on a text edits it in place, and so does a click with the text tool.
+- Closing the window for the first time says that SpatterShot keeps running in the menu bar or system tray.
+- Quitting asks first when an image has drawings that you did not save or copy.
+
+### Fixed
+- Letters typed right after a click with the text tool switched tools, because the text field did not have the keyboard.
+- Fast typing in a text field could lose letters.
+
 ## 1.1.0 - 2026-12-28
 
 ### Added

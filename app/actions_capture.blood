@@ -141,7 +141,6 @@ pub fn on_capture_scrolling(mut app: AppState) needs { ui.WindowHost, ui.Wayland
 pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
-    app.ui_state.text_ed.open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}
     if spattershot.native.clipboard_read_png() is .Some(png) {
@@ -162,7 +161,6 @@ pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHos
 pub fn on_open_file(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
-    app.ui_state.text_ed.open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}
     if spattershot.native.pick_image_file() is .Some(path) {
@@ -196,6 +194,7 @@ pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
                 let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
                 let scale_tag = if app.ui_state.settings.export_1x { " @1x" } else { "" }
                 if ok {
+                    app.doc.mark_exported()
                     let m = "Copied clean EXIF-free PNG${scale_tag} (${kb} KB)"
                     app.ui_state.status_msg = m.clone()
                     app.ui_state.show_toast(m, std.perf.now_ns())
@@ -230,10 +229,12 @@ pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
                     if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
                         let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                     }
+                    app.doc.mark_exported()
                     app.ui_state.status_msg = "Saved & copied: ${saved}"
                     let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
                     app.ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
                 } else {
+                    app.doc.mark_exported()
                     app.ui_state.status_msg = "Saved: ${saved}"
                     let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB)"
                     app.ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
