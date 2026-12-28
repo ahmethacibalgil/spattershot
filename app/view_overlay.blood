@@ -33,6 +33,63 @@ pub fn paint_reticle(x: f32, y: f32, mut c: ui.canvas.Ctx) {
     c.line(ui.canvas.Pt.new(x, y + g), ui.canvas.Pt.new(x, y + arm), core)
 }
 
+priv const RULER_INK: ui.Color = ui.Color.srgb(34u8, 211u8, 238u8, 0.98)
+
+/// The free space around the pointer: a line across and a line down, with an end mark on each side.
+pub fn paint_ruler_cross(at: Inspect, x: f32, y: f32, mut c: ui.canvas.Ctx) {
+    if !at.on { return }
+    let halo = ui.canvas.StrokeStyle { width: 3.4, ink: ui.Color.srgb(10u8, 12u8, 18u8, 0.55) }
+    let core = ui.canvas.StrokeStyle { width: 1.4, ink: RULER_INK }
+    for pass in 0u32..2u32 {
+        let st = if pass == 0u32 { halo } else { core }
+        c.line(ui.canvas.Pt.new(at.x0, y), ui.canvas.Pt.new(at.x1, y), st)
+        c.line(ui.canvas.Pt.new(x, at.y0), ui.canvas.Pt.new(x, at.y1), st)
+        c.line(ui.canvas.Pt.new(at.x0, y - 5.0), ui.canvas.Pt.new(at.x0, y + 5.0), st)
+        c.line(ui.canvas.Pt.new(at.x1, y - 5.0), ui.canvas.Pt.new(at.x1, y + 5.0), st)
+        c.line(ui.canvas.Pt.new(x - 5.0, at.y0), ui.canvas.Pt.new(x + 5.0, at.y0), st)
+        c.line(ui.canvas.Pt.new(x - 5.0, at.y1), ui.canvas.Pt.new(x + 5.0, at.y1), st)
+    }
+}
+
+/// Small label beside the pointer with the color or the size under it.
+pub fn draw_reading(s: UiState, mut v: ui.View<Msg>) {
+    if !s.tool.reads_only() { return }
+    let dragging = s.tool == .Ruler && s.drag.active
+    if !dragging && !(s.hover.in_canvas && s.inspect.on) { return }
+    let (px, py) = if dragging { (s.drag.curr_x, s.drag.curr_y) } else { (s.hover.x, s.hover.y) }
+    let text = if s.tool == .Picker {
+        s.inspect.hex()
+    } else if dragging {
+        let dx = s.drag.img_curr_x - s.drag.img_start_x
+        let dy = s.drag.img_curr_y - s.drag.img_start_y
+        "${if dx < 0 { 0 - dx } else { dx }} x ${if dy < 0 { 0 - dy } else { dy }} px"
+    } else {
+        "${s.inspect.gap_w} x ${s.inspect.gap_h} px"
+    }
+    let w = if s.tool == .Picker { 104.0f32 } else { 128.0f32 }
+    let h: f32 = 28.0
+    let left = if px + 16.0 + w > s.view_tx.disp_w { px - 12.0 - w } else { px + 16.0 }
+    let top = if py + 16.0 + h > s.view_tx.disp_h { py - 12.0 - h } else { py + 16.0 }
+    let card = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(15u8, 18u8, 28u8, 0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0),
+        border_w: 1.0, border: .Some(ui.Color.srgb(62u8, 71u8, 94u8, 1.0)),
+    })
+    let ink = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(240u8, 243u8, 250u8, 1.0)) })
+    let swatch = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(s.inspect.r, s.inspect.g, s.inspect.b, 1.0)), radius: 4.0,
+        border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.45)),
+    })
+    let pad = ui.Insets { left: if left > 0.0 { left } else { 0.0 }, top: if top > 0.0 { top } else { 0.0 }, right: 0.0, bottom: 0.0 }
+    v.col("reading_at", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.row("reading", ui.Box { w: .Hug, h: .Hug, gap: 7.0, align: .Center, style: card }) { mut v =>
+            if s.tool == .Picker {
+                v.row("swatch", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: swatch }) { mut v => }
+            }
+            v.text("reading_txt", text, ink)
+        }
+    }
+}
+
 pub fn draw_handle_dot(mut c: ui.canvas.Ctx, x: f32, y: f32) {
     let pt = ui.canvas.Pt.new(x, y)
     let fill_ring = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.98) }
@@ -346,6 +403,11 @@ pub fn paint_canvas_overlay(
                 fill_quad(mut c, x1, y0, disp_w, y1, scrim)
                 stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.8, ink: ui.Color.srgb(250u8, 204u8, 21u8, 0.95) })
             }
+            .Ruler => {
+                fill_quad(mut c, x0, y0, x1, y1, RULER_INK.with_alpha(0.14))
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 3.2, ink: ui.Color.srgb(10u8, 12u8, 18u8, 0.6) })
+                stroke_box(mut c, x0, y0, x1, y1, ui.canvas.StrokeStyle { width: 1.4, ink: RULER_INK })
+            }
             .Freehand => {
                 paint_freehand_polyline(freehand_pts, vt, disp_stroke, sel_ink, mut c)
             }
@@ -388,7 +450,7 @@ pub fn paint_canvas_overlay(
                 c.arc(center, r * 0.55, 0.0, 6.283185, ui.canvas.StrokeStyle { width: r * 0.72, ink: sel_ink.with_alpha(0.52) })
                 c.arc(center, r, 0.0, 6.283185, ui.canvas.StrokeStyle { width: 2.6, ink: ui.Color.srgb(255u8, 255u8, 255u8, 0.90) })
             }
-            .ManualRedact | .Arrow | .Rect | .Highlight | .Text | .Spotlight | .Freehand | .Crop => {
+            .ManualRedact | .Arrow | .Rect | .Highlight | .Text | .Spotlight | .Freehand | .Crop | .Picker | .Ruler => {
                 paint_reticle(hover.x, hover.y, mut c)
             }
             .AutoToggle => {}

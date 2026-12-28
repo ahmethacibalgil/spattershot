@@ -323,6 +323,38 @@ priv fn trim_ascii_ws(s: str) -> str {
     try { std.text.from_utf8_slice(buf.view_of())? } catch { std.Malformed { .. } => s.clone() }
 }
 
+/// The lines without the words that lie under one of the `covered` parts of the image.
+pub fn uncovered_lines(lines: [OcrLine], covered: [PxRect], img_w: u32, img_h: u32) -> Vec<OcrLine> {
+    let out: Vec<OcrLine> = []
+    for i in 0..lines.len() {
+        let l = lines[i]
+        if !is_covered(vision_norm_to_px(l.x, l.y, l.w, l.h, img_w, img_h, 0u32), covered, false) {
+            out.push(l.clone())
+            continue
+        }
+        let kept: Vec<OcrToken> = []
+        let text = ""
+        for k in 0..l.tokens.len() {
+            let t = l.tokens[k]
+            if is_covered(vision_norm_to_px(t.x, t.y, t.w, t.h, img_w, img_h, 0u32), covered, true) { continue }
+            text = if text.is_empty() { t.text.clone() } else { "${text} ${t.text}" }
+            kept.push(t.clone())
+        }
+        if !text.is_empty() { out.push(OcrLine { text, x: l.x, y: l.y, w: l.w, h: l.h, tokens: move kept }) }
+    }
+    out
+}
+
+/// With `slack`, a neighbour that is only touched at its edge does not count as covered.
+priv fn is_covered(r: PxRect, covered: [PxRect], slack: bool) -> bool {
+    for i in 0..covered.len() {
+        let part = r.intersect(covered[i])
+        if part.is_empty() { continue }
+        if !slack || part.w.to_u64() * part.h.to_u64() * 10u64 >= r.w.to_u64() * r.h.to_u64() { return true }
+    }
+    false
+}
+
 /// Extracts plain text in reading order (top-to-bottom, visual-row left-to-right),
 /// optionally filtered to a top-left pixel `crop` rectangle.
 pub fn extract_ocr_plain_text(lines: [OcrLine], crop: Option<PxRect>, img_w: u32, img_h: u32) -> str {

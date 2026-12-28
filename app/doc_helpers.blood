@@ -39,6 +39,7 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     app.ui_state.frame_menu_open = false
     app.ui_state.text_ed = TextEditorState {}
     app.ui_state.hover = HoverState {}
+    app.ui_state.inspect = Inspect {}
     app.ui_state.hover_label = ""
     app.ui_state.backing_scale = query_backing_scale(app.sh)
 

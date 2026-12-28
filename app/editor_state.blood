@@ -14,7 +14,12 @@ pub enum Tool {
     Spotlight
     Freehand
     Crop
+    Picker
+    Ruler
 }
+
+/// Tools that only read the image: they draw nothing and leave the selection alone.
+pub fn Tool.reads_only(t: Tool) -> bool { t == .Picker || t == .Ruler }
 
 pub fn Tool.label(t: Tool) -> str {
     match t {
@@ -28,6 +33,8 @@ pub fn Tool.label(t: Tool) -> str {
         .Spotlight => "Spot"
         .Freehand => "Pen"
         .Crop => "Crop"
+        .Picker => "Color"
+        .Ruler => "Ruler"
     }
 }
 
@@ -532,6 +539,48 @@ pub struct HoverState {
     pub hovered_auto_idx: Option<u64> = .None
 }
 
+/// What the color picker and the ruler show at the pointer.
+@derive(Copy)
+pub struct Inspect {
+    pub on: bool = false
+    pub r: u8 = 0u8
+    pub g: u8 = 0u8
+    pub b: u8 = 0u8
+    /// Free space around the pointer, in image pixels.
+    pub gap_w: u32 = 0u32
+    pub gap_h: u32 = 0u32
+    /// The same space on the canvas, in points.
+    pub x0: f32 = 0.0
+    pub y0: f32 = 0.0
+    pub x1: f32 = 0.0
+    pub y1: f32 = 0.0
+}
+
+pub fn Inspect.hex(i: Inspect) -> str { spattershot.core.RgbaColor.rgb(i.r, i.g, i.b).hex() }
+
+/// An image position on the canvas, kept inside the visible part.
+priv fn on_canvas(at: u32, src: u32, src_len: u32, disp: f32) -> f32 {
+    ((at.to_f32() - src.to_f32()) / src_len.to_f32() * disp).clamp(0.0, disp)
+}
+
+/// Reads the finished image, so hidden areas give nothing away.
+pub fn inspect_at(img: view image.Image, vt: ViewTransform, px: f32, py: f32, img_rect: ui.Rect) -> Inspect {
+    let off = Inspect {}
+    if img_rect.w <= 1.0 || img_rect.h <= 1.0 || vt.src_w == 0u32 || vt.src_h == 0u32 { return off }
+    let u = (px - img_rect.x) / img_rect.w
+    let v = (py - img_rect.y) / img_rect.h
+    if u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0 { return off }
+    let x = vt.src_x + (u * vt.src_w.to_f32()).to_u32()
+    let y = vt.src_y + (v * vt.src_h.to_f32()).to_u32()
+    let .Some(c) = spattershot.core.color_at(img, x, y) else { return off }
+    let .Some(gap) = spattershot.core.measure_gap(img, x, y) else { return off }
+    Inspect {
+        on: true, r: c.r, g: c.g, b: c.b, gap_w: gap.w, gap_h: gap.h,
+        x0: on_canvas(gap.x, vt.src_x, vt.src_w, vt.disp_w), y0: on_canvas(gap.y, vt.src_y, vt.src_h, vt.disp_h),
+        x1: on_canvas(gap.x + gap.w, vt.src_x, vt.src_w, vt.disp_w), y1: on_canvas(gap.y + gap.h, vt.src_y, vt.src_h, vt.disp_h),
+    }
+}
+
 @derive(Copy)
 pub struct PanDrag {
     pub active: bool = false
@@ -629,6 +678,7 @@ pub struct UiState {
     pub freehand_pts: Vec<spattershot.core.StrokePt> = []
     pub sel_freehand_pts: Vec<spattershot.core.StrokePt> = []
     pub hover: HoverState = HoverState {}
+    pub inspect: Inspect = Inspect {}
     pub hover_label: str = ""
     pub auto_boxes: Vec<AutoBoxOverlay> = []
     pub toast_msg: str = ""

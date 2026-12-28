@@ -1,0 +1,170 @@
+/// Tests for the QR code reader and for the color and distance readings.
+namespace spattershot.core
+
+/// Draws rows of `#` and `.` into a gray image: `scale` pixels per module, top left at (`at`, `at`).
+priv fn draw_code(rows: [str], scale: u32, at: u32, w: u32, h: u32, ink: u8, paper: u8, mut img: image.Image) {
+    if img.w != w || img.h != h {
+        img = image.Image { w, h, pixels: Vec<u8>.filled(w.to_u64() * h.to_u64() * 4u64, 255u8) }
+    }
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let v = paper
+            if x >= at && y >= at {
+                let row = ((y - at) / scale).to_u64()
+                let col = ((x - at) / scale).to_u64()
+                if row < rows.len() && col < rows[row].len() && rows[row].byte(col) == 35u8 { v = ink }
+            }
+            let o = (y.to_u64() * w.to_u64() + x.to_u64()) * 4u64
+            for k in 0u64..3u64 { img.pixels[o + k] = v }
+        }
+    }
+}
+
+/// Made with another program: "https://example.com/shot/42", version 3, level M.
+priv fn link_rows() -> [str; 29] {
+    [
+        "#######..#####..####..#######",
+        "#.....#.##....###.##..#.....#",
+        "#.###.#....####.#...#.#.###.#",
+        "#.###.#..#.#.###..#...#.###.#",
+        "#.###.#.#.###.#....#..#.###.#",
+        "#.....#..#.#.#...####.#.....#",
+        "#######.#.#.#.#.#.#.#.#######",
+        ".........#.#.##.##...........",
+        "#.#.#.#....##.##.##.....#..#.",
+        ".##.#......##.##....#.#..#..#",
+        "#####.###....#...#....###.###",
+        "#.#..#.##..##..#.##.##..#..#.",
+        "##.##.##........#######..#.##",
+        "#.#.....##...#.####..##..#..#",
+        "...##.#.####..###....#.###.##",
+        "...#.#.#..#####.##.###.#.#.#.",
+        ".####.###.#...##.######..#.##",
+        ".###...##.....##.##.###..##.#",
+        "#..#.###...###...##..##.#..##",
+        ".#.#.#.###.##..#.#..#..###.#.",
+        "#..#######..#...#.#######....",
+        "........#..###.###.##...#.###",
+        "#######...##..###.###.#.##.##",
+        "#.....#...#.###.##..#...##..#",
+        "#.###.#.##.##.##..#.#####....",
+        "#.###.#..#######....##..#.#..",
+        "#.###.#.##..###..#..#..###..#",
+        "#.....#...##.###...##.#....#.",
+        "#######.#####.#.#..##..##..##",
+    ]
+}
+
+/// UTF-8 text with a level H code.
+priv fn turkish_rows() -> [str; 25] {
+    [
+        "#######..##..#.#..#######",
+        "#.....#.....###.#.#.....#",
+        "#.###.#..#..##....#.###.#",
+        "#.###.#..##.####..#.###.#",
+        "#.###.#.####..###.#.###.#",
+        "#.....#....##...#.#.....#",
+        "#######.#.#.#.#.#.#######",
+        "........###..####........",
+        "..##..###..###...##.#....",
+        ".#...#.##..###..#.#..#..#",
+        ".#.#.##..#.....#..#.###.#",
+        "..##.#..##.#..###.##....#",
+        "#.##..##.#....#..#.....#.",
+        ".##.##.#.#.###..##..###..",
+        ".##..###..#.#####...#.#.#",
+        "#..#.#.##.####..####..#.#",
+        "...#.##..####.#######....",
+        "........###...###...###..",
+        "#######.##..#.###.#.#..#.",
+        "#.....#..##...#.#...#.##.",
+        "#.###.#...#.#...#######.#",
+        "#.###.#.#.####....###.#.#",
+        "#.###.#.#.#.###.....#.##.",
+        "#.....#..#.###..####..#..",
+        "#######..##..##.#....####",
+    ]
+}
+
+priv fn code_image(rows: [str], scale: u32, ink: u8, paper: u8) -> image.Image {
+    let img = image.Image { w: 1u32, h: 1u32, pixels: [0u8, 0u8, 0u8, 255u8] }
+    let side = rows.len().to_u32() * scale + 60u32
+    draw_code(rows, scale, 30u32, side, side, ink, paper, mut img)
+    img
+}
+
+test "a QR code is read at every size, on dark pages, and with Turkish letters" {
+    let link = link_rows()
+    let turkish = turkish_rows()
+    for scale in 1u32..=7u32 {
+        let got = read_qr_codes(code_image(link, scale, 0u8, 255u8))
+        assert got.len() == 1u64
+        assert got[0].text == "https://example.com/shot/42"
+    }
+    let area = read_qr_codes(code_image(link, 4u32, 0u8, 255u8))[0].area
+    assert area.contains(31u32, 31u32) && area.contains(144u32, 144u32) && area.w < 140u32
+    let light_on_dark = read_qr_codes(code_image(link, 4u32, 235u8, 24u8))
+    assert light_on_dark.len() == 1u64
+    let pale = read_qr_codes(code_image(link, 4u32, 150u8, 215u8))
+    assert pale.len() == 1u64
+    let tr = read_qr_codes(code_image(turkish, 5u32, 0u8, 255u8))
+    assert tr.len() == 1u64
+    assert tr[0].text == "ĞÜŞ 7"
+}
+
+test "a covered QR code stays unread and a scratched one is repaired" {
+    let img = code_image(link_rows(), 6u32, 0u8, 255u8)
+    // A few modules in the middle: within what level M repairs.
+    for y in 110u32..128u32 { for x in 110u32..128u32 {
+        let o = (y.to_u64() * img.w.to_u64() + x.to_u64()) * 4u64
+        for k in 0u64..3u64 { img.pixels[o + k] = 0u8 }
+    } }
+    assert read_qr_codes(img).len() == 1u64
+    for y in 40u32..190u32 { for x in 90u32..190u32 {
+        let o = (y.to_u64() * img.w.to_u64() + x.to_u64()) * 4u64
+        for k in 0u64..3u64 { img.pixels[o + k] = 18u8 }
+    } }
+    assert read_qr_codes(img).is_empty()
+}
+
+test "images without a code and broken grids give nothing" {
+    let plain = image.Image { w: 90u32, h: 70u32, pixels: Vec<u8>.filled(90u64 * 70u64 * 4u64, 200u8) }
+    assert read_qr_codes(plain).is_empty()
+    let tiny = image.Image { w: 3u32, h: 3u32, pixels: Vec<u8>.filled(36u64, 0u8) }
+    assert read_qr_codes(tiny).is_empty()
+    for side in [20u32, 21u32, 22u32, 57u32, 177u32, 181u32] {
+        for v in 0u8..2u8 { assert decode_qr_grid(Vec<u8>.filled((side * side).to_u64(), v), side) is .None }
+    }
+    assert decode_qr_grid(Vec<u8>.filled(10u64, 0u8), 21u32) is .None
+}
+
+test "the color picker writes hex and the ruler measures the free space" {
+    assert RgbaColor.rgb(255u8, 0u8, 10u8).hex() == "#FF000A"
+    // White 40x30 with a black column at x=10 and x=30 and a black row at y=5.
+    let img = image.Image { w: 40u32, h: 30u32, pixels: Vec<u8>.filled(4800u64, 255u8) }
+    for y in 0u32..30u32 { for x in 0u32..40u32 {
+        if x == 10u32 || x == 30u32 || y == 5u32 {
+            let o = (y.to_u64() * 40u64 + x.to_u64()) * 4u64
+            for k in 0u64..3u64 { img.pixels[o + k] = 0u8 }
+        }
+    } }
+    let .Some(gap) = measure_gap(img, 20u32, 12u32) else { assert false; return }
+    assert gap == PxRect.new(11u32, 6u32, 19u32, 24u32)
+    let .Some(corner) = measure_gap(img, 0u32, 0u32) else { assert false; return }
+    assert corner == PxRect.new(0u32, 0u32, 10u32, 5u32)
+    assert measure_gap(img, 40u32, 3u32) is .None
+    assert color_at(img, 0u32, 30u32) is .None
+}
+
+test "copied text leaves out words under a drawn redaction" {
+    let lines: Vec<OcrLine> = [
+        OcrLine { text: "user hunter2 ok", x: 0.0, y: 0.5, w: 0.8, h: 0.1, tokens: [OcrToken { text: "user", x: 0.0, y: 0.5, w: 0.2, h: 0.1 }, OcrToken { text: "hunter2", x: 0.3, y: 0.5, w: 0.2, h: 0.1 }, OcrToken { text: "ok", x: 0.6, y: 0.5, w: 0.2, h: 0.1 }] },
+        OcrLine { text: "far away", x: 0.0, y: 0.1, w: 0.4, h: 0.1, tokens: [] },
+    ]
+    let left = uncovered_lines(lines.view_of(), [PxRect.new(28u32, 38u32, 24u32, 14u32)], 100u32, 100u32)
+    assert left.len() == 2u64
+    assert left[0].text == "user ok"
+    assert left[1].text == "far away"
+    // Without word positions the whole line goes.
+    assert uncovered_lines(lines.view_of(), [PxRect.new(0u32, 85u32, 10u32, 2u32)], 100u32, 100u32).len() == 1u64
+}

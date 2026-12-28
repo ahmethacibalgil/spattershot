@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+- Color picker (`I`): shows the color under the pointer, and a click copies it as `#RRGGBB`.
+- Ruler (`M`): shows the free space around the pointer up to the next edge, or the size of a dragged area, in pixels. The size goes to the clipboard.
+- Copying the text of an image also reads its QR codes, in the editor, the quick menu, and the text capture shortcut. Everything happens on your computer.
+
 ### Changed
 - The countdown before a timed capture looks and works the same on macOS, Windows, and Linux, with a Cancel button everywhere. It is one Blood window now and replaces three native ones.
 - The controls of a scrolling capture are one Blood window on every platform too. They sit beside the captured area, or in the corner of the screen when there is no room.
@@ -10,6 +15,7 @@
 - Pinned screenshots are one Blood window on every platform. They open at their real size, move with a drag, and resize from the corner. Copy, Save, Edit, opacity, and Close appear under the pointer, the wheel changes the opacity, and a double-click opens the editor. Before, only macOS could resize them, and Windows had no Edit button.
 
 ### Fixed
+- Copied text leaves out words that you covered with the redaction tool. They were still in the copy before.
 - Windows: a settings file without shortcuts, for example from an older version, no longer switches to the macOS shortcuts.
 - Windows: an area picked with a quick drag ends where the button was released. It could be a few pixels short.
 - Automatic scrolling on Windows and Linux no longer keeps the pointer inside the captured area, which made Done and Cancel hard to press.

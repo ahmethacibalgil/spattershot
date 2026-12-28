@@ -150,22 +150,53 @@ pub fn perform_copy_ocr_text(
             doc.ocr_lines = move lines
         }
     }
+    // Codes come from the finished image without its frame: a hidden or cropped code stays unread.
+    let frame = doc.beautify
+    doc.beautify = spattershot.core.BeautifyConfig { enabled: false, ..frame }
+    let codes = spattershot.core.read_qr_codes(render_doc_native(doc, .None))
+    doc.beautify = frame
+    let covered: Vec<spattershot.core.PxRect> = []
+    let (cx, cy) = match doc.crop { .Some(c) => (c.x, c.y), .None => (0u32, 0u32) }
+    for i in 0u64..codes.len() {
+        // Recognition reads letters into the pattern of a code.
+        let a = codes[i].area
+        covered.push(spattershot.core.PxRect.new(a.x + cx, a.y + cy, a.w, a.h))
+    }
+    for i in 0u64..doc.annotations.len() {
+        if doc.annotations[i] is .ManualRedact { rect, .. } { covered.push(rect) }
+    }
+    let visible = spattershot.core.uncovered_lines(doc.ocr_lines.view_of(), covered.view_of(), doc.base.w, doc.base.h)
     let (text, masked_n) = spattershot.core.extract_ocr_text_with_privacy(
-        doc.ocr_lines.view_of(),
+        visible.view_of(),
         doc.crop,
         doc.base.w,
         doc.base.h,
         ui_state.settings.filter,
         ui_state.settings.ocr_mask_secrets,
     )
-    if text.is_empty() {
-        ui_state.status_msg = "No text detected in image"
-        ui_state.show_toast("No text detected in image", std.perf.now_ns())
+    let hidden_n = masked_n
+    let all = text.clone()
+    for i in 0u64..codes.len() {
+        let (code, n) = if ui_state.settings.ocr_mask_secrets {
+            spattershot.core.mask_sensitive_ocr_text(codes[i].text, ui_state.settings.filter)
+        } else {
+            (codes[i].text.clone(), 0u32)
+        }
+        hidden_n += n
+        all = if all.is_empty() { code } else { "${all}\n${code}" }
+    }
+    if all.is_empty() {
+        ui_state.status_msg = "No text or QR code found in the image"
+        ui_state.show_toast("No text or QR code found", std.perf.now_ns())
         return
     }
-    let ok = spattershot.native.clipboard_write_text_privacy(text, ui_state.settings.transient_clipboard)
+    let ok = spattershot.native.clipboard_write_text_privacy(all, ui_state.settings.transient_clipboard)
     if ok {
-        let m = if masked_n > 0u32 {
+        let m = if !codes.is_empty() {
+            let what = if text.is_empty() { "" } else { "text and " }
+            let noun = if codes.len() == 1u64 { "QR code" } else { "${codes.len()} QR codes" }
+            if hidden_n > 0u32 { "Copied ${what}${noun} (${hidden_n} masked)" } else { "Copied ${what}${noun}" }
+        } else if masked_n > 0u32 {
             "Copied OCR text (${masked_n} masked)"
         } else {
             "Copied OCR text (${text.len()} bytes)"

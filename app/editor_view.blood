@@ -110,6 +110,8 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 115u32 }, ui.Mods {}, .SelectTool(.Spotlight))       // s
             v.key(ui.KeyIn.Char { ch: 102u32 }, ui.Mods {}, .SelectTool(.Freehand))        // f
             v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods {}, if s.has_crop { .ResetCrop } else { .SelectTool(.Crop) }) // c
+            v.key(ui.KeyIn.Char { ch: 105u32 }, ui.Mods {}, .SelectTool(.Picker))          // i
+            v.key(ui.KeyIn.Char { ch: 109u32 }, ui.Mods {}, .SelectTool(.Ruler))           // m
             v.key(ui.KeyIn.Char { ch: 114u32 }, ui.Mods {}, .ToggleAutoRedact)             // r
             v.key(ui.KeyIn.Char { ch: 116u32 }, ui.Mods {}, .CycleRedactStyle)             // t
             v.key(ui.KeyIn.Char { ch: 103u32 }, ui.Mods {}, .ToggleBeautify)               // g
@@ -148,6 +150,8 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                     draw_icon_btn(mut v, "t_spot", .Spotlight, s.tool == .Spotlight, false, false, false, .SelectTool(.Spotlight))
                     draw_icon_btn(mut v, "t_pen", .Freehand, s.tool == .Freehand, false, false, false, .SelectTool(.Freehand))
                     draw_icon_btn(mut v, "t_crop", .Crop, s.tool == .Crop, false, false, s.has_crop, if s.has_crop { .ResetCrop } else { .SelectTool(.Crop) })
+                    draw_icon_btn(mut v, "t_picker", .Picker, s.tool == .Picker, false, false, false, .SelectTool(.Picker))
+                    draw_icon_btn(mut v, "t_ruler", .Ruler, s.tool == .Ruler, false, false, false, .SelectTool(.Ruler))
                 }
                 v.space()
 
@@ -315,6 +319,8 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                 v.text("sec_tip_d2", "Solid is safest", hint_warn_st)
                             }
                         }
+                        .Picker => v.text("pick_hint", "Click to copy the color", muted_style)
+                        .Ruler => v.text("ruler_hint", "Point at a gap or drag an area; click to copy the size", muted_style)
                         .AutoToggle => {
                             let auto_label = if s.auto_active {
                                 "Secrets ON (${s.auto_enabled_count}/${s.auto_total_count})"
@@ -409,6 +415,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                 let cur_drag = s.drag
                                 let cur_hover = s.hover
                                 let cur_sel = s.sel_overlay
+                                let cur_inspect = s.inspect
                                 let t_open = s.text_ed.open
                                 let t_ax = s.text_ed.anchor_lx
                                 let t_ay = s.text_ed.anchor_ly
@@ -426,7 +433,11 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                                         sfpts.view_of(),
                                         mut c,
                                     )
+                                    if cur_tool == .Ruler && cur_hover.in_canvas && !cur_drag.active {
+                                        paint_ruler_cross(cur_inspect, cur_hover.x, cur_hover.y, mut c)
+                                    }
                                 }
+                                draw_reading(s, mut v)
                             }
                         }
                     } else {

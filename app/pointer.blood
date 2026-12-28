@@ -1,9 +1,17 @@
 
 /// Interactive canvas pointer router: supports live hide-on-drag move/resize, Text callout anchor,
 /// Highlight/Redact/Arrow/Box/Step/Crop drawing, and middle-drag pan.
-/// Canvas pointer interaction handler (select, drag, resize, freehand, crop, pan).
 namespace spattershot.app
 
+/// Puts a color or a size on the clipboard.
+fn copy_reading(text: str, mut app: AppState) needs { spattershot.native.Sys } {
+    let ok = spattershot.native.clipboard_write_text_privacy(text, app.ui_state.settings.transient_clipboard)
+    let msg = if ok { "Copied ${text}" } else { "Could not copy ${text}" }
+    app.ui_state.status_msg = msg.clone()
+    app.ui_state.show_toast(msg, std.perf.now_ns())
+}
+
+/// Canvas pointer interaction handler (select, drag, resize, freehand, crop, pan).
 pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut app: AppState) -> (bool, bool) needs { ui.WindowHost, spattershot.native.Sys } {
     if !app.ui_state.has_image || app.ui_state.settings_open || app.ui_state.color_palette_open || app.ui_state.capture_menu_open || app.ui_state.frame_menu_open {
         return (false, false)
@@ -23,10 +31,17 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
             return (true, false)
         }
         if btn != 0u32 { return (false, false) }
+        if app.ui_state.tool == .Picker {
+            let at = inspect_at(app.cache.rendered, vt, px, py, img_rect)
+            if !at.on { return (false, false) }
+            app.ui_state.inspect = at
+            copy_reading(at.hex(), mut app)
+            return (true, true)
+        }
         let .Some((bx, by)) = screen_to_base_image(vt, px, py, img_rect) else { return (false, false) }
 
         // Priority 1: Direct manipulation of already-selected object (hides old pixels on drag start!)
-        if app.ui_state.tool != .Crop && !app.ui_state.text_ed.open {
+        if app.ui_state.tool != .Crop && !app.ui_state.tool.reads_only() && !app.ui_state.text_ed.open {
             if app.ui_state.selected is .Some(sel) {
                 if app.doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(handle) {
                     app.ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
@@ -162,7 +177,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
                         .Some(sel) => app.doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(_)
                         .None => false
                     }
-                    over_sel || (app.ui_state.tool == .AutoToggle && app.doc.hit_test(bx, by, hit_tol_px) is .Some(_))
+                    (over_sel && !app.ui_state.tool.reads_only()) || (app.ui_state.tool == .AutoToggle && app.doc.hit_test(bx, by, hit_tol_px) is .Some(_))
                 }
                 .None => false
             }
@@ -182,6 +197,9 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
                 y: py - img_rect.y,
                 over_interactive,
                 hovered_auto_idx: next_auto,
+            }
+            if app.ui_state.tool.reads_only() {
+                app.ui_state.inspect = inspect_at(app.cache.rendered, vt, px, py, img_rect)
             }
             if next_auto != prev_auto {
                 app.ui_state.sync_auto_boxes(app.doc)
@@ -257,6 +275,9 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
         if app.ui_state.drag.active {
             let d = app.ui_state.drag
             app.ui_state.drag = DragPreview {}
+            // The pointer has not moved on yet, so what it points at starts here again.
+            app.ui_state.hover = HoverState { x: d.curr_x, y: d.curr_y, ..app.ui_state.hover }
+            if app.ui_state.tool == .Ruler { app.ui_state.inspect = inspect_at(app.cache.rendered, vt, px, py, img_rect) }
             let bw = app.doc.base.w
             let bh = app.doc.base.h
             let rect = spattershot.core.PxRect.from_points(d.img_start_x, d.img_start_y, d.img_curr_x, d.img_curr_y, bw, bh)
@@ -311,6 +332,17 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
                         app.doc.push_annotation(.Freehand { points: move pts, color: col, thickness: thick })
                         app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
                         app.ui_state.status_msg = "Added freehand stroke"
+                    }
+                }
+                .Ruler => {
+                    if rect.w >= 3u32 || rect.h >= 3u32 {
+                        copy_reading("${rect.w} x ${rect.h}", mut app)
+                    } else {
+                        // A plain click takes the free space around the pointer.
+                        app.ui_state.inspect = inspect_at(app.cache.rendered, vt, px, py, img_rect)
+                        if app.ui_state.inspect.on {
+                            copy_reading("${app.ui_state.inspect.gap_w} x ${app.ui_state.inspect.gap_h}", mut app)
+                        }
                     }
                 }
                 .Crop => {

@@ -68,7 +68,7 @@ test "ViewTransform handles 100% zoom, 1:1 Retina fit, pixel-snapped offsets, pa
     assert (oy_px - std.f32.floor(oy_px)).abs() < 0.001
 }
 
-test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for all 10 tools and dense freehand" {
+test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for every tool and dense freehand" {
     let boxes: Vec<AutoBoxOverlay> = []
     for i in 0..22u32 {
         boxes.push(AutoBoxOverlay {
@@ -96,7 +96,7 @@ test "paint_canvas_overlay stays strictly within CTX_STROKES and CTX_TRIS for al
         dense_pts.push(spattershot.core.StrokePt { x: 40 + ki * 4, y: 100 + ((ki * 13) % 140) })
     }
 
-    let tools: [Tool; 10] = [.AutoToggle, .ManualRedact, .Arrow, .Rect, .Highlight, .Text, .Step, .Spotlight, .Freehand, .Crop]
+    let tools: [Tool; 12] = [.AutoToggle, .ManualRedact, .Arrow, .Rect, .Highlight, .Text, .Step, .Spotlight, .Freehand, .Crop, .Picker, .Ruler]
     for t in tools {
         let ctx = ui.canvas.Ctx.new(ui.Rect.new(0.0, 0.0, 500.0, 400.0), 0u64)
         paint_canvas_overlay(

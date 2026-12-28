@@ -3,6 +3,7 @@ namespace spattershot.app
 
 pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     app.ui_state.tool = t
+    app.ui_state.inspect = Inspect {}
     app.ui_state.color_palette_open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}

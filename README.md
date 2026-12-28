@@ -110,6 +110,7 @@ sudo pacman -U ./spattershot-1.0.1-1-*.pkg.tar.zst
 - **OCR Secret Masking:** Copying OCR text automatically replaces detected secrets with `[REDACTED:<kind>]` by default (configurable in Preferences).
 - **Interactive Radial Quick Access (Default) + Corner Card:** Captures open a 6-slice donut radial menu at the cursor (`Copy`, `Save`, `OCR`, `Edit`, `Pin`, `Delete`) with live hover pop-out and instant single-key shortcuts (`C / S / O / E / P / Del / Esc`). Switchable to Corner Card anytime.
 - **10 GPU Annotation Tools:** `Select`, `Redact`, `Arrow`, `Box`, `Mark` (highlighter), `Text` (UTF-8 & Turkish support), `Step` badges, `Spotlight` focus mask, `Freehand`, and `Crop`.
+- **Color Picker, Ruler & QR Codes:** `I` copies the color under the pointer as hex, `M` measures gaps and areas in pixels, and copying text also reads QR codes. All three read the finished image, so redacted parts stay hidden.
 - **Beautify Framing:** `Gradient`, `Custom Image`, `Blurred`, and `Transparent` backgrounds with aspect presets (`Auto`, `16:9`, `4:3`, `1:1`), corner radius, padding, and shadow.
 - **Every Capture Mode You Need:** Area, Window, Fullscreen, Previous Area, Countdown Timer (`3s` / `5s`), and **Scrolling Capture** with vertical stitching and sticky header/footer detection.
 - **Floating Pinned Windows:** Pin up to 8 always-on-top screenshots that you can drag, resize, and fade with the wheel, with Privacy Shield (`NSWindowSharingNone` / `WDA_EXCLUDEFROMCAPTURE`). Linux has no equivalent: there the shield only keeps pins out of SpatterShot's own captures.

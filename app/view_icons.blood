@@ -47,6 +47,8 @@ priv enum ToolbarIcon {
     Spotlight
     Freehand
     Crop
+    Picker
+    Ruler
     Undo
     Redo
     Settings
@@ -162,6 +164,23 @@ pub fn draw_toolbar_icon(icon: ToolbarIcon, ink: ui.Color, w: f32, h: f32, mut c
             c.line(ui.canvas.Pt.new(cx - 3.6, cy + 3.6), ui.canvas.Pt.new(cx + 6.8, cy + 3.6), st)
             c.line(ui.canvas.Pt.new(cx - 6.8, cy - 3.6), ui.canvas.Pt.new(cx + 3.6, cy - 3.6), st)
             c.line(ui.canvas.Pt.new(cx + 3.6, cy - 3.6), ui.canvas.Pt.new(cx + 3.6, cy + 6.8), st)
+        }
+        .Picker => {
+            // Dropper: bulb at the top right, tip at the bottom left
+            c.line(ui.canvas.Pt.new(cx + 2.2, cy - 2.2), ui.canvas.Pt.new(cx + 5.2, cy - 5.2), ui.canvas.StrokeStyle { width: 4.6, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(cx - 1.4, cy - 4.0), ui.canvas.Pt.new(cx + 4.0, cy + 1.4), st)
+            c.line(ui.canvas.Pt.new(cx + 0.2, cy - 2.0), ui.canvas.Pt.new(cx - 5.2, cy + 3.4), thin)
+            c.line(ui.canvas.Pt.new(cx + 2.0, cy - 0.2), ui.canvas.Pt.new(cx - 3.4, cy + 5.2), thin)
+            c.line(ui.canvas.Pt.new(cx - 5.2, cy + 3.4), ui.canvas.Pt.new(cx - 6.2, cy + 6.2), thin)
+            c.line(ui.canvas.Pt.new(cx - 3.4, cy + 5.2), ui.canvas.Pt.new(cx - 6.2, cy + 6.2), thin)
+        }
+        .Ruler => {
+            // Width between two marks, with ticks below
+            c.line(ui.canvas.Pt.new(cx - 6.4, cy - 5.0), ui.canvas.Pt.new(cx - 6.4, cy + 5.0), st)
+            c.line(ui.canvas.Pt.new(cx + 6.4, cy - 5.0), ui.canvas.Pt.new(cx + 6.4, cy + 5.0), st)
+            c.line(ui.canvas.Pt.new(cx - 6.4, cy), ui.canvas.Pt.new(cx + 6.4, cy), thin)
+            c.line(ui.canvas.Pt.new(cx - 2.2, cy), ui.canvas.Pt.new(cx - 2.2, cy + 3.4), thin)
+            c.line(ui.canvas.Pt.new(cx + 2.2, cy), ui.canvas.Pt.new(cx + 2.2, cy + 3.4), thin)
         }
         .Undo => {
             // Curved left undo arrow

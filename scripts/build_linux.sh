@@ -82,7 +82,7 @@ if [[ "$SKIP_TESTS" != "1" ]]; then
   echo "==> Running core tests"
   (cd "$ROOT/core" && "$BLOOD_BIN" test)
   echo "==> Running Linux bridge tests"
-  (cd "$ROOT/macos" && "$BLOOD_BIN" test)
+  (cd "$ROOT/native" && "$BLOOD_BIN" test)
   echo "==> Running app tests"
   (cd "$ROOT/app" && "$BLOOD_BIN" test)
 fi
