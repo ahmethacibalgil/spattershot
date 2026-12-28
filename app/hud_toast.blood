@@ -70,7 +70,7 @@ pub fn HudToast.close(mut t: HudToast) needs { ui.WindowHost } {
 }
 
 /// Shows a new message, and handles the click and the end of the current one.
-pub fn HudToast.tick(mut t: HudToast, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process } {
+pub fn HudToast.tick(mut t: HudToast, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process } {
     let request = std.mem.replace(mut t.request, Option<ToastState>.None)
     match move request {
         .Some(state) => {

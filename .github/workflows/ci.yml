@@ -122,15 +122,10 @@ jobs:
           chmod +x "$HOME/.local/blood/blood"
           "$HOME/.local/blood/blood" --version
 
-      - name: Verify Windows mirror sync and strict C compile of Linux bridge
+      - name: Strict C compile of the Linux bridge
         run: |
-          for f in capture image ocr tray; do
-            diff -u "macos/win_bridge_${f}.c" "windows/bridge_${f}.c"
-          done
-          diff -u macos/windows_bridge.h windows/windows_bridge.h
-          diff -u macos/windows_bridge_internal.h windows/windows_bridge_internal.h
-          for f in macos/linux_bridge_*.c; do
-            clang-19 -c -std=c17 -Wall -Wextra -Werror -I macos \
+          for f in native/linux/*.c; do
+            clang-19 -c -std=c17 -Wall -Wextra -Werror -I native/linux \
               $(pkg-config --cflags gtk+-3.0 gdk-pixbuf-2.0 pangocairo cairo dbus-1 libpng) \
               "$f" -o "/tmp/$(basename "$f").o"
           done

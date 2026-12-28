@@ -1,4 +1,4 @@
-#include "windows_bridge_internal.h"
+#include "internal.h"
 #include <commdlg.h>
 #include <shellapi.h>
 #include <shlobj.h>

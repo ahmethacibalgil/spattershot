@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <errno.h>
-#include "macos_bridge_internal.h"
+#include "internal.h"
 
 
 // ---- F2: Interactive Region Picker, Display Index, Sleep & Countdown HUD ----

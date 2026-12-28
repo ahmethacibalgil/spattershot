@@ -41,7 +41,7 @@ pub fn TimerState.start(
     display_idx: u32,
     seconds: u32,
     sh: ui.Window,
-) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     t.close_panel()
     let screen = hud_screen(sh)
     let panel = HudPanel.open(

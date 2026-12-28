@@ -11,7 +11,7 @@ pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: U
 
 /// Opens a captured/loaded image INSTANTLY (<40ms), saves prior doc into CaptureHistory, and starts async Vision OCR.
 /// When `allow_qa && settings.quick_access_enabled`, shows the Quick Access Overlay without forcing open the editor.
-pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
     let w = img.w
     let h = img.h
@@ -50,7 +50,7 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
             app.ui_state.sync_from_doc(app.doc, w, h)
         }
         if app.ui_state.settings.auto_redact_on_capture {
-            let jid = spattershot.macos.ocr_start_async(
+            let jid = spattershot.native.ocr_start_async(
                 app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
             app.active_ocr_job = jid
@@ -69,7 +69,7 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
         app.ui_state.quick_menu.close()
         app.redraw()
         if app.ui_state.settings.auto_redact_on_capture {
-            let jid = spattershot.macos.ocr_start_async(
+            let jid = spattershot.native.ocr_start_async(
                 app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
             app.active_ocr_job = jid
@@ -85,11 +85,11 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     }
 }
 
-pub fn open_document_from_image(move img: image.Image, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn open_document_from_image(move img: image.Image, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     open_captured_document(move img, false, mut app)
 }
 
-pub fn open_document_from_path(path: str, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs } {
+pub fn open_document_from_path(path: str, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs } {
     match try std.sys.Fs.read(path) {
         .Ok(bytes) => {
             if load_image_from_bytes(bytes.view_of()) is .Some(img) {
@@ -108,7 +108,7 @@ pub fn open_document_from_path(path: str, mut app: AppState) needs { ui.WindowHo
     }
 }
 
-pub fn apply_settings_change(re_filter_ocr: bool, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+pub fn apply_settings_change(re_filter_ocr: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     app.ui_state.settings = app.ui_state.settings.sanitized()
     if !save_persisted_settings(app.ui_state.settings) {
         app.ui_state.show_toast("Failed to save settings", std.perf.now_ns())
@@ -295,7 +295,7 @@ pub fn mutate_selected_text_style(
     sel: spattershot.core.Selection,
     new_font_setting: Option<u32>,
     toggle_bg: bool,
-) -> bool needs { spattershot.macos.Sys } {
+) -> bool needs { spattershot.native.Sys } {
     match sel {
         .Manual { idx } => {
             if idx >= doc.annotations.len() { return false }
@@ -307,7 +307,7 @@ pub fn mutate_selected_text_style(
                         .None => font_size
                     }
                     let nb = if toggle_bg { !with_bg } else { with_bg }
-                    let (mw, mh) = spattershot.macos.measure_text_px(text, nf, nb)
+                    let (mw, mh) = spattershot.native.measure_text_px(text, nf, nb)
                     doc.update_annotation(idx, .TextCallout { x, y, w: mw, h: mh, text, color, font_size: nf, with_bg: nb })
                 }
                 _ => false
@@ -317,7 +317,7 @@ pub fn mutate_selected_text_style(
     }
 }
 
-pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     if target_idx >= app.history.len() || target_idx == app.history.active_idx { return }
     let prev = std.mem.replace(mut app.doc, spattershot.core.Document.empty())
     app.doc = app.history.switch_to(move prev, target_idx)
@@ -333,7 +333,7 @@ pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.Window
     app.ui_state.show_toast("Capture ${target_idx + 1u64}/${app.history.len()}", std.perf.now_ns())
 }
 
-pub fn show_editor_window(mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn show_editor_window(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     if needs_texture_refresh(app.ui_state, app.cache) {
         app.redraw()
     } else if !app.ui_state.has_image {
@@ -343,13 +343,13 @@ pub fn show_editor_window(mut app: AppState) needs { ui.WindowHost, spattershot.
     app.ui_state.window_visible = true
 }
 
-pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     app.ui_state.hud_toast.close()
     conceal_pins(mut app.pins)
     app.scroll.close()
     let (had_timer, _) = cancel_active_timer_and_scroll(mut app.timer, mut app.scroll)
     if had_timer { app.timer.close_panel() }
-    spattershot.macos.set_cursor_hidden(false)
+    spattershot.native.set_cursor_hidden(false)
     app.ui_state.last_cursor_hidden = false
     let _ = app.sh.set_cursor(.Default)
     app.ui_state.last_cursor_pointer = false

@@ -19,11 +19,11 @@ pub struct AppState {
 }
 
 /// Renders the document again and shows it in the editor.
-pub fn AppState.redraw(mut a: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn AppState.redraw(mut a: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     refresh_texture(a.doc, mut a.cache, mut a.ui_state, mut a.sh, a.slot)
 }
 
 /// Shows the already rendered document again, for example after a zoom.
-pub fn AppState.redraw_view(mut a: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn AppState.redraw_view(mut a: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     refresh_viewport_only(a.doc, mut a.cache, mut a.ui_state, mut a.sh, a.slot)
 }

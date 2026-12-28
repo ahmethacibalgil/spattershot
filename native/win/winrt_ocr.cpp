@@ -2,7 +2,7 @@
 // Built either:
 //   1) As standalone native wrapper DLL `SpatterShotOcr.dll`
 //      (-DSPATTER_ENABLE_WINRT_OCR -DSPATTER_BUILD_OCR_DLL, linked against windowsapp.lib + ole32.lib)
-//      loaded at runtime by windows/bridge_ocr.c with safe DLL search flags.
+//      loaded at runtime by native/win/ocr.c with safe DLL search flags.
 //   2) Or statically linked (-DSPATTER_ENABLE_WINRT_OCR).
 // Zero network access — uses only installed local OS OCR language packs.
 

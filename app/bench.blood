@@ -1,7 +1,7 @@
 /// Opt-in Retina benchmark and headless Metal screenshot harness (gated by SPATTERSHOT_ENABLE_BENCH=1).
 namespace spattershot.app
 
-pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, ui.WindowHost, spattershot.macos.Sys } {
+pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, ui.WindowHost, spattershot.native.Sys } {
     let out_dir = match std.sys.Env.var("SPATTERSHOT_BENCH_OUT_DIR") {
         .Some(d) => {
             let _ = try std.sys.Fs.create_dir_mode(d, 448u32)
@@ -69,7 +69,7 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     ])
 
     let fpx = effective_font_px(24u32, w, h)
-    let (tw, th) = spattershot.macos.measure_text_px("Önemli API Anahtarı!", fpx, true)
+    let (tw, th) = spattershot.native.measure_text_px("Önemli API Anahtarı!", fpx, true)
     doc.push_annotation(.Highlight { rect: spattershot.core.PxRect.new(320u32, 620u32, 780u32, 92u32), color: spattershot.core.annotation_color(2u32), opacity: 96u8 })
     doc.push_annotation(.Arrow { x0: 1500, y0: 900, x1: 1020, y1: 310, color: spattershot.core.annotation_color(0u32), thickness: effective_stroke_px(5u32, w, h) })
     doc.push_annotation(.StepBadge { cx: 1520, cy: 920, number: 1u32, color: spattershot.core.annotation_color(0u32), radius: effective_badge_radius_px(w, h) })
@@ -150,13 +150,13 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     let ocr_img_w: u32 = 1280u32
     let ocr_img_h: u32 = 400u32
     let ocr_px: Vec<u8> = Vec.filled<u8>(ocr_img_w.to_u64() * ocr_img_h.to_u64() * 4u64, 245u8)
-    let _ = spattershot.macos.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 60, "SpatterShot OCR Benchmark Line 1", 32u32, 16u8, 18u8, 24u8, false)
-    let _ = spattershot.macos.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 140, "Privacy First 0-Network Screenshot Studio", 32u32, 16u8, 18u8, 24u8, false)
+    let _ = spattershot.native.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 60, "SpatterShot OCR Benchmark Line 1", 32u32, 16u8, 18u8, 24u8, false)
+    let _ = spattershot.native.draw_text_rgba(mut ocr_px, ocr_img_w, ocr_img_h, 60, 140, "Privacy First 0-Network Screenshot Studio", 32u32, 16u8, 18u8, 24u8, false)
     let t_ocr0 = std.perf.now_ns()
     let ocr_json = try {
-        spattershot.macos.ocr_rgba_json(ocr_px.view_of(), ocr_img_w.to_u64(), ocr_img_h.to_u64())?
+        spattershot.native.ocr_rgba_json(ocr_px.view_of(), ocr_img_w.to_u64(), ocr_img_h.to_u64())?
     } catch {
-        spattershot.macos.BridgeError { .. } => ""
+        spattershot.native.BridgeError { .. } => ""
     }
     let ocr_lines = spattershot.core.parse_ocr_lines(ocr_json)
     let ocr_text = spattershot.core.extract_ocr_plain_text(ocr_lines.view_of(), .None, ocr_img_w, ocr_img_h)

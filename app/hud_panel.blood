@@ -40,8 +40,8 @@ pub fn flip_y(y: f32, h: f32, primary_h: f32) -> f32 {
     if primary_h > 0.0 { primary_h - y - h } else { y }
 }
 
-pub fn hud_screen(sh: ui.Window) -> HudScreen needs { ui.WindowHost, spattershot.macos.Sys } {
-    let ph = spattershot.macos.primary_screen_height()
+pub fn hud_screen(sh: ui.Window) -> HudScreen needs { ui.WindowHost, spattershot.native.Sys } {
+    let ph = spattershot.native.primary_screen_height()
     match sh.display_at_pointer() {
         .Some(d) => {
             let f = d.frame_rect()
@@ -60,9 +60,9 @@ pub fn hud_screen(sh: ui.Window) -> HudScreen needs { ui.WindowHost, spattershot
 }
 
 /// The pointer in the same points as `HudScreen`; `None` where the system does not tell it (Wayland).
-pub fn hud_pointer(scale: f32) -> Option<(f32, f32)> needs { spattershot.macos.Sys } {
+pub fn hud_pointer(scale: f32) -> Option<(f32, f32)> needs { spattershot.native.Sys } {
     let k = if std.os.target() is .MacOs { 1.0 } else { scale }
-    match spattershot.macos.pointer_position() {
+    match spattershot.native.pointer_position() {
         .Some((x, y)) => .Some((x / k, y / k))
         .None => .None
     }
@@ -78,7 +78,7 @@ pub fn HudPanel.open<S, Msg: std.Clone + std.Storable>(
     move state: S,
     draw: |S, mut ui.View<Msg>| -> (),
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
-) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let p = HudPanel.prepare(title, size, at, screen, .OverlayHud { start_hidden: true }, move state)
     p.sh.set_visible(true)
     p.pump(draw, on)
@@ -94,7 +94,7 @@ pub fn HudPanel.prepare<S, Msg: std.Clone + std.Storable>(
     mode: ui.SurfaceMode,
     move state: S,
     layer: Option<ui.WaylandLayer> = .None,
-) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let (w, h) = size
     let (x, y) = at
     // Without a left margin a Wayland compositor centres the panel, also at fractional scales.
@@ -120,8 +120,8 @@ pub fn HudPanel.prepare<S, Msg: std.Clone + std.Storable>(
     }
 }
 
-fn place_window(mut sh: ui.Window, x: f32, y: f32, h: f32, scale: f32) needs { ui.WindowHost, spattershot.macos.Sys } {
-    let py = flip_y(y, h, spattershot.macos.primary_screen_height())
+fn place_window(mut sh: ui.Window, x: f32, y: f32, h: f32, scale: f32) needs { ui.WindowHost, spattershot.native.Sys } {
+    let py = flip_y(y, h, spattershot.native.primary_screen_height())
     // Windows converts with the scale of the screen the window is on now, so correct for that
     // and repeat once the window has reached its screen.
     for _ in 0..2u32 {
@@ -130,7 +130,7 @@ fn place_window(mut sh: ui.Window, x: f32, y: f32, h: f32, scale: f32) needs { u
     }
 }
 
-pub fn HudPanel.move_to<S, Msg>(mut p: HudPanel<S, Msg>, at: (f32, f32)) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn HudPanel.move_to<S, Msg>(mut p: HudPanel<S, Msg>, at: (f32, f32)) needs { ui.WindowHost, spattershot.native.Sys } {
     place_window(mut p.sh, at.0, at.1, p.height, p.scale)
 }
 

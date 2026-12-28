@@ -1,10 +1,10 @@
-#include "windows_bridge_internal.h"
+#include "internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 // Asynchronous OCR worker using a dedicated Win32 thread + SRWLOCK state.
-// OCR JSON payload is a flat array matching core/ocr_match.blood and macos/bridge_ocr.m:
+// OCR JSON payload is a flat array matching core/ocr_match.blood and native/mac/ocr.m:
 // [{"text":"...","x":0.0,"y":0.0,"w":0.0,"h":0.0,"tokens":[...]}]
 //
 // Execution order (zero network access):
@@ -161,7 +161,7 @@ static DWORD WINAPI ocr_worker_proc(LPVOID param) {
     char *json = run_ocr_sync_impl(job->rgba, job->rgba_len, job->w, job->h, job->accurate);
 
     AcquireSRWLockExclusive(&g_ocr_lock);
-    // Drop stale out-of-order completions (matching macos/bridge_ocr.m).
+    // Drop stale out-of-order completions (matching native/mac/ocr.m).
     if (job->job_id >= g_ocr_latest_job) {
         if (g_ocr_ready_json) {
             free(g_ocr_ready_json);

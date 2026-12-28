@@ -4,7 +4,7 @@
 /// Canvas pointer interaction handler (select, drag, resize, freehand, crop, pan).
 namespace spattershot.app
 
-pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut app: AppState) -> (bool, bool) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut app: AppState) -> (bool, bool) needs { ui.WindowHost, spattershot.native.Sys } {
     if !app.ui_state.has_image || app.ui_state.settings_open || app.ui_state.color_palette_open || app.ui_state.capture_menu_open || app.ui_state.frame_menu_open {
         return (false, false)
     }
@@ -168,7 +168,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
             }
             let use_custom_reticle = app.ui_state.tool != .AutoToggle && !over_interactive && !app.ui_state.settings_open && !app.ui_state.color_palette_open && !app.ui_state.text_ed.open
             if use_custom_reticle != app.ui_state.last_cursor_hidden {
-                spattershot.macos.set_cursor_hidden(use_custom_reticle)
+                spattershot.native.set_cursor_hidden(use_custom_reticle)
                 app.ui_state.last_cursor_hidden = use_custom_reticle
             }
             if !use_custom_reticle && over_interactive != app.ui_state.last_cursor_pointer {
@@ -196,7 +196,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
             app.ui_state.hover_label = ""
             app.ui_state.sync_auto_boxes(app.doc)
             if app.ui_state.last_cursor_hidden {
-                spattershot.macos.set_cursor_hidden(false)
+                spattershot.native.set_cursor_hidden(false)
                 app.ui_state.last_cursor_hidden = false
             }
             if app.ui_state.last_cursor_pointer {

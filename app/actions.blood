@@ -16,13 +16,13 @@ pub fn close_all_popovers(mut ui_state: UiState) {
     ui_state.custom_hk_recording = false
 }
 
-pub fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.macos.Sys } {
-    let ok = spattershot.macos.check_screen_permission()
+pub fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.native.Sys } {
+    let ok = spattershot.native.check_screen_permission()
     ui_state.screen_perm_ok = ok
     if !ok {
         ui_state.perm_banner_dismissed = false
         ui_state.status_msg = "Screen Recording permission required"
-        let choice = spattershot.macos.prompt_screen_permission_alert()
+        let choice = spattershot.native.prompt_screen_permission_alert()
         // choice == 2: user chose "Try Capture Anyway" to bypass stale CGPreflightScreenCaptureAccess cache.
         if choice == 2u32 {
             return true
@@ -31,7 +31,7 @@ pub fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs {
     ok
 }
 
-pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     match move msg {
         .CaptureArea => on_capture_area(mut app)
         .CaptureWindow => on_capture_window(mut app)
@@ -180,14 +180,14 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .SavePng => on_save_png(mut app)
         .OpenScreenSettings => {
             let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, true)
-            let _ = spattershot.macos.request_screen_permission()
-            spattershot.macos.open_screen_settings()
+            let _ = spattershot.native.request_screen_permission()
+            spattershot.native.open_screen_settings()
             app.ui_state.show_toast("Enable SpatterShot in System Settings, then click Restart App", std.perf.now_ns())
         }
         .CheckScreenPermission => on_check_screen_permission(mut app)
         .RestartApp => {
             let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, !app.ui_state.screen_perm_ok)
-            spattershot.macos.relaunch_self()
+            spattershot.native.relaunch_self()
         }
         .DismissPermBanner => {
             app.ui_state.perm_banner_dismissed = true
@@ -380,7 +380,7 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
     }
 }
 
-pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if app.ui_state.custom_hk_recording {
         app.ui_state.custom_hk_recording = false
         app.ui_state.custom_hk_editing = 0u32
@@ -424,8 +424,8 @@ pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost
     }
 }
 
-pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    spattershot.macos.set_cursor_hidden(false)
+pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    spattershot.native.set_cursor_hidden(false)
     app.ui_state.last_cursor_hidden = false
     let _ = app.sh.set_cursor(.Default)
     app.ui_state.last_cursor_pointer = false
@@ -436,8 +436,8 @@ pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, 
     if prev > 0 { let _ = app.sh.hide_to_app(prev) }
 }
 
-pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    spattershot.macos.set_cursor_hidden(false)
+pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    spattershot.native.set_cursor_hidden(false)
     if !app.ui_state.screen_perm_ok {
         let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, true)
     } else {

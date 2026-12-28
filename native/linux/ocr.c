@@ -1,4 +1,4 @@
-#include "linux_bridge_internal.h"
+#include "internal.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 // High-accuracy local Linux OCR engine using `tesseract` CLI (0-network, zero cloud).
-// Mirrors the battle-tested preprocessing from windows/winrt_ocr.cpp:
+// Mirrors the battle-tested preprocessing from native/win/winrt_ocr.cpp:
 //   - composites straight alpha over opaque white
 //   - detects dark-mode UIs (avg luminance < 110) and auto-inverts to dark-on-light
 //   - stretches percentile contrast [p2, p98] -> [0, 255] when beneficial
@@ -206,7 +206,7 @@ oom:
     return spatter_lnx_strdup("[]");
 }
 
-// Deduplicate lines coming from overlapping tiles (matches windows/winrt_ocr.cpp).
+// Deduplicate lines coming from overlapping tiles (matches native/win/winrt_ocr.cpp).
 static void append_dedup_line(OcrLineVec *all, OcrLine cand) {
     if (!cand.text || cand.text[0] == '\0') {
         line_free(&cand);
@@ -503,7 +503,7 @@ static void parse_tesseract_tsv(
                     double full_hh = hh_p * sy_to_tile;
 
                     double wx = full_x * inv_full_w;
-                    // Apple Vision bottom-left origin matching macos/bridge_ocr.m & windows/winrt_ocr.cpp
+                    // Apple Vision bottom-left origin matching native/mac/ocr.m & native/win/winrt_ocr.cpp
                     double wy = 1.0 - ((full_y + full_hh) * inv_full_h);
                     double ww = full_ww * inv_full_w;
                     double wh = full_hh * inv_full_h;

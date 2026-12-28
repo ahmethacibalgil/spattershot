@@ -1,4 +1,4 @@
-#include "linux_bridge_internal.h"
+#include "internal.h"
 #include <gtk/gtk.h>
 
 // ---- GTK3 runtime initialization (safe in headless / Xvfb / Wayland / X11) ----

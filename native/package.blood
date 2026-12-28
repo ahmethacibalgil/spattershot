@@ -1,10 +1,8 @@
-/// Thin macOS native bridge: Apple Vision local OCR (sync + async), ImageIO fast decode,
-/// CoreText UTF-8/Turkish callout renderer,
-/// Screen Recording permission check, NSStatusItem tray,
-/// and NSPasteboard PNG (with optional TransientType clipboard-manager exclusion).
-/// Zero network frameworks linked.
+/// The parts that only the system can do: text recognition, screen capture, the area picker, tray,
+/// clipboard, file dialogs, and permissions. The same C functions (`bridge.h`) exist for macOS
+/// (`mac/`), Windows (`win/`), and Linux (`linux/`). No network libraries are linked.
 Package {
-    name: "spattershot.macos"
+    name: "spattershot.native"
     version: "1.0.1"
     src: "."
     caps: []
@@ -74,11 +72,11 @@ Package {
         ]
         macos: Link {
             c_sources: [
-                "bridge_ocr.m",
-                "bridge_image.m",
-                "bridge_tray.m",
-                "bridge_shared.m",
-                "bridge_capture.m",
+                "mac/ocr.m",
+                "mac/image.m",
+                "mac/tray.m",
+                "mac/shared.m",
+                "mac/capture.m",
             ]
             include_dirs: ["."]
             c_flags: ["-std=c23", "-fobjc-arc"]
@@ -86,10 +84,10 @@ Package {
         }
         windows: Link {
             c_sources: [
-                "win_bridge_ocr.c",
-                "win_bridge_image.c",
-                "win_bridge_tray.c",
-                "win_bridge_capture.c",
+                "win/ocr.c",
+                "win/image.c",
+                "win/tray.c",
+                "win/capture.c",
             ]
             include_dirs: ["."]
             c_flags: ["-std=c17", "-DUNICODE", "-D_UNICODE", "-DWIN32_LEAN_AND_MEAN"]
@@ -109,11 +107,11 @@ Package {
         }
         linux: Link {
             c_sources: [
-                "linux_bridge_ocr.c",
-                "linux_bridge_image.c",
-                "linux_bridge_tray.c",
-                "linux_bridge_gtk.c",
-                "linux_bridge_capture.c",
+                "linux/ocr.c",
+                "linux/image.c",
+                "linux/tray.c",
+                "linux/gtk.c",
+                "linux/capture.c",
             ]
             include_dirs: ["."]
             c_flags: [

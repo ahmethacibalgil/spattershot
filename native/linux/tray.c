@@ -1,4 +1,4 @@
-#include "linux_bridge_internal.h"
+#include "internal.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>

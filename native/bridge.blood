@@ -1,8 +1,5 @@
-/// Safe Blood wrapper over `windows_bridge (Win32/WIC/DirectWrite/OCR)` (Apple Vision sync/async OCR, ImageIO fast decode,
-/// CoreText UTF-8/Turkish text rendering,
-/// Screen Recording permission check, NSStatusItem tray,
-/// and NSPasteboard PNG with optional TransientType privacy flags).
-namespace spattershot.windows
+/// Safe Blood wrapper over the C functions in `bridge.h`; one surface for macOS, Windows, and Linux.
+namespace spattershot.native
 
 pub const TRAY_NONE: i32 = 0
 pub const TRAY_CAPTURE_AREA: i32 = 1
@@ -127,12 +124,12 @@ priv fn str_to_u8_vec(s: str) -> Vec<u8> {
 
 pub fn ocr_rgba_json(rgba: [u8], w: u64, h: u64) -> str needs { Sys } fails { BridgeError } {
     let .Some(cptr) = Sys.ocr_rgba(rgba, w, h) else {
-        fail BridgeError { message: "Windows OCR returned null" }
+        fail BridgeError { message: "Text recognition returned nothing" }
     }
     let text = try { cptr.to_str()? } catch {
         std.Malformed { .. } => {
             Sys.ocr_free(cptr)
-            fail BridgeError { message: "Windows OCR returned invalid UTF-8" }
+            fail BridgeError { message: "Text recognition returned invalid UTF-8" }
         }
     }
     Sys.ocr_free(cptr)

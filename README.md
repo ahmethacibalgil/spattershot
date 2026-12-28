@@ -124,10 +124,10 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 | Layer | Language | Share | Responsibility |
 |---|---|---:|---|
-| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~58%** (~16.0k LOC) | GPU editor UI, image scaling, JPEG/PNG export, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
-| `macos/bridge_*.m` | Objective-C (ARC) | **~12%** (~3.4k LOC) | Apple Vision OCR, ImageIO decode, CoreText, NSStatusItem tray, area picker, TCC Screen Recording |
-| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~17%** (~4.7k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, area picker, PerMonitorV2 DPI |
-| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~13%** (~3.6k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, tray |
+| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~70%** (~17.4k LOC) | GPU editor UI, quick menu, pins, countdown, scrolling controls, desktop messages, image scaling, JPEG/PNG export, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
+| `native/mac/` | Objective-C (ARC) | **~7%** (~1.8k LOC) | Apple Vision OCR, ImageIO decode, CoreText, NSStatusItem tray, area picker, TCC Screen Recording |
+| `native/win/` | C17 + C++/WinRT | **~12%** (~3.0k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, area picker, PerMonitorV2 DPI |
+| `native/linux/` | C17 + GTK3/Cairo/Pango/DBus | **~11%** (~2.7k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, tray |
 
 ### Platform Status
 

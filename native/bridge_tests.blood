@@ -1,5 +1,5 @@
 /// Smoke and correctness tests for Apple Vision sync/async OCR and the native bridges.
-namespace spattershot.macos
+namespace spattershot.native
 
 test "Vision OCR runs locally on a solid RGBA image without crashing and returns valid JSON array" {
     let w: u64 = 160
@@ -12,8 +12,8 @@ test "Vision OCR runs locally on a solid RGBA image without crashing and returns
         px.push(240u8)
         px.push(255u8)
     }
-    provide { spattershot.macos.Sys } {
-        let json = spattershot.macos.ocr_rgba_json(px.view_of(), w, h)?
+    provide { spattershot.native.Sys } {
+        let json = spattershot.native.ocr_rgba_json(px.view_of(), w, h)?
         assert json.starts_with("[")
         assert json.ends_with("]")
     }
@@ -23,31 +23,31 @@ test "async OCR lifecycle starts, completes, cancels stale job, and destroys cle
     let w: u64 = 120
     let h: u64 = 48
     let px: Vec<u8> = Vec.filled<u8>(w * h * 4, 240u8)
-    provide { spattershot.macos.Sys } {
-        let fd = spattershot.macos.ocr_init_fd()
+    provide { spattershot.native.Sys } {
+        let fd = spattershot.native.ocr_init_fd()
         if !(std.os.target() is .Windows) {
             assert fd >= 0
         }
-        let j1 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
-        let j2 = spattershot.macos.ocr_start_async(px.view_of(), w, h, false)
+        let j1 = spattershot.native.ocr_start_async(px.view_of(), w, h, false)
+        let j2 = spattershot.native.ocr_start_async(px.view_of(), w, h, false)
         assert j1 > 0u64 && j2 > j1
         let got_job: u64 = 0u64
         let deadline = std.perf.now_ns() + 8_000_000_000u64
         while std.perf.now_ns() < deadline {
-            let ready = spattershot.macos.ocr_poll_result_job()
+            let ready = spattershot.native.ocr_poll_result_job()
             if ready == j2 {
                 got_job = ready
                 break
             }
         }
         assert got_job == j2
-        let .Some(json) = spattershot.macos.ocr_take_result() else {
+        let .Some(json) = spattershot.native.ocr_take_result() else {
             assert false
             return
         }
         assert json.starts_with("[") && json.ends_with("]")
-        assert spattershot.macos.ocr_take_result() == .None
-        spattershot.macos.ocr_destroy()
+        assert spattershot.native.ocr_take_result() == .None
+        spattershot.native.ocr_destroy()
     }
 }
 
@@ -55,12 +55,12 @@ test "CoreText measures and renders UTF-8 Turkish text callout without crashing"
     let w: u32 = 320u32
     let h: u32 = 120u32
     let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 240u8)
-    provide { spattershot.macos.Sys } {
-        let (tw, th) = spattershot.macos.measure_text_px("Önemli şifre çözümü", 28u32, true)
+    provide { spattershot.native.Sys } {
+        let (tw, th) = spattershot.native.measure_text_px("Önemli şifre çözümü", 28u32, true)
         assert tw > 120u32 && th > 28u32
         let ok = {
             let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
-            spattershot.macos.draw_text_rgba(mut slice, w, h, 16, 20, "Önemli şifre", 28u32, 239u8, 68u8, 68u8, true)
+            spattershot.native.draw_text_rgba(mut slice, w, h, 16, 20, "Önemli şifre", 28u32, 239u8, 68u8, 68u8, true)
         }
         assert ok
         // Verify dark pill rendered over the 240 background
@@ -68,59 +68,59 @@ test "CoreText measures and renders UTF-8 Turkish text callout without crashing"
         assert buf.get(mid_off) < 200u8
 
         // Idempotent cursor hide/unhide must never crash or drift
-        spattershot.macos.set_cursor_hidden(true)
-        spattershot.macos.set_cursor_hidden(true)
-        spattershot.macos.set_cursor_hidden(false)
-        spattershot.macos.set_cursor_hidden(false)
+        spattershot.native.set_cursor_hidden(true)
+        spattershot.native.set_cursor_hidden(true)
+        spattershot.native.set_cursor_hidden(false)
+        spattershot.native.set_cursor_hidden(false)
     }
 }
 
 test "CapturedRect, display index, sleep, and scroll permission check" {
-    let r1 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
-    let r2 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
+    let r1 = spattershot.native.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
+    let r2 = spattershot.native.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
     assert r1 == r2
 
-    provide { spattershot.macos.Sys } {
-        let disp = spattershot.macos.display_index_at_cursor()
+    provide { spattershot.native.Sys } {
+        let disp = spattershot.native.display_index_at_cursor()
         assert disp >= 1u32
-        spattershot.macos.sleep_ms(5u32)
-        let _can_scroll = spattershot.macos.can_post_scroll()
+        spattershot.native.sleep_ms(5u32)
+        let _can_scroll = spattershot.native.can_post_scroll()
     }
 }
 
 test "clipboard_write_text_privacy handles UTF-8 text and transient flag" {
-    provide { spattershot.macos.Sys } {
-        assert !spattershot.macos.clipboard_write_text_privacy("", true)
-        let ok_norm = spattershot.macos.clipboard_write_text_privacy("SpatterShot OCR: şifre123", false)
+    provide { spattershot.native.Sys } {
+        assert !spattershot.native.clipboard_write_text_privacy("", true)
+        let ok_norm = spattershot.native.clipboard_write_text_privacy("SpatterShot OCR: şifre123", false)
         assert ok_norm
-        let ok_priv = spattershot.macos.clipboard_write_text_privacy("Transient secret token", true)
+        let ok_priv = spattershot.native.clipboard_write_text_privacy("Transient secret token", true)
         assert ok_priv
     }
 }
 
 test "closing the area picker releases it only once" {
-    provide { spattershot.macos.Sys } { assert spattershot.macos.picker_smoke_test() }
+    provide { spattershot.native.Sys } { assert spattershot.native.picker_smoke_test() }
 }
 
 test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
     let w: u32 = 80u32
     let h: u32 = 40u32
     let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 180u8)
-    provide { spattershot.macos.Sys } {
-        let (pw, ph) = spattershot.macos.measure_text_px("Test TR", 20u32, false)
-        let (bw, bh) = spattershot.macos.measure_text_px("Test TR", 20u32, true)
+    provide { spattershot.native.Sys } {
+        let (pw, ph) = spattershot.native.measure_text_px("Test TR", 20u32, false)
+        let (bw, bh) = spattershot.native.measure_text_px("Test TR", 20u32, true)
         assert bw > pw && bh > ph
 
         let ok_empty = {
             let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
-            spattershot.macos.draw_text_rgba(mut slice, w, h, 0, 0, "", 20u32, 255u8, 255u8, 255u8, true)
+            spattershot.native.draw_text_rgba(mut slice, w, h, 0, 0, "", 20u32, 255u8, 255u8, 255u8, true)
         }
         assert ok_empty
 
         // Out-of-bounds negative origin and overflowing right/bottom must clip cleanly without crash
         let ok_clip = {
             let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
-            spattershot.macos.draw_text_rgba(mut slice, w, h, -12, -8, "ÖÜŞİĞÇ uzun metin", 24u32, 239u8, 68u8, 68u8, true)
+            spattershot.native.draw_text_rgba(mut slice, w, h, -12, -8, "ÖÜŞİĞÇ uzun metin", 24u32, 239u8, 68u8, 68u8, true)
         }
         assert ok_clip
     }

@@ -184,8 +184,8 @@ priv fn secure_capture_temp_path() -> Option<str> needs { std.sys.Fs, std.sys.En
 }
 
 /// Fast native ImageIO decode with pure-Blood `pkg/image` fallback.
-pub fn load_image_from_bytes(bytes: [u8]) -> Option<image.Image> needs { spattershot.macos.Sys } {
-    if spattershot.macos.decode_image_rgba(bytes) is .Some(dec) {
+pub fn load_image_from_bytes(bytes: [u8]) -> Option<image.Image> needs { spattershot.native.Sys } {
+    if spattershot.native.decode_image_rgba(bytes) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
     match try image.decode(bytes, image.Caps.default()) {
@@ -197,7 +197,7 @@ pub fn load_image_from_bytes(bytes: [u8]) -> Option<image.Image> needs { spatter
 priv fn exec_screencapture_to_temp(
     mut argv: Vec<str>,
     tmp_path: str,
-) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, spattershot.macos.Sys } {
+) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, spattershot.native.Sys } {
     argv.push(tmp_path.clone())
     let cmd = std.sys.argv_command(argv)
     let ran_ok = try {
@@ -220,7 +220,7 @@ priv fn exec_screencapture_to_temp(
 }
 
 /// Runs native screen capture (Win32/BitBlt on Windows; Wayland portal/grim/slurp or X11 GTK on Linux; screencapture CLI on macOS).
-pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     if !(std.os.target() is .MacOs) {
         if window_mode && std.os.target() is .Linux && pick_wayland_window() is .Some(choice) {
             return match choice {
@@ -229,12 +229,12 @@ pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.s
             }
         }
         let picked = if window_mode {
-            spattershot.macos.select_window_rect()
+            spattershot.native.select_window_rect()
         } else {
-            spattershot.macos.select_screen_rect()
+            spattershot.native.select_screen_rect()
         }
         if picked is .Some(cr) {
-            if spattershot.macos.capture_rect_rgba(cr.x, cr.y, cr.w, cr.h) is .Some(dec) {
+            if spattershot.native.capture_rect_rgba(cr.x, cr.y, cr.w, cr.h) is .Some(dec) {
                 return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
             }
         }
@@ -250,9 +250,9 @@ pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.s
 }
 
 /// Captures an exact screen-space rectangle (native bridge on Windows/Linux; macOS screencapture `-R` on macOS).
-pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     if r.w == 0u32 || r.h == 0u32 { return .None }
-    if spattershot.macos.capture_rect_rgba(r.x, r.y, r.w, r.h) is .Some(dec) {
+    if spattershot.native.capture_rect_rgba(r.x, r.y, r.w, r.h) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
     if !(std.os.target() is .MacOs) { return .None }
@@ -267,8 +267,8 @@ pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Im
 }
 
 /// Captures a full display (native bridge on Windows/Linux; macOS screencapture `-D/-m` on macOS).
-pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
-    if spattershot.macos.capture_fullscreen_rgba(display_idx) is .Some(dec) {
+pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if spattershot.native.capture_fullscreen_rgba(display_idx) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
     if !(std.os.target() is .MacOs) { return .None }
@@ -285,7 +285,7 @@ pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> nee
 pub fn maybe_downscale_1x(
     move img: image.Image,
     export_1x: bool,
-) -> image.Image needs { spattershot.macos.Sys } {
+) -> image.Image needs { spattershot.native.Sys } {
     if !export_1x || img.w < 400u32 || img.h < 200u32 {
         return move img
     }
@@ -298,7 +298,7 @@ pub fn export_clean_png_native(
     doc: spattershot.core.Document,
     cache: RenderCache,
     export_1x: bool,
-) -> Option<Vec<u8>> needs { spattershot.macos.Sys } {
+) -> Option<Vec<u8>> needs { spattershot.native.Sys } {
     let cache_fresh = cache.has_pixels && cache.gen == doc.render_gen && cache.skipped_sel is .None
     let base_ref = if cache_fresh {
         image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: spattershot.core.clone_pixels(cache.rendered.pixels.view_of()) }
@@ -317,7 +317,7 @@ pub fn export_configured_file_bytes(
     doc: spattershot.core.Document,
     cache: RenderCache,
     settings: spattershot.core.AppSettings,
-) -> Option<(Vec<u8>, str)> needs { spattershot.macos.Sys } {
+) -> Option<(Vec<u8>, str)> needs { spattershot.native.Sys } {
     let cache_fresh = cache.has_pixels && cache.gen == doc.render_gen && cache.skipped_sel is .None
     let base_ref = if cache_fresh {
         image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: spattershot.core.clone_pixels(cache.rendered.pixels.view_of()) }
@@ -373,9 +373,9 @@ pub fn save_clean_export_to_dir(
     doc: spattershot.core.Document,
     cache: RenderCache,
     settings: spattershot.core.AppSettings,
-) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let .Some(home) = user_home_dir() else { return .None }
-    let ts = spattershot.macos.format_local_timestamp()
+    let ts = spattershot.native.format_local_timestamp()
     let sub = settings.save_dir.subpath()
     let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else {
         return .None
@@ -750,7 +750,7 @@ pub fn register_custom_hotkey(
     register_global(mut sh, hotkey_id, code, mods)
 }
 
-/// Linux has no hotkey support in Blood yet; `linux_bridge_tray.c` grabs these fixed X11 keys.
+/// Linux has no hotkey support in Blood yet; `native/linux/tray.c` grabs these fixed X11 keys.
 priv fn linux_hotkey_label(slot: u32) -> str {
     match slot {
         HOTKEY_CAPTURE_AREA => "Ctrl+Shift+4 or PrintScreen"
@@ -999,7 +999,7 @@ pub fn save_resume_session(
 
 /// Loads any pending one-shot resume session and immediately deletes its files from disk
 /// so unredacted screenshot pixels never remain on disk after restore.
-pub fn consume_resume_session() -> Option<(SessionSnapshot, Option<image.Image>)> needs { std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+pub fn consume_resume_session() -> Option<(SessionSnapshot, Option<image.Image>)> needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let .Some((meta_path, img_path)) = session_dir_paths() else { return .None }
     let raw_opt: Option<str> = try std.sys.Fs.read_text(meta_path)
     let .Some(raw) = raw_opt else { return .None }

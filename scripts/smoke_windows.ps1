@@ -13,10 +13,10 @@ $Exe = @("app\app.exe", "app\SpatterShot.exe", "app\target\release\app.exe", "ta
     ForEach-Object { Join-Path $Root $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Exe) { throw "No built executable found; run build_windows.ps1 first." }
 
-$Sources = @(Get-ChildItem (Join-Path $Root "windows\bridge_*.c") | ForEach-Object { $_.FullName })
+$Sources = @(Get-ChildItem (Join-Path $Root "native\win\*.c") | ForEach-Object { $_.FullName })
 $Libs = "user32", "gdi32", "shell32", "ole32", "oleaut32", "uuid", "windowscodecs", "dwmapi", "advapi32", "comdlg32", "shcore", "shlwapi", "msimg32" | ForEach-Object { "-l$_" }
 $Bin = Join-Path $Out "smoke_windows.exe"
-& clang -std=c17 -O1 -w -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -I (Join-Path $Root "windows") (Join-Path $PSScriptRoot "smoke_windows.c") @Sources -o $Bin @Libs
+& clang -std=c17 -O1 -w -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -I (Join-Path $Root "native\win") (Join-Path $PSScriptRoot "smoke_windows.c") @Sources -o $Bin @Libs
 if ($LASTEXITCODE -ne 0) { throw "Could not build the smoke test" }
 
 Push-Location $Out

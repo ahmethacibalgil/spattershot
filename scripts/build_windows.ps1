@@ -125,17 +125,17 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
             }
             Write-Warning "Neither clang nor MSVC (cl.exe) was found. Native C bridge check and SpatterShotOcr.dll build will be skipped."
         } else {
-            Write-Host "==> Checking Windows native bridge sources (windows/bridge_*.c)" -ForegroundColor Cyan
+            Write-Host "==> Checking Windows native bridge sources (native/win/*.c)" -ForegroundColor Cyan
             New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-            $Sources = Get-ChildItem -Path (Join-Path $RepoRoot "windows\bridge_*.c")
+            $Sources = Get-ChildItem -Path (Join-Path $RepoRoot "native\win\*.c")
             foreach ($Src in $Sources) {
                 $Obj = Join-Path $OutDir ($Src.BaseName + ".obj")
                 if ($ClangCmd) {
                     Write-Host "    clang -c $($Src.Name)"
-                    & clang -c -std=c17 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -I (Join-Path $RepoRoot "windows") $Src.FullName -o $Obj
+                    & clang -c -std=c17 -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -I (Join-Path $RepoRoot "native\win") $Src.FullName -o $Obj
                 } else {
                     Write-Host "    cl /c $($Src.Name)"
-                    & cl /nologo /c /std:c17 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /I (Join-Path $RepoRoot "windows") $Src.FullName "/Fo:$Obj"
+                    & cl /nologo /c /std:c17 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /I (Join-Path $RepoRoot "native\win") $Src.FullName "/Fo:$Obj"
                 }
                 if ($LASTEXITCODE -ne 0) {
                     throw "Failed to compile $($Src.Name) (exit code $LASTEXITCODE)"
@@ -144,18 +144,18 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
 
             if ($UseWinRtOcr) {
                 Write-Host "==> Building standalone WinRT OCR wrapper (SpatterShotOcr.dll)" -ForegroundColor Cyan
-                $WinRtSrc = Join-Path $RepoRoot "windows\winrt_ocr.cpp"
+                $WinRtSrc = Join-Path $RepoRoot "native\win\winrt_ocr.cpp"
                 $WinRtObj = Join-Path $OutDir "winrt_ocr.obj"
                 if ($MsvcCmd) {
                     Write-Host "    cl /LD winrt_ocr.cpp -> SpatterShotOcr.dll (C++/WinRT, static /MT CRT)"
-                    & cl /nologo /LD /std:c++20 /EHsc /O2 /MT /DSPATTER_ENABLE_WINRT_OCR /DSPATTER_BUILD_OCR_DLL /DUNICODE /D_UNICODE /I (Join-Path $RepoRoot "windows") $WinRtSrc "/Fo:$WinRtObj" "/Fe:$OcrDllOut" /link "/IMPLIB:$(Join-Path $OutDir 'SpatterShotOcr.lib')" windowsapp.lib ole32.lib
+                    & cl /nologo /LD /std:c++20 /EHsc /O2 /MT /DSPATTER_ENABLE_WINRT_OCR /DSPATTER_BUILD_OCR_DLL /DUNICODE /D_UNICODE /I (Join-Path $RepoRoot "native\win") $WinRtSrc "/Fo:$WinRtObj" "/Fe:$OcrDllOut" /link "/IMPLIB:$(Join-Path $OutDir 'SpatterShotOcr.lib')" windowsapp.lib ole32.lib
                     if ($LASTEXITCODE -ne 0) {
                         throw "Failed to build SpatterShotOcr.dll with MSVC (exit code $LASTEXITCODE)"
                     }
                     $BuiltOcrDll = Test-Path $OcrDllOut
                 } elseif ($ClangxxCmd) {
                     Write-Host "    clang++ -shared winrt_ocr.cpp -> SpatterShotOcr.dll (C++/WinRT)"
-                    & clang++ -std=c++20 -O2 -shared -DSPATTER_ENABLE_WINRT_OCR -DSPATTER_BUILD_OCR_DLL -DUNICODE -D_UNICODE -I (Join-Path $RepoRoot "windows") $WinRtSrc -o $OcrDllOut -lwindowsapp -lole32
+                    & clang++ -std=c++20 -O2 -shared -DSPATTER_ENABLE_WINRT_OCR -DSPATTER_BUILD_OCR_DLL -DUNICODE -D_UNICODE -I (Join-Path $RepoRoot "native\win") $WinRtSrc -o $OcrDllOut -lwindowsapp -lole32
                     if ($LASTEXITCODE -ne 0) {
                         throw "Failed to build SpatterShotOcr.dll with clang++ (exit code $LASTEXITCODE)"
                     }
@@ -196,12 +196,12 @@ or set `$env:BLOOD_BIN to the full path of blood.exe.
     }
 
     if (-not $TestOnly) {
-        Write-Host "==> Checking windows package manifest" -ForegroundColor Cyan
-        Push-Location (Join-Path $RepoRoot "windows")
+        Write-Host "==> Checking native package manifest" -ForegroundColor Cyan
+        Push-Location (Join-Path $RepoRoot "native")
         try {
             & $BloodBin check
             if ($LASTEXITCODE -ne 0) {
-                throw "windows package check failed (exit code $LASTEXITCODE)"
+                throw "native package check failed (exit code $LASTEXITCODE)"
             }
         } finally {
             Pop-Location

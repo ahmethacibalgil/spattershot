@@ -5,7 +5,7 @@
 #import <os/lock.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include "macos_bridge.h"
+#include "../bridge.h"
 
 extern os_unfair_lock g_buf_lock;
 

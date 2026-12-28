@@ -15,12 +15,11 @@
 #define SPATTER_TRAY_TIMER_3S_FULLSCREEN      11u
 #define SPATTER_TRAY_SCROLL_CAPTURE           12u
 
-// Overlay event pipe ABI (EV_OVERLAY_WAKE = 42)
 
 
 
 
-// Synchronous + asynchronous local Apple Vision OCR
+// Synchronous + asynchronous local text recognition
 const char *spatter_ocr_rgba(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h);
 void spatter_ocr_free(const char *ptr);
 int32_t spatter_ocr_init_fd(void);
@@ -29,14 +28,14 @@ uint64_t spatter_ocr_poll_result_job(void);
 const char *spatter_ocr_take_result(void);
 void spatter_ocr_destroy(void);
 
-// Fast native ImageIO decode (PNG/JPEG/TIFF/HEIC/WebP -> straight RGBA8 sRGB).
+// Fast native image decode (PNG, JPEG and whatever else the system reads -> straight RGBA8 sRGB).
 uint64_t spatter_decode_begin(const uint8_t *data_ptr, uint64_t data_len);
 uint64_t spatter_decode_w(void);
 uint64_t spatter_decode_h(void);
 uint64_t spatter_decode_copy(uint8_t *out_ptr, uint64_t out_len);
 void spatter_decode_free(void);
 
-// Native CoreText SF Pro UTF-8/Turkish text measurement & anti-aliased RGBA8 compositing.
+// Native UTF-8/Turkish text measurement & anti-aliased RGBA8 compositing.
 // `spatter_measure_text_px` returns packed `(w << 32) | h`.
 uint64_t spatter_measure_text_px(const uint8_t *text_ptr, uint64_t text_len, uint32_t font_px, uint32_t with_bg);
 uint64_t spatter_draw_text_rgba(
@@ -55,7 +54,7 @@ uint64_t spatter_draw_text_rgba(
     uint32_t with_bg
 );
 
-// macOS Screen Recording permission preflight & System Settings deep-link (local only).
+// Screen capture permission: a real check on macOS, always granted elsewhere.
 uint32_t spatter_check_screen_permission(void);
 // Calls CGRequestScreenCaptureAccess() so macOS TCC records this exact binary; returns 1 if granted.
 uint32_t spatter_request_screen_permission(void);
@@ -65,12 +64,12 @@ uint32_t spatter_prompt_screen_permission_alert(void);
 void spatter_relaunch_self(void);
 // Non-activating click-through floating HUD toast pill (visible even when editor window is hidden).
 
-// NSStatusItem menu bar
+// Menu bar (macOS) or system tray icon
 int32_t spatter_tray_init(void);
 int32_t spatter_tray_poll_fd(void);
 void spatter_tray_destroy(void);
 
-// NSPasteboard PNG Read/Write (optional TransientType / ConcealedType privacy flags)
+// Clipboard image read/write; the flag keeps it out of clipboard histories
 uint64_t spatter_clipboard_write_png(const uint8_t *png_ptr, uint64_t png_len);
 uint64_t spatter_clipboard_write_png_ex(const uint8_t *png_ptr, uint64_t png_len, uint32_t transient);
 uint64_t spatter_clipboard_read_png_len(void);
@@ -81,25 +80,24 @@ void spatter_clipboard_free(void);
 uint32_t spatter_single_instance_acquire(void);
 void spatter_single_instance_release(void);
 
-// Finder "Open With" / Dock drop AppleEvent handler (delivers UTF-8 file paths into a local queue).
+// Files the system asks the app to open, as a queue of UTF-8 paths.
 void spatter_install_open_file_handler(void);
 uint64_t spatter_poll_opened_file_len(void);
 uint64_t spatter_poll_opened_file_copy(uint8_t *out_ptr, uint64_t out_len);
 void spatter_poll_opened_file_free(void);
 
-// Native NSOpenPanel image picker (PNG/JPEG/TIFF/WebP/HEIC).
+// Native file dialog for images.
 uint64_t spatter_pick_image_file_len(void);
 uint64_t spatter_pick_image_file_copy(uint8_t *out_ptr, uint64_t out_len);
 void spatter_pick_image_file_free(void);
 
-// macOS 13+ Launch at Login via SMAppService (local only).
+// Start at login.
 uint32_t spatter_get_launch_at_login(void);
 uint32_t spatter_set_launch_at_login(uint32_t enabled);
 
 // Reference-count-safe system cursor visibility toggle for custom canvas reticles.
 void spatter_set_cursor_hidden(uint32_t hidden);
 
-// Overlay event pipe ABI (EV_OVERLAY_WAKE = 42)
 
 
 // F2: Interactive Region Picker, Display Index, Sleep, and Countdown Timer HUD
@@ -122,7 +120,7 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
 
 // F4: Pinned / Floating Screenshot Manager (up to 8 concurrent pins)
 
-// F5: NSPasteboard UTF-8 Text Write (with optional TransientType / ConcealedType privacy flags)
+// Clipboard text write; the flag keeps it out of clipboard histories
 uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t transient);
 
 // Wall-clock local timestamp formatted as `YYYY-MM-DD_HH-MM-SS` (UTF-8, returns bytes written).

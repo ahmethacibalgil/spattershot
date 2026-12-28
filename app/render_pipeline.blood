@@ -11,7 +11,7 @@ pub const MAX_HISTORY_BYTES: u64 = 220_000_000u64
 pub fn render_doc_native(
     doc: spattershot.core.Document,
     skip_sel: Option<spattershot.core.Selection>,
-) -> image.Image needs { spattershot.macos.Sys } {
+) -> image.Image needs { spattershot.native.Sys } {
     let w = doc.base.w
     let h = doc.base.h
     let px = spattershot.core.clone_pixels(doc.base.pixels.view_of())
@@ -59,7 +59,7 @@ pub fn render_doc_native(
             .TextCallout { x, y, text, color, font_size, with_bg, .. } => {
                 let n = px.len()
                 let slice: [u8] = px.slice_mut(0u64, n)
-                let _ = spattershot.macos.draw_text_rgba(
+                let _ = spattershot.native.draw_text_rgba(
                     mut slice,
                     w,
                     h,
@@ -104,7 +104,7 @@ pub fn render_doc_native(
 }
 
 /// Renders a crisp Retina-sized thumbnail (`<= 592x312` px) for the Quick Access overlay card.
-pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> image.Image needs { spattershot.macos.Sys } {
+pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> image.Image needs { spattershot.native.Sys } {
     let rendered = render_doc_native(doc, .None)
     let max_w: u32 = 592u32
     let max_h: u32 = 312u32
@@ -164,7 +164,7 @@ pub fn upload_display_texture(
     mut sh: ui.Window,
     slot: ui.ExternalSlot,
     force: bool,
-) -> (u32, u32, u32, u32, u32, u32) needs { ui.WindowHost, spattershot.macos.Sys } {
+) -> (u32, u32, u32, u32, u32, u32) needs { ui.WindowHost, spattershot.native.Sys } {
     if !cache.has_pixels {
         return (0u32, 0u32, 0u32, 0u32, 0u32, 0u32)
     }
@@ -218,7 +218,7 @@ pub fn refresh_texture_with_skip(
     mut ui_state: UiState,
     mut sh: ui.Window,
     slot: ui.ExternalSlot,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
+) needs { ui.WindowHost, spattershot.native.Sys } {
     if !ui_state.has_image { return }
 
     let is_last_spotlight = if !doc.annotations.is_empty() {
@@ -244,7 +244,7 @@ pub fn refresh_texture_with_skip(
             .TextCallout { x, y, text, color, font_size, with_bg, .. } => {
                 let n = mut_px.len()
                 let slice: [u8] = mut_px.slice_mut(0u64, n)
-                let _ = spattershot.macos.draw_text_rgba(
+                let _ = spattershot.native.draw_text_rgba(
                     mut slice,
                     cache.rendered.w,
                     cache.rendered.h,
@@ -301,7 +301,7 @@ pub fn refresh_texture(
     mut ui_state: UiState,
     mut sh: ui.Window,
     slot: ui.ExternalSlot,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
+) needs { ui.WindowHost, spattershot.native.Sys } {
     refresh_texture_with_skip(doc, .None, mut cache, mut ui_state, mut sh, slot)
 }
 
@@ -312,7 +312,7 @@ pub fn refresh_viewport_only(
     mut ui_state: UiState,
     mut sh: ui.Window,
     slot: ui.ExternalSlot,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
+) needs { ui.WindowHost, spattershot.native.Sys } {
     if !ui_state.has_image || !cache.has_pixels { return }
     ui_state.sync_from_doc(doc, cache.rendered.w, cache.rendered.h)
     let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(cache, mut ui_state, mut sh, slot, false)

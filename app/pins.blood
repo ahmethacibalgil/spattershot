@@ -173,7 +173,7 @@ pub fn close_all_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost } {
 
 /// Linux has no way to keep a window out of captures, so shielded pins leave the screen before one.
 /// `tick_pins` brings them back.
-pub fn conceal_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn conceal_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost, spattershot.native.Sys } {
     if !(std.os.target() is .Linux) { return }
     let hid = false
     for i in 0..pins.len() {
@@ -183,10 +183,10 @@ pub fn conceal_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost, spattershot.
         }
     }
     // Time for the window manager or compositor to repaint.
-    if hid { spattershot.macos.sleep_ms(60u32) }
+    if hid { spattershot.native.sleep_ms(60u32) }
 }
 
-fn PinEntry.set_visible(mut e: PinEntry, visible: bool) needs { ui.WindowHost, spattershot.macos.Sys } {
+fn PinEntry.set_visible(mut e: PinEntry, visible: bool) needs { ui.WindowHost, spattershot.native.Sys } {
     if e.visible == visible { return }
     let held = std.mem.replace(mut e.panel, Option<HudPanel<PinState, PinMsg>>.None)
     match move held {
@@ -202,7 +202,7 @@ fn PinEntry.set_visible(mut e: PinEntry, visible: bool) needs { ui.WindowHost, s
     }
 }
 
-fn PinEntry.open_panel(mut e: PinEntry, sh: ui.Window, nth: u64, shield: bool) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+fn PinEntry.open_panel(mut e: PinEntry, sh: ui.Window, nth: u64, shield: bool) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let fresh = std.mem.replace(mut e.preview, Option<image.Image>.None)
     let img = match move fresh { .Some(i) => move i, .None => render_doc_native(e.doc, .None) }
     if img.w == 0u32 || img.h == 0u32 { return }
@@ -230,7 +230,7 @@ fn PinEntry.open_panel(mut e: PinEntry, sh: ui.Window, nth: u64, shield: bool) n
 }
 
 /// Follows the pointer while the button is down.
-fn PinEntry.follow(mut e: PinEntry, mut p: HudPanel<PinState, PinMsg>, sh: ui.Window) needs { ui.WindowHost, spattershot.macos.Sys } {
+fn PinEntry.follow(mut e: PinEntry, mut p: HudPanel<PinState, PinMsg>, sh: ui.Window) needs { ui.WindowHost, spattershot.native.Sys } {
     let screen = hud_screen(sh)
     match e.drag {
         .Idle => {}
@@ -260,7 +260,7 @@ fn PinEntry.follow(mut e: PinEntry, mut p: HudPanel<PinState, PinMsg>, sh: ui.Wi
 
 /// Draws the pins and returns a button the user pressed, with the index of its pin.
 /// `hidden` keeps shielded pins off the screen on Linux while a scrolling capture runs.
-pub fn tick_pins(mut pins: Vec<PinEntry>, sh: ui.Window, shield: bool, hidden: bool) -> Option<(u64, PinMsg)> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+pub fn tick_pins(mut pins: Vec<PinEntry>, sh: ui.Window, shield: bool, hidden: bool) -> Option<(u64, PinMsg)> needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let result: Option<(u64, PinMsg)> = .None
     for i in 0..pins.len() {
         let hide = hidden && shield && std.os.target() is .Linux
@@ -274,7 +274,7 @@ pub fn tick_pins(mut pins: Vec<PinEntry>, sh: ui.Window, shield: bool, hidden: b
     result
 }
 
-fn PinEntry.tick(mut e: PinEntry, sh: ui.Window, shield: bool) -> Option<PinMsg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+fn PinEntry.tick(mut e: PinEntry, sh: ui.Window, shield: bool) -> Option<PinMsg> needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let held = std.mem.replace(mut e.panel, Option<HudPanel<PinState, PinMsg>>.None)
     let .Some(held_panel) = move held else { return .None }
     let p = move held_panel

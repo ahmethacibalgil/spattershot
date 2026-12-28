@@ -306,7 +306,7 @@ test "Retina thumbnail scaling and single-slot history discard" {
     // render_qa_thumbnail scales 1440x900 Retina document down within <= 592x312 keeping 16:10 ratio
     let big_px: Vec<u8> = Vec.filled<u8>(1440u64 * 900u64 * 4u64, 128u8)
     let big_doc = spattershot.core.Document.new(image.Image { w: 1440u32, h: 900u32, pixels: big_px })
-    provide { spattershot.macos.Sys } {
+    provide { spattershot.native.Sys } {
         let thumb = render_qa_thumbnail(big_doc)
         assert thumb.w <= 592u32 && thumb.h <= 312u32 && thumb.w >= 480u32 && thumb.h >= 300u32
         assert thumb.pixels.len() == thumb.w.to_u64() * thumb.h.to_u64() * 4u64
@@ -359,7 +359,7 @@ test "TimerState, ScrollSession stitch into Document, and PinEntry preserve inde
     doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(10u32, 20u32, 40u32, 50u32), dim_opacity: 165u8 })
     let pin = PinEntry { doc }
     assert pin.doc.annotations.len() == 1u64
-    provide { spattershot.macos.Sys } {
+    provide { spattershot.native.Sys } {
         let rendered = render_doc_native(pin.doc, .None)
         assert rendered.w == w && rendered.h == full_h
     }
@@ -405,7 +405,7 @@ test "render_doc_native, sync_from_doc, clean PNG/JPEG export, OCR crop extract,
     ui_state.win_h = 720.0
     ui_state.selected = .Some(.Manual { idx: 1u64 })
 
-    provide { spattershot.macos.Sys } {
+    provide { spattershot.native.Sys } {
         let rendered = render_doc_native(doc, .None)
         assert rendered.w > 320u32 && rendered.h > 200u32
         // 16:9 aspect ratio check (allow +/- 2px rounding)
@@ -504,7 +504,7 @@ test "render_doc_native with two Spotlight annotations preserves 100% brightness
         dim_opacity: 153u8,
     })
 
-    provide { spattershot.macos.Sys } {
+    provide { spattershot.native.Sys } {
         let out = render_doc_native(doc, .None)
         // Interior of spotlight 1 (34, 36) stays 100% bright (200)
         let p1 = (36u64 * w.to_u64() + 34u64) * 4u64
@@ -603,7 +603,7 @@ test "export_clean_png_native falls back to fresh render when cache has skipped_
         ann_count: doc.annotations.len(),
         skipped_sel: .Some(.Manual { idx: 0u64 }),
     }
-    provide { spattershot.macos.Sys } {
+    provide { spattershot.native.Sys } {
         let .Some(png) = export_clean_png_native(doc, stale_cache, false) else { assert false; return }
         let .Some(decoded) = load_image_from_bytes(png.view_of()) else { assert false; return }
         // Must contain the black solid redaction (never omitted from export even during live drag!)

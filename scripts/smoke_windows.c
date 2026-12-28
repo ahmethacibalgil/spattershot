@@ -2,8 +2,8 @@
 //   smoke_windows menu SpatterShot.exe    both quick menus: keys, clicks, and what the focused app sees
 //   smoke_windows app SpatterShot.exe     editor shortcuts, zoom, timed and scrolling capture
 // Moves the pointer and types: run it on CI or on a desktop nobody is using.
-// Built and run by scripts/smoke_windows.ps1, which links it with windows/bridge_*.c.
-#include "windows_bridge_internal.h"
+// Built and run by scripts/smoke_windows.ps1, which links it with native/win/*.c.
+#include "internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -67,7 +67,7 @@ pub fn remove_pin_by_idx(mut pins: Vec<PinEntry>, drop_idx: u64) -> Option<PinEn
     move found
 }
 
-pub fn create_pin_from_doc(mut app: AppState) needs { spattershot.macos.Sys } {
+pub fn create_pin_from_doc(mut app: AppState) needs { spattershot.native.Sys } {
     if app.pins.len() >= MAX_PINS {
         app.ui_state.show_toast("Max 8 pinned screenshots open - close one first", std.perf.now_ns())
         return
@@ -79,12 +79,12 @@ pub fn create_pin_from_doc(mut app: AppState) needs { spattershot.macos.Sys } {
 }
 
 /// Does what the user pressed on a pin.
-pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match msg {
         .Opacity => {}
         .Copy => {
             if export_clean_png_native(app.pins[idx].doc, RenderCache {}, app.ui_state.settings.export_1x) is .Some(png) {
-                let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                 app.ui_state.show_toast("Copied pinned screenshot", std.perf.now_ns())
             }
         }
@@ -93,7 +93,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
                 let copied = if app.ui_state.settings.auto_copy_on_save { " & copied" } else { "" }
                 if app.ui_state.settings.auto_copy_on_save {
                     if export_clean_png_native(app.pins[idx].doc, RenderCache {}, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                     }
                 }
                 app.ui_state.show_everywhere("Saved pinned .${ext} (${kb} KB)${copied}", .Success, parent_dir(saved), 3000u32)
@@ -131,7 +131,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
 pub fn perform_copy_ocr_text(
     mut doc: spattershot.core.Document,
     mut ui_state: UiState,
-) needs { spattershot.macos.Sys } {
+) needs { spattershot.native.Sys } {
     if !ui_state.has_image || doc.base.w == 0u32 || doc.base.h == 0u32 { return }
     if ui_state.ocr_scanning {
         let msg = "Scanning secrets... wait before copying OCR text"
@@ -141,9 +141,9 @@ pub fn perform_copy_ocr_text(
     }
     if doc.ocr_lines.is_empty() {
         let json = try {
-            spattershot.macos.ocr_rgba_json(doc.base.pixels.view_of(), doc.base.w.to_u64(), doc.base.h.to_u64())?
+            spattershot.native.ocr_rgba_json(doc.base.pixels.view_of(), doc.base.w.to_u64(), doc.base.h.to_u64())?
         } catch {
-            spattershot.macos.BridgeError { .. } => ""
+            spattershot.native.BridgeError { .. } => ""
         }
         if !json.is_empty() {
             let lines = spattershot.core.parse_ocr_lines(json)
@@ -163,7 +163,7 @@ pub fn perform_copy_ocr_text(
         ui_state.show_toast("No text detected in image", std.perf.now_ns())
         return
     }
-    let ok = spattershot.macos.clipboard_write_text_privacy(text, ui_state.settings.transient_clipboard)
+    let ok = spattershot.native.clipboard_write_text_privacy(text, ui_state.settings.transient_clipboard)
     if ok {
         let m = if masked_n > 0u32 {
             "Copied OCR text (${masked_n} masked)"
@@ -179,12 +179,12 @@ pub fn perform_copy_ocr_text(
 
 /// Copies, saves, pins, or reads the text of the current capture and closes the quick menu.
 /// Other actions belong to `handle_quick_key`.
-pub fn run_quick_action(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+pub fn run_quick_action(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match act {
         .Edit | .Delete | .Dismiss => {}
         .Copy => {
             if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                let ok = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                let ok = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                 let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
                 if ok {
                     app.ui_state.status_msg = "Copied clean EXIF-free PNG (${kb} KB)"
@@ -197,7 +197,7 @@ pub fn run_quick_action(act: spattershot.core.QuickKey, mut app: AppState) needs
             if save_clean_export_to_dir(app.doc, app.cache, app.ui_state.settings) is .Some((saved, kb, ext)) {
                 if app.ui_state.settings.auto_copy_on_save {
                     if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                     }
                 }
                 app.ui_state.status_msg = "Saved: ${saved}"
@@ -233,7 +233,7 @@ pub fn is_primary_only(m: ui.Mods) -> bool {
 }
 
 /// Does what the user picked in the quick menu. Anything that shares the image waits for the scan.
-pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match act {
         .Copy | .Save | .Pin | .Ocr => {
             if app.ui_state.ocr_scanning {
@@ -275,7 +275,7 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
 }
 
 /// Shows the result of the scan in the quick menu and runs the action that waited for it.
-pub fn quick_scan_done(secrets: u64, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+pub fn quick_scan_done(secrets: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     if !app.ui_state.quick_menu.active { return }
     app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), if secrets > 0u64 { .Redacted(secrets) } else { .Clean })
     if app.ui_state.quick_menu.pending is .Some(act) {

@@ -6,7 +6,7 @@
 #define _GNU_SOURCE
 #endif
 
-#include "macos_bridge.h"
+#include "../bridge.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -46,15 +46,15 @@ int spatter_lnx_run_argv_cap(
 int spatter_lnx_make_pipe(int fds[2]);
 void spatter_lnx_pipe_write_u8(int fd, uint8_t val);
 
-// Tray event pipe sender (defined in linux_bridge_tray.c).
+// Tray event pipe sender (defined in tray.c).
 void spatter_lnx_tray_emit(uint8_t code);
 
-// GTK main-loop initialization helper (defined in linux_bridge_gtk.c).
+// GTK main-loop initialization helper (defined in gtk.c).
 // Safe to call repeatedly; returns true when a display connection is available.
 bool spatter_lnx_gtk_ensure(void);
 void spatter_lnx_gtk_pump(void);
 
-// PNG encoding helper used by clipboard (defined in linux_bridge_image.c).
+// PNG encoding helper used by clipboard (defined in image.c).
 uint8_t *spatter_lnx_encode_png_rgba(
     const uint8_t *rgba_ptr,
     uint64_t w,

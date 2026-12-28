@@ -1,7 +1,7 @@
 /// Capturing, opening, pinning, copying, and saving.
 namespace spattershot.app
 
-pub fn on_capture_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     prepare_for_capture(mut app)
     app.ui_state.pending_capture_window = false
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
@@ -9,8 +9,8 @@ pub fn on_capture_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost,
     }
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(60u32)
-    if spattershot.macos.select_screen_rect() is .Some(cr) {
+    spattershot.native.sleep_ms(60u32)
+    if spattershot.native.select_screen_rect() is .Some(cr) {
         let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
         persist_last_capture_rect(r, mut app.ui_state)
         if run_screencapture_rect(r) is .Some(img) {
@@ -21,7 +21,7 @@ pub fn on_capture_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost,
     }
 }
 
-pub fn on_capture_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     prepare_for_capture(mut app)
     app.ui_state.pending_capture_window = true
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
@@ -30,7 +30,7 @@ pub fn on_capture_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHos
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
     if run_screencapture(true) is .Some(img) {
-        app.ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
+        app.ui_state.screen_perm_ok = spattershot.native.check_screen_permission()
         clear_resume_session()
         open_captured_document(move img, true, mut app)
     } else {
@@ -38,23 +38,23 @@ pub fn on_capture_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHos
     }
 }
 
-pub fn on_capture_fullscreen(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_fullscreen(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     prepare_for_capture(mut app)
     app.ui_state.pending_capture_window = false
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
-    let didx = spattershot.macos.display_index_at_cursor()
+    let didx = spattershot.native.display_index_at_cursor()
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(80u32)
+    spattershot.native.sleep_ms(80u32)
     if run_screencapture_fullscreen(didx) is .Some(img) {
         clear_resume_session()
         open_captured_document(move img, true, mut app)
     }
 }
 
-pub fn on_capture_previous_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_previous_area(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let .Some(r) = app.ui_state.last_capture_rect else {
         app.ui_state.show_toast("No previous area yet - select an area", std.perf.now_ns())
         on_capture_area(mut app)
@@ -66,14 +66,14 @@ pub fn on_capture_previous_area(mut app: AppState) needs { ui.WindowHost, ui.Way
     }
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(80u32)
+    spattershot.native.sleep_ms(80u32)
     if run_screencapture_rect(r) is .Some(img) {
         clear_resume_session()
         open_captured_document(move img, true, mut app)
     }
 }
 
-pub fn on_capture_timer_area(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_timer_area(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
     prepare_for_capture(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
@@ -81,7 +81,7 @@ pub fn on_capture_timer_area(secs: u32, mut app: AppState) needs { ui.WindowHost
     }
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    if spattershot.macos.select_screen_rect() is .Some(cr) {
+    if spattershot.native.select_screen_rect() is .Some(cr) {
         let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
         persist_last_capture_rect(r, mut app.ui_state)
         app.timer.start(.Area, .Some(r), 1u32, s_clamped, app.sh)
@@ -89,20 +89,20 @@ pub fn on_capture_timer_area(secs: u32, mut app: AppState) needs { ui.WindowHost
     }
 }
 
-pub fn on_capture_timer_fullscreen(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_timer_fullscreen(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
     prepare_for_capture(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
-    let didx = spattershot.macos.display_index_at_cursor()
+    let didx = spattershot.native.display_index_at_cursor()
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
     app.timer.start(.Fullscreen, .None, didx, s_clamped, app.sh)
     app.ui_state.status_msg = "Timer ${s_clamped}s Fullscreen..."
 }
 
-pub fn on_capture_timer_prev(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_timer_prev(secs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let .Some(r) = app.ui_state.last_capture_rect else {
         app.ui_state.show_toast("No previous area yet", std.perf.now_ns())
         return
@@ -118,14 +118,14 @@ pub fn on_capture_timer_prev(secs: u32, mut app: AppState) needs { ui.WindowHost
     app.ui_state.status_msg = "Timer ${s_clamped}s Previous Area..."
 }
 
-pub fn on_capture_scrolling(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_scrolling(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     prepare_for_capture(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    if spattershot.macos.select_screen_rect() is .Some(cr) {
+    if spattershot.native.select_screen_rect() is .Some(cr) {
         let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
         persist_last_capture_rect(r, mut app.ui_state)
         if run_screencapture_rect(r) is .Some(frame0) {
@@ -138,13 +138,13 @@ pub fn on_capture_scrolling(mut app: AppState) needs { ui.WindowHost, ui.Wayland
     }
 }
 
-pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
     app.ui_state.text_ed.open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}
-    if spattershot.macos.clipboard_read_png() is .Some(png) {
+    if spattershot.native.clipboard_read_png() is .Some(png) {
         if load_image_from_bytes(png.view_of()) is .Some(img) {
             open_document_from_image(move img, mut app)
         } else {
@@ -159,18 +159,18 @@ pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHos
     }
 }
 
-pub fn on_open_file(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_open_file(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
     app.ui_state.text_ed.open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}
-    if spattershot.macos.pick_image_file() is .Some(path) {
+    if spattershot.native.pick_image_file() is .Some(path) {
         open_document_from_path(path, mut app)
     }
 }
 
-pub fn on_pin_current(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_pin_current(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if app.ui_state.has_image {
         if app.ui_state.ocr_scanning {
             let msg = "Scanning secrets... wait before pinning"
@@ -182,7 +182,7 @@ pub fn on_pin_current(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, 
     }
 }
 
-pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if app.ui_state.has_image {
         if app.ui_state.ocr_scanning {
             let msg = "Scanning secrets... wait before copying"
@@ -192,7 +192,7 @@ pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
         }
         match export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) {
             .Some(png) => {
-                let ok = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                let ok = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                 let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
                 let scale_tag = if app.ui_state.settings.export_1x { " @1x" } else { "" }
                 if ok {
@@ -215,7 +215,7 @@ pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
     }
 }
 
-pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if app.ui_state.has_image {
         if app.ui_state.ocr_scanning {
             let msg = "Scanning secrets... wait before saving"
@@ -228,7 +228,7 @@ pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
                 let dir_lbl = if std.os.target() is .Windows { app.ui_state.settings.save_dir.subpath() } else { "~/${app.ui_state.settings.save_dir.subpath()}" }
                 if app.ui_state.settings.auto_copy_on_save {
                     if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
+                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
                     }
                     app.ui_state.status_msg = "Saved & copied: ${saved}"
                     let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
@@ -248,14 +248,14 @@ pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
     }
 }
 
-pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
     prepare_for_capture(mut app)
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(60u32)
+    spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
         if app.ui_state.ocr_scanning {
@@ -266,14 +266,14 @@ pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandH
     }
 }
 
-pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
     prepare_for_capture(mut app)
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(60u32)
+    spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
         if app.ui_state.ocr_scanning {
@@ -284,14 +284,14 @@ pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.Wayland
     }
 }
 
-pub fn on_capture_area_pin(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_capture_area_pin(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
     prepare_for_capture(mut app)
     app.sh.set_visible(false)
     app.ui_state.window_visible = false
-    spattershot.macos.sleep_ms(60u32)
+    spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
         if app.ui_state.ocr_scanning {

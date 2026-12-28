@@ -1,4 +1,4 @@
-#include "windows_bridge_internal.h"
+#include "internal.h"
 #include <objbase.h>
 #include <shlwapi.h>
 #include <wincodec.h>

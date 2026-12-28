@@ -19,16 +19,16 @@ import re, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 def syms_pkg(path):
     return set(re.findall(r'"(spatter_[a-z0-9_]+)"', path.read_text(encoding='utf-8')))
-s_mac = syms_pkg(root / "macos/package.blood")
-s_win = syms_pkg(root / "windows/package.blood")
-s_lnx = set()
-for p in sorted((root / "macos").glob("linux_bridge_*.c")):
-    s_lnx |= set(re.findall(r'\b(spatter_[a-z0-9_]+)\s*\(', p.read_text(encoding='utf-8')))
-# Filter out internal helper names (spatter_lnx_*)
-s_lnx = {s for s in s_lnx if not s.startswith("spatter_lnx_")}
-assert s_mac == s_win, f"mac^win mismatch: {s_mac ^ s_win}"
-assert s_mac <= s_lnx, f"missing in Linux bridge: {s_mac - s_lnx}"
-print(f"Verified {len(s_mac)} shared FFI symbols across macOS, Windows, and Linux.")
+want = syms_pkg(root / "native/package.blood")
+# A definition starts at the beginning of a line and ends its line with an opening brace, or the whole body.
+define = re.compile(r'^(?!extern|static|#|//)\w[\w \*]*?\b(spatter_[a-z0-9_]+)\s*\([^;{]*\)\s*\{', re.M)
+for folder in ("mac", "win", "linux"):
+    have = set()
+    for p in sorted((root / "native" / folder).iterdir()):
+        if p.suffix in (".m", ".c"):
+            have |= set(define.findall(p.read_text(encoding='utf-8')))
+    assert want <= have, f"missing in native/{folder}: {sorted(want - have)}"
+print(f"Verified {len(want)} shared FFI symbols across macOS, Windows, and Linux.")
 PY
 
 echo "==> Fetching verified Blood dependencies"

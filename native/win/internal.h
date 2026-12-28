@@ -12,7 +12,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include "windows_bridge.h"
+#include "../bridge.h"
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011u

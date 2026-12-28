@@ -13,7 +13,7 @@ pub fn write_line(s: str) needs { std.sys.Stdio } {
 
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    provide { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    provide { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
         let args = std.os.args()
         let open_file: Option<str> = .None
         let start_capture = false
@@ -49,7 +49,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             i += 1
         }
 
-        if !spattershot.macos.single_instance_acquire() {
+        if !spattershot.native.single_instance_acquire() {
             // Another SpatterShot instance is running and has been signaled to surface its window.
             return 0u8
         }
@@ -57,11 +57,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         // Sweep any leftover unredacted temp captures from a prior crash/SIGKILL.
         sweep_stale_cache_dirs()
         // Install Finder "Open With" AppleEvent handler before opening window so cold-launch events are captured.
-        spattershot.macos.install_open_file_handler()
+        spattershot.native.install_open_file_handler()
 
         let is_first_launch = !has_persisted_settings()
         let persisted = load_persisted_settings()
-        let perm_ok_boot = spattershot.macos.check_screen_permission()
+        let perm_ok_boot = spattershot.native.check_screen_permission()
         let resume_opt: Option<(SessionSnapshot, Option<image.Image>)> = if !start_capture && !start_clipboard && open_file is .None {
             consume_resume_session()
         } else {
@@ -74,7 +74,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             ui.SurfaceMode.Standard { start_hidden, min_w_pt: 860.0, min_h_pt: 520.0 }
         )
         if !sh.is_open() {
-            spattershot.macos.single_instance_release()
+            spattershot.native.single_instance_release()
             std.sys.Stdio.eprintln("spattershot: failed to open editor window")
             return 2u8
         }
@@ -82,9 +82,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let _ = sh.set_dock_icon_visible(!start_hidden)
         if persisted.privacy_shield_default { let _ = sh.set_screen_share_private(true) }
 
-        let tray_fd = spattershot.macos.tray_init()
+        let tray_fd = spattershot.native.tray_init()
         let tray_wake: Option<ui.FdWake> = if tray_fd >= 0 { sh.watch_fd(tray_fd, EV_TRAY_WAKE) } else { .None }
-        let ocr_fd = spattershot.macos.ocr_init_fd()
+        let ocr_fd = spattershot.native.ocr_init_fd()
         let ocr_wake: Option<ui.FdWake> = if ocr_fd >= 0 { sh.watch_fd(ocr_fd, EV_OCR_DONE) } else { .None }
 
         let hk_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, persisted)
@@ -102,7 +102,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let ui_state = UiState.new(persisted)
         ui_state.backing_scale = query_backing_scale(sh)
         ui_state.screen_perm_ok = perm_ok_boot
-        ui_state.launch_at_login = spattershot.macos.get_launch_at_login()
+        ui_state.launch_at_login = spattershot.native.get_launch_at_login()
         ui_state.window_visible = !start_hidden
         ui_state.hotkey_conflict = !hk_ok
         ui_state.hotkey_full_conflict = !hkf_ok
@@ -222,7 +222,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             }
         }
 
-        spattershot.macos.set_cursor_hidden(false)
+        spattershot.native.set_cursor_hidden(false)
         app.ui_state.quick_menu.close()
         app.timer.close_panel()
         app.ui_state.hud_toast.close()
@@ -230,10 +230,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         close_all_pins(mut app.pins)
         unregister_all_hotkeys(mut app.sh)
         match move ocr_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
-        spattershot.macos.ocr_destroy()
+        spattershot.native.ocr_destroy()
         match move tray_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
-        spattershot.macos.tray_destroy()
-        spattershot.macos.single_instance_release()
+        spattershot.native.tray_destroy()
+        spattershot.native.single_instance_release()
         app.sh.close()
         0u8
     }

@@ -2,7 +2,7 @@
 namespace spattershot.app
 
 /// Continues where the app stopped to let macOS grant Screen Recording.
-fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, persisted: spattershot.core.AppSettings, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, persisted: spattershot.core.AppSettings, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if snap.had_image && move img_opt is .Some(base_img) {
         app.doc = restore_document_from_session(move base_img, snap, persisted)
         app.ui_state.has_image = true
@@ -49,10 +49,10 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
 }
 
 /// Checks every two seconds whether the missing Screen Recording permission has been granted.
-fn tick_permission(now: u64, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn tick_permission(now: u64, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if app.ui_state.screen_perm_ok || now < app.ui_state.next_perm_poll_ns { return false }
     app.ui_state.next_perm_poll_ns = now + 2_000_000_000u64
-    if !spattershot.macos.check_screen_permission() { return false }
+    if !spattershot.native.check_screen_permission() { return false }
     app.ui_state.screen_perm_ok = true
     app.ui_state.perm_banner_dismissed = false
     clear_resume_session()
@@ -88,7 +88,7 @@ pub struct LoopInput {
     pub ocr_woke: bool = false
 }
 
-fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut input: LoopInput, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut input: LoopInput, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if ev.kind == ui.engine.EV_QUIT {
         if (ev.mods & ui.QUIT_APP) != 0u32 {
             on_quit_app(mut app)
@@ -161,7 +161,7 @@ fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut in
 }
 
 /// Runs the action of a system-wide shortcut.
-fn press_global_shortcut(id: u32, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn press_global_shortcut(id: u32, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if id == HOTKEY_CAPTURE_AREA { on_capture_area(mut app) }
     else if id == HOTKEY_CAPTURE_FULLSCREEN { on_capture_fullscreen(mut app) }
     else if id == HOTKEY_CAPTURE_PREV { on_capture_previous_area(mut app) }
@@ -174,7 +174,7 @@ fn press_global_shortcut(id: u32, mut app: AppState) -> bool needs { ui.WindowHo
 }
 
 /// Ctrl+C and Ctrl+S (Cmd on macOS) in the editor. The other shortcuts belong to `draw_editor`.
-fn press_editor_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn press_editor_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !app.ui_state.has_image || app.ui_state.text_ed.open || !is_primary_only(mods) { return false }
     if app.ui_state.custom_hk_recording || app.ui_state.custom_hk_editing != 0u32 { return false }
     if key is ui.KeyIn.Char { ch } {
@@ -191,7 +191,7 @@ fn press_editor_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> boo
 }
 
 /// Takes the key pressed for a new shortcut in the settings.
-fn record_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn record_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if !app.ui_state.settings_open || !app.ui_state.custom_hk_recording || app.ui_state.custom_hk_editing == 0u32 { return false }
     let key_ch: u32 = match key {
         .Escape => {
@@ -229,25 +229,25 @@ fn record_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool need
 }
 
 /// Runs what the user picked in the menu of the tray icon.
-fn run_tray_commands(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn run_tray_commands(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let any = false
     while app.running {
-        let code = spattershot.macos.tray_poll()
-        if code == spattershot.macos.TRAY_NONE { break }
+        let code = spattershot.native.tray_poll()
+        if code == spattershot.native.TRAY_NONE { break }
         any = true
-        if code == spattershot.macos.TRAY_CAPTURE_AREA { on_capture_area(mut app) }
-        else if code == spattershot.macos.TRAY_CAPTURE_WINDOW { on_capture_window(mut app) }
-        else if code == spattershot.macos.TRAY_CAPTURE_FULLSCREEN { on_capture_fullscreen(mut app) }
-        else if code == spattershot.macos.TRAY_CAPTURE_PREV_AREA { on_capture_previous_area(mut app) }
-        else if code == spattershot.macos.TRAY_TIMER_3S_AREA { on_capture_timer_area(3u32, mut app) }
-        else if code == spattershot.macos.TRAY_TIMER_5S_AREA { on_capture_timer_area(5u32, mut app) }
-        else if code == spattershot.macos.TRAY_TIMER_3S_FULLSCREEN { on_capture_timer_fullscreen(3u32, mut app) }
-        else if code == spattershot.macos.TRAY_SCROLL_CAPTURE { on_capture_scrolling(mut app) }
-        else if code == spattershot.macos.TRAY_OPEN_CLIPBOARD { on_open_clipboard(mut app) }
-        else if code == spattershot.macos.TRAY_SHOW_EDITOR { show_editor_window(mut app) }
-        else if code == spattershot.macos.TRAY_QUIT { on_quit_app(mut app) }
-        else if code == spattershot.macos.TRAY_OPEN_FILE {
-            if spattershot.macos.poll_opened_file() is .Some(path) { open_document_from_path(path, mut app) }
+        if code == spattershot.native.TRAY_CAPTURE_AREA { on_capture_area(mut app) }
+        else if code == spattershot.native.TRAY_CAPTURE_WINDOW { on_capture_window(mut app) }
+        else if code == spattershot.native.TRAY_CAPTURE_FULLSCREEN { on_capture_fullscreen(mut app) }
+        else if code == spattershot.native.TRAY_CAPTURE_PREV_AREA { on_capture_previous_area(mut app) }
+        else if code == spattershot.native.TRAY_TIMER_3S_AREA { on_capture_timer_area(3u32, mut app) }
+        else if code == spattershot.native.TRAY_TIMER_5S_AREA { on_capture_timer_area(5u32, mut app) }
+        else if code == spattershot.native.TRAY_TIMER_3S_FULLSCREEN { on_capture_timer_fullscreen(3u32, mut app) }
+        else if code == spattershot.native.TRAY_SCROLL_CAPTURE { on_capture_scrolling(mut app) }
+        else if code == spattershot.native.TRAY_OPEN_CLIPBOARD { on_open_clipboard(mut app) }
+        else if code == spattershot.native.TRAY_SHOW_EDITOR { show_editor_window(mut app) }
+        else if code == spattershot.native.TRAY_QUIT { on_quit_app(mut app) }
+        else if code == spattershot.native.TRAY_OPEN_FILE {
+            if spattershot.native.poll_opened_file() is .Some(path) { open_document_from_path(path, mut app) }
             else { on_open_file(mut app) }
         }
     }
@@ -255,7 +255,7 @@ fn run_tray_commands(mut app: AppState) -> bool needs { ui.WindowHost, ui.Waylan
 }
 
 /// Draws the small windows and runs what the user picked in them.
-fn tick_panels(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn tick_panels(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let changed = false
     if app.running {
         // Before the menu, which opens above the pins.
@@ -273,7 +273,7 @@ fn tick_panels(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost,
 }
 
 /// Counts down and takes the capture at the end.
-fn tick_timer(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn tick_timer(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let changed = false
     // Non-blocking Countdown Timer tick
     if app.running && app.timer.active {
@@ -283,7 +283,7 @@ fn tick_timer(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, 
             app.timer.close_panel()
             app.ui_state.hud_toast.close()
             conceal_pins(mut app.pins)
-            spattershot.macos.sleep_ms(60u32)
+            spattershot.native.sleep_ms(60u32)
             let cap_img: Option<image.Image> = match app.timer.target {
                 .Area | .PreviousArea => match app.timer.rect {
                     .Some(r) => run_screencapture_rect(r)
@@ -316,7 +316,7 @@ fn tick_timer(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, 
 }
 
 /// Moves the scrolling capture on.
-fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let changed = false
     if app.running && app.scroll.active {
         match app.scroll.tick() {
@@ -340,11 +340,11 @@ fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHo
 }
 
 /// Applies the result of the text recognition when it is there.
-fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let changed = false
-    let ready_job = spattershot.macos.ocr_poll_result_job()
+    let ready_job = spattershot.native.ocr_poll_result_job()
     if ready_job > 0u64 {
-        let json_opt = spattershot.macos.ocr_take_result()
+        let json_opt = spattershot.native.ocr_take_result()
         if ready_job == app.active_ocr_job && app.ui_state.has_image {
             app.ui_state.ocr_scanning = false
             app.active_ocr_job = 0u64

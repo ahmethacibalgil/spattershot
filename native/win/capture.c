@@ -1,4 +1,4 @@
-#include "windows_bridge_internal.h"
+#include "internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

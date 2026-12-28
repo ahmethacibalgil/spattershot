@@ -1,4 +1,4 @@
-#include "linux_bridge_internal.h"
+#include "internal.h"
 #include <cairo/cairo.h>
 #include <dbus/dbus.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>

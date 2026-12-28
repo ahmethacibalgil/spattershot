@@ -106,11 +106,11 @@ pub fn ScrollSession.start(
     rect: spattershot.core.ScreenRect,
     first: view image.Image,
     sh: ui.Window,
-) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     s.close()
     let stitch = spattershot.core.StitchState.new()
     let _ = stitch.push_frame(first)
-    let can_auto = spattershot.macos.can_post_scroll()
+    let can_auto = spattershot.native.can_post_scroll()
     let screen = hud_screen(sh)
     // `rect` is in points on macOS and in pixels or toolkit units elsewhere; the frame tells which.
     let k = if std.os.target() is .MacOs { 1.0 } else { first.w.to_f32() / rect.w.to_f32() / screen.scale }
@@ -135,7 +135,7 @@ pub fn ScrollSession.start(
 }
 
 /// Ends the session without a result and closes its controls.
-pub fn ScrollSession.close(mut s: ScrollSession) needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn ScrollSession.close(mut s: ScrollSession) needs { ui.WindowHost, spattershot.native.Sys } {
     let old = std.mem.replace(mut s, ScrollSession.inactive())
     match move old.panel {
         .Some(p) => {
@@ -147,7 +147,7 @@ pub fn ScrollSession.close(mut s: ScrollSession) needs { ui.WindowHost, spatters
 }
 
 /// Ends the session and returns the stitched image.
-pub fn ScrollSession.finish(mut s: ScrollSession) -> image.Image needs { ui.WindowHost, spattershot.macos.Sys } {
+pub fn ScrollSession.finish(mut s: ScrollSession) -> image.Image needs { ui.WindowHost, spattershot.native.Sys } {
     let stitch = std.mem.replace(mut s.stitch, spattershot.core.StitchState.new())
     s.close()
     stitch.finalize()
@@ -192,11 +192,11 @@ priv fn ScrollSession.show_panel(mut s: ScrollSession, visible: bool) needs { ui
     }
 }
 
-priv fn ScrollSession.take_frame(mut s: ScrollSession) -> Option<image.Image> needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+priv fn ScrollSession.take_frame(mut s: ScrollSession) -> Option<image.Image> needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let hide = s.covers_area && std.os.target() is .Linux
     if hide {
         s.show_panel(false)
-        spattershot.macos.sleep_ms(60u32)
+        spattershot.native.sleep_ms(60u32)
     }
     let frame = run_screencapture_rect(s.rect)
     if hide { s.show_panel(true) }
@@ -204,7 +204,7 @@ priv fn ScrollSession.take_frame(mut s: ScrollSession) -> Option<image.Image> ne
 }
 
 /// Handles the controls and takes the next frame when it is due.
-pub fn ScrollSession.tick(mut s: ScrollSession) -> ScrollStep needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+pub fn ScrollSession.tick(mut s: ScrollSession) -> ScrollStep needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     match s.pump_panel() {
         .Some(.Done) => { return .Finish }
         .Some(.Cancel) => { return .Cancel }
@@ -217,7 +217,7 @@ pub fn ScrollSession.tick(mut s: ScrollSession) -> ScrollStep needs { ui.WindowH
     if s.auto_scroll && !s.waiting_settle {
         let x = s.rect.x + (s.rect.w / 2u32).to_i32()
         let y = s.rect.y + (s.rect.h / 2u32).to_i32()
-        let _ = spattershot.macos.scroll_send_wheel(x, y, -compute_auto_scroll_delta(s.rect.h))
+        let _ = spattershot.native.scroll_send_wheel(x, y, -compute_auto_scroll_delta(s.rect.h))
         s.waiting_settle = true
         s.next_step_at_ns = now + 220_000_000u64
         return .Running
@@ -229,7 +229,7 @@ pub fn ScrollSession.tick(mut s: ScrollSession) -> ScrollStep needs { ui.WindowH
 }
 
 /// Takes and stitches one frame; `true` when the capture is complete.
-priv fn ScrollSession.step(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+priv fn ScrollSession.step(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let .Some(frame) = s.take_frame() else { return false }
     match s.stitch.push_frame(frame) {
         .Added { total_h, .. } => {
@@ -251,7 +251,7 @@ priv fn ScrollSession.step(mut s: ScrollSession) -> bool needs { ui.WindowHost, 
     false
 }
 
-priv fn ScrollSession.snap(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+priv fn ScrollSession.snap(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let .Some(frame) = s.take_frame() else { return false }
     match s.stitch.push_frame(frame) {
         .Added { total_h, .. } => {
@@ -264,9 +264,9 @@ priv fn ScrollSession.snap(mut s: ScrollSession) -> bool needs { ui.WindowHost, 
     false
 }
 
-priv fn ScrollSession.toggle_auto(mut s: ScrollSession) needs { spattershot.macos.Sys } {
+priv fn ScrollSession.toggle_auto(mut s: ScrollSession) needs { spattershot.native.Sys } {
     let height = s.stitch.total_h + s.stitch.footer_h
-    if !s.auto_scroll && !spattershot.macos.can_post_scroll() {
+    if !s.auto_scroll && !spattershot.native.can_post_scroll() {
         s.set_status(height, "Auto needs the Accessibility permission")
         return
     }

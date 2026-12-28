@@ -1,5 +1,5 @@
 // Helpers shared by the macOS bridge files.
-#include "macos_bridge_internal.h"
+#include "internal.h"
 
 void spatter_run_on_main_sync(void (^block)(void)) {
     if ([NSThread isMainThread]) {

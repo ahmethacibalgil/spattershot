@@ -308,7 +308,7 @@ pub fn on_quick_menu(mut s: QuickMenuState, move msg: spattershot.core.QuickKey,
 fn draw_nothing(_s: bool, mut _v: ui.View<spattershot.core.QuickKey>) {}
 fn on_nothing(mut _s: bool, move _m: spattershot.core.QuickKey, move cmds: ui.Cmds<spattershot.core.QuickKey>) -> ui.Cmds<spattershot.core.QuickKey> { move cmds }
 
-fn QuickMenu.open_panel(mut m: QuickMenu, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+fn QuickMenu.open_panel(mut m: QuickMenu, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let screen = hud_screen(sh)
     let size = if m.ring { (QUICK_RING, QUICK_RING) } else { (QUICK_CARD_W, QUICK_CARD_H) }
     let at = if m.ring {
@@ -350,7 +350,7 @@ fn QuickMenu.listen(mut m: QuickMenu, mut p: HudPanel<QuickMenuState, spattersho
 
 /// Draws the menu and returns the action the user picked. With `timeout_s` the menu closes by
 /// itself once the pointer has been away from it for that long.
-pub fn QuickMenu.tick(mut m: QuickMenu, sh: ui.Window, timeout_s: u32, scanning: bool) -> Option<spattershot.core.QuickKey> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+pub fn QuickMenu.tick(mut m: QuickMenu, sh: ui.Window, timeout_s: u32, scanning: bool) -> Option<spattershot.core.QuickKey> needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     if !m.active { return .None }
     if m.panel is .None { m.open_panel(sh) }
     let held = std.mem.replace(mut m.panel, Option<HudPanel<QuickMenuState, spattershot.core.QuickKey>>.None)
