@@ -48,7 +48,7 @@ pub fn handle_editor_action(
 ) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     match move msg {
         .CaptureArea => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             ui_state.pending_capture_window = false
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
@@ -67,7 +67,7 @@ pub fn handle_editor_action(
             }
         }
         .CaptureWindow => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             ui_state.pending_capture_window = true
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
@@ -83,7 +83,7 @@ pub fn handle_editor_action(
             }
         }
         .CaptureFullscreen => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             ui_state.pending_capture_window = false
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
@@ -103,7 +103,7 @@ pub fn handle_editor_action(
                 handle_editor_action(.CaptureArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, tray_mode, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
                 return
             }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
@@ -117,7 +117,7 @@ pub fn handle_editor_action(
         }
         .CaptureTimerArea(secs) => {
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
@@ -132,7 +132,7 @@ pub fn handle_editor_action(
         }
         .CaptureTimerFullscreen(secs) => {
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
@@ -148,7 +148,7 @@ pub fn handle_editor_action(
                 return
             }
             let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
@@ -158,7 +158,7 @@ pub fn handle_editor_action(
             ui_state.status_msg = "Timer ${s_clamped}s Previous Area..."
         }
         .CaptureScrolling => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
@@ -766,7 +766,6 @@ pub fn handle_editor_action(
         .TogglePrivacyShield => {
             ui_state.privacy_shield = !ui_state.privacy_shield
             let _ = sh.set_screen_share_private(ui_state.privacy_shield)
-            spattershot.macos.pins_set_privacy(ui_state.privacy_shield)
             ui_state.quick_menu.set_shield(ui_state.privacy_shield)
             // Linux has no per-window exclusion, so there the shield only covers our own captures.
             let m = if !ui_state.privacy_shield {
@@ -843,7 +842,6 @@ pub fn handle_editor_action(
             ui_state.settings = spattershot.core.AppSettings { privacy_shield_default: nv, ..ui_state.settings }
             ui_state.privacy_shield = nv
             let _ = sh.set_screen_share_private(nv)
-            spattershot.macos.pins_set_privacy(nv)
             ui_state.quick_menu.set_shield(nv)
             persist_settings_or_toast(mut ui_state)
         }
@@ -991,7 +989,7 @@ pub fn handle_editor_action(
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             sh.set_visible(false)
             ui_state.window_visible = false
             spattershot.macos.sleep_ms(60u32)
@@ -1008,7 +1006,7 @@ pub fn handle_editor_action(
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             sh.set_visible(false)
             ui_state.window_visible = false
             spattershot.macos.sleep_ms(60u32)
@@ -1025,7 +1023,7 @@ pub fn handle_editor_action(
             if !ensure_screen_permission_or_prompt(mut ui_state) {
                 return
             }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
+            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
             sh.set_visible(false)
             ui_state.window_visible = false
             spattershot.macos.sleep_ms(60u32)
@@ -1148,7 +1146,6 @@ pub fn handle_editor_action(
             ui_state.redact_style = def.default_redact_style
             ui_state.privacy_shield = def.privacy_shield_default
             let _ = sh.set_screen_share_private(def.privacy_shield_default)
-            spattershot.macos.pins_set_privacy(def.privacy_shield_default)
             ui_state.quick_menu.set_shield(def.privacy_shield_default)
             ui_state.hotkey_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, def)
             ui_state.hotkey_full_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, def)

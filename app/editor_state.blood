@@ -179,11 +179,6 @@ pub struct TimerState {
     pub panel: Option<HudPanel<CountdownState, CountdownMsg>> = .None
 }
 
-pub struct PinEntry {
-    pub id: u64
-    pub doc: spattershot.core.Document
-}
-
 /// Pure cancellation of active timer and scroll states; returns `(had_timer, had_scroll)` so callers can close native HUDs.
 pub fn cancel_active_timer_and_scroll(mut timer: TimerState, mut scroll: ScrollSession) -> (bool, bool) {
     let had_timer = timer.active
@@ -625,7 +620,6 @@ pub struct UiState {
     pub frame_menu_open: bool = false
     pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
     pub quick_menu: QuickMenu = QuickMenu {}
-    pub pin_count: u32 = 0u32
     pub text_ed: TextEditorState = TextEditorState {}
     pub selected: Option<spattershot.core.Selection> = .None
     pub sel_overlay: SelectedOverlay = SelectedOverlay {}

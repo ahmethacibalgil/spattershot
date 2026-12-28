@@ -5,9 +5,7 @@ namespace spattershot.app
 
 const EV_TRAY_WAKE: u32 = 40u32
 const EV_OCR_DONE: u32 = 41u32
-const EV_OVERLAY_WAKE: u32 = 42u32
 const EXTERNAL_TEX_SLOT: u32 = 1u32
-const MAX_PINS: u64 = 8u64
 
 pub fn write_line(s: str) needs { std.sys.Stdio } {
     let _ = try std.sys.Stdio.write_out("${s}\n")
@@ -88,8 +86,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let tray_wake: Option<ui.FdWake> = if tray_fd >= 0 { sh.watch_fd(tray_fd, EV_TRAY_WAKE) } else { .None }
         let ocr_fd = spattershot.macos.ocr_init_fd()
         let ocr_wake: Option<ui.FdWake> = if ocr_fd >= 0 { sh.watch_fd(ocr_fd, EV_OCR_DONE) } else { .None }
-        let overlay_fd = spattershot.macos.overlay_init_fd()
-        let overlay_wake: Option<ui.FdWake> = if overlay_fd >= 0 { sh.watch_fd(overlay_fd, EV_OVERLAY_WAKE) } else { .None }
 
         let hk_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, persisted)
         let hkf_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, persisted)
@@ -206,7 +202,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             let resized = false
             let tray_woke = false
             let ocr_woke = false
-            let overlay_woke = false
             let now = std.perf.now_ns()
 
             // Live Screen Recording permission polling (every 2s while missing) so banner clears automatically once granted.
@@ -338,7 +333,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
                 if ev.kind == EV_TRAY_WAKE { tray_woke = true; continue }
                 if ev.kind == EV_OCR_DONE { ocr_woke = true; continue }
-                if ev.kind == EV_OVERLAY_WAKE { overlay_woke = true; continue }
                 if sh.event_input(ev, ptr_x, ptr_y) is .Some(inp) {
                     if ui_state.settings_open && ui_state.custom_hk_recording && ui_state.custom_hk_editing != 0u32 {
                         if inp is ui.Input.Key { key, mods } {
@@ -482,68 +476,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if tray_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
-            // Poll events of the pinned screenshots
-            while running {
-                let (ov_kind, ov_id) = spattershot.macos.overlay_poll_event()
-                if ov_kind == spattershot.macos.OV_NONE { break }
-                if ov_kind == spattershot.macos.OV_PIN_COPY {
-                    if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
-                        if export_clean_png_native(pins[pi].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
-                            let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
-                            ui_state.show_toast("Copied pinned screenshot", std.perf.now_ns())
-                            dirty = true
-                        }
-                    }
-                } else if ov_kind == spattershot.macos.OV_PIN_SAVE {
-                    if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
-                        if save_clean_export_to_dir(pins[pi].doc, RenderCache {}, ui_state.settings) is .Some((_, kb, ext)) {
-                            if ui_state.settings.auto_copy_on_save {
-                                if export_clean_png_native(pins[pi].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
-                                    let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
-                                }
-                                ui_state.show_toast("Saved pinned .${ext} (${kb} KB) & copied", std.perf.now_ns())
-                            } else {
-                                ui_state.show_toast("Saved pinned .${ext} (${kb} KB)", std.perf.now_ns())
-                            }
-                            dirty = true
-                        }
-                    }
-                } else if ov_kind == spattershot.macos.OV_PIN_EDIT {
-                    spattershot.macos.pin_close(ov_id)
-                    if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
-                        if remove_pin_by_idx(mut pins, pi) is .Some(entry) {
-                            ui_state.pin_count = spattershot.macos.pin_count()
-                            ui_state.quick_menu.close()
-                            cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
-                            let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
-                            doc = history.push_new(ui_state.has_image, move prev, move entry.doc)
-                            cache.has_pixels = false
-                            ui_state.has_image = true
-                            ui_state.history_count = history.len()
-                            ui_state.history_idx = history.active_idx
-                            ui_state.reset_zoom()
-                            ui_state.selected = .None
-                            ui_state.sel_freehand_pts = []
-                            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                            sh.set_visible(true)
-                            ui_state.window_visible = true
-                            ui_state.status_msg = "Editing pinned screenshot"
-                            dirty = true
-                        }
-                    }
-                } else if ov_kind == spattershot.macos.OV_PIN_CLOSE {
-                    spattershot.macos.pin_close(ov_id)
-                    if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
-                        let _ = remove_pin_by_idx(mut pins, pi)
-                    }
-                    ui_state.pin_count = spattershot.macos.pin_count()
-                }
-            }
-            if overlay_woke {
-                if overlay_wake is .Some(wfd) { let _ = wfd.rearm() }
-            }
-
             if running {
+                // Before the menu, which opens above the pins.
+                if tick_pins(mut pins, sh, ui_state.privacy_shield, scroll.active) is .Some((pi, msg)) {
+                    handle_pin_action(pi, msg, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job, mut pins)
+                    dirty = true
+                }
                 if ui_state.quick_menu.tick(sh, ui_state.settings.quick_access_timeout_s, ui_state.ocr_scanning) is .Some(act) {
                     handle_quick_key(act, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job, mut pins)
                     dirty = true
@@ -558,6 +496,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     timer.active = false
                     timer.close_panel()
                     ui_state.hud_toast.close()
+                    conceal_pins(mut pins)
                     spattershot.macos.sleep_ms(60u32)
                     let cap_img: Option<image.Image> = match timer.target {
                         .Area | .PreviousArea => match timer.rect {
@@ -680,10 +619,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         timer.close_panel()
         ui_state.hud_toast.close()
         scroll.close()
-        spattershot.macos.pin_close_all()
+        close_all_pins(mut pins)
         unregister_all_hotkeys(mut sh)
-        match move overlay_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
-        spattershot.macos.overlay_destroy()
         match move ocr_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
         spattershot.macos.ocr_destroy()
         match move tray_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }

@@ -112,7 +112,7 @@ sudo pacman -U ./spattershot-1.0.1-1-*.pkg.tar.zst
 - **10 GPU Annotation Tools:** `Select`, `Redact`, `Arrow`, `Box`, `Mark` (highlighter), `Text` (UTF-8 & Turkish support), `Step` badges, `Spotlight` focus mask, `Freehand`, and `Crop`.
 - **Beautify Framing:** `Gradient`, `Custom Image`, `Blurred`, and `Transparent` backgrounds with aspect presets (`Auto`, `16:9`, `4:3`, `1:1`), corner radius, padding, and shadow.
 - **Every Capture Mode You Need:** Area, Window, Fullscreen, Previous Area, Countdown Timer (`3s` / `5s`), and **Scrolling Capture** with vertical stitching and sticky header/footer detection.
-- **Floating Pinned Windows:** Pin up to 8 concurrent always-on-top screenshots with scroll-wheel opacity control and Privacy Shield (`NSWindowSharingNone` / `WDA_EXCLUDEFROMCAPTURE`). Linux has no equivalent: there the shield only keeps pins out of SpatterShot's own captures.
+- **Floating Pinned Windows:** Pin up to 8 always-on-top screenshots that you can drag, resize, and fade with the wheel, with Privacy Shield (`NSWindowSharingNone` / `WDA_EXCLUDEFROMCAPTURE`). Linux has no equivalent: there the shield only keeps pins out of SpatterShot's own captures.
 - **Tabbed Preferences & Live Hotkey Recorder:** 4 clean tabs (`Shortcuts`, `Redaction`, `Frame`, `Export`), 7 global capture shortcut slots (`Area`, `Fullscreen`, `Prev Area`, `Scroll`, `Capture OCR`, `Capture Copy`, `Capture Pin`), live key-combo recording, and conflict detection.
 - **Background-Ready Workflow:** Closing the window hides SpatterShot to your Menu Bar / System Tray; 40-step full Undo/Redo, 5-capture in-memory history, wall-clock EXIF-free `PNG`/`JPEG` exports (`spattershot-YYYY-MM-DD_HH-MM-SS`), `@1x` web sizing, and clipboard privacy flags.
 
@@ -125,9 +125,9 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 | Layer | Language | Share | Responsibility |
 |---|---|---:|---|
 | `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~58%** (~16.0k LOC) | GPU editor UI, image scaling, JPEG/PNG export, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
-| `macos/bridge_*.m` | Objective-C (ARC) | **~12%** (~3.4k LOC) | Apple Vision OCR, ImageIO decode, CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
-| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~17%** (~4.7k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
-| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~13%** (~3.6k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
+| `macos/bridge_*.m` | Objective-C (ARC) | **~12%** (~3.4k LOC) | Apple Vision OCR, ImageIO decode, CoreText, NSStatusItem tray, area picker, TCC Screen Recording |
+| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~17%** (~4.7k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, area picker, PerMonitorV2 DPI |
+| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~13%** (~3.6k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, tray |
 
 ### Platform Status
 

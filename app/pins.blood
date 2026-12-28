@@ -1,0 +1,329 @@
+/// Pinned screenshots: small windows that stay above other apps until they are closed.
+namespace spattershot.app
+
+pub const MAX_PINS: u64 = 8u64
+const PIN_MIN_W: f32 = 120.0
+const PIN_MIN_H: f32 = 80.0
+const PIN_HANDLE: f32 = 20.0
+const DOUBLE_CLICK_NS: u64 = 400_000_000u64
+
+@derive(Copy, Eq, Show)
+pub enum PinMsg { Copy, Save, Edit, Opacity, Close }
+
+pub struct PinState {
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// Size of the image on screen; the window is larger when the buttons need the room.
+    pub image_w: f32 = 1.0
+    pub image_h: f32 = 1.0
+    pub opacity: f32 = 1.0
+    pub hover: bool = false
+    pub clicked: Option<PinMsg> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum PinZone { Body, Buttons, Handle }
+
+@derive(Copy, Eq, Show)
+pub enum PinDrag {
+    Idle
+    /// Moving; holds the point of the pin that the pointer took.
+    Move(f32, f32)
+    /// Resizing; holds the distance from the pointer to the image's right edge.
+    Resize(f32)
+}
+
+pub struct PinEntry {
+    pub doc: spattershot.core.Document
+    /// Image for a window that is still to be opened.
+    pub preview: Option<image.Image> = .None
+    /// The image at its real size, in points; 0 until the window opens for the first time.
+    pub full_w: f32 = 0.0
+    pub full_h: f32 = 0.0
+    pub zoom: f32 = 1.0
+    pub opacity: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub drag: PinDrag = .Idle
+    pub body_click_ns: u64 = 0u64
+    pub shield: bool = true
+    pub visible: bool = true
+    pub panel: Option<HudPanel<PinState, PinMsg>> = .None
+}
+
+pub fn pin_size(image_w: f32, image_h: f32) -> (f32, f32) {
+    (std.f32.max(PIN_MIN_W, image_w), std.f32.max(PIN_MIN_H, image_h))
+}
+
+/// Real size when it fits, otherwise small enough for the screen.
+pub fn pin_first_zoom(w: f32, h: f32, screen: ui.Rect) -> f32 {
+    let max_w = std.f32.min(640.0, screen.w - 80.0)
+    let max_h = std.f32.min(480.0, screen.h - 80.0)
+    std.f32.min(1.0, std.f32.min(max_w / w, max_h / h))
+}
+
+/// Zoom for an image that should become `want_w` wide with its window's top left corner at `at`:
+/// never past the edge of the screen and never too small to see.
+pub fn pin_zoom_for(want_w: f32, full: (f32, f32), at: (f32, f32), screen: ui.Rect) -> f32 {
+    let least = std.f32.max(40.0 / full.0, 40.0 / full.1)
+    let room_w = (screen.x + screen.w - at.0) / full.0
+    let room_h = (screen.y + screen.h - at.1) / full.1
+    let most = std.f32.max(least, std.f32.min(room_w, room_h))
+    clamp_f32(want_w / full.0, least, most)
+}
+
+/// In the middle of the screen; each further pin a little lower and to the right.
+pub fn pin_origin(w: f32, h: f32, screen: ui.Rect, nth: u64) -> (f32, f32) {
+    let step = nth.to_f32() * 24.0
+    (
+        clamp_f32(screen.x + (screen.w - w) / 2.0 + step, screen.x + 12.0, screen.x + screen.w - w - 12.0),
+        clamp_f32(screen.y + (screen.h - h) / 2.0 + step, screen.y + 12.0, screen.y + screen.h - h - 12.0),
+    )
+}
+
+pub fn pin_bar_size(w: f32) -> (f32, f32) { if w >= 224.0 { (216.0, 30.0) } else { (112.0, 55.0) } }
+
+pub fn pin_zone(x: f32, y: f32, w: f32, h: f32) -> PinZone {
+    let (bar_w, bar_h) = pin_bar_size(w)
+    if x >= w - 4.0 - bar_w && y < 4.0 + bar_h { return .Buttons }
+    if x >= w - PIN_HANDLE && y >= h - PIN_HANDLE { return .Handle }
+    .Body
+}
+
+pub fn next_pin_opacity(now: f32) -> f32 {
+    if now > 0.9 { 0.8 } else if now > 0.7 { 0.6 } else if now > 0.45 { 0.35 } else { 1.0 }
+}
+
+fn pin_button(mut v: ui.View<PinMsg>, key: str, label: str, w: f32, bg: ui.Color, msg: PinMsg) {
+    let white = ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+    let st = v.style(ui.Style { radius: 6.0, bg: .Some(bg), border_w: 1.0, border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.55)) })
+    let txt = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(white) })
+    v.row(key, ui.Box { w: .Fixed(w), h: .Fixed(22.0), align: .Center, justify: .Center, style: st }) { mut v => v.text("label", label, txt) }
+    v.on_click(msg)
+}
+
+pub fn draw_pin(s: PinState, mut v: ui.View<PinMsg>) {
+    let (w, h) = pin_size(s.image_w, s.image_h)
+    let grey = ui.Color.srgb(46u8, 51u8, 66u8, 0.95)
+    let blue = ui.Color.srgb(51u8, 117u8, 240u8, 0.95)
+    let pct = "${(s.opacity * 100.0 + 0.5).to_u32()}%"
+    let back = v.style(ui.Style { bg: .Some(ui.Color.srgb(15u8, 18u8, 26u8, 1.0)), opacity: s.opacity })
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.22)) })
+    v.stack("pin", ui.Box.fill()) { mut v =>
+        v.row("back", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: back }) { mut v =>
+            v.image("image", ui.Size { w: s.image_w, h: s.image_h }, s.image)
+        }
+        v.row("edge", ui.Box { w: .Fill, h: .Fill, style: edge }) { _ => }
+        if s.hover {
+            let bar = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.srgb(18u8, 20u8, 31u8, 0.9)), pad: ui.Insets.all(4.0) })
+            let (bar_w, bar_h) = pin_bar_size(w)
+            v.col("top", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: w - bar_w - 4.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                if w >= 224.0 {
+                    v.row("bar", ui.Box { w: .Fixed(bar_w), h: .Fixed(bar_h), gap: 3.0, style: bar }) { mut v =>
+                        pin_button(mut v, "copy", "Copy", 42.0, blue, .Copy)
+                        pin_button(mut v, "save", "Save", 42.0, grey, .Save)
+                        pin_button(mut v, "edit", "Edit", 40.0, grey, .Edit)
+                        pin_button(mut v, "opacity", pct, 44.0, grey, .Opacity)
+                        pin_button(mut v, "close", "×", 28.0, hud_red(), .Close)
+                    }
+                } else {
+                    v.col("bar", ui.Box { w: .Fixed(bar_w), h: .Fixed(bar_h), gap: 3.0, style: bar }) { mut v =>
+                        v.row("one", ui.Box { w: .Fill, h: .Fixed(22.0), gap: 3.0 }) { mut v =>
+                            pin_button(mut v, "copy", "Copy", 38.0, blue, .Copy)
+                            pin_button(mut v, "save", "Save", 38.0, grey, .Save)
+                            pin_button(mut v, "close", "×", 22.0, hud_red(), .Close)
+                        }
+                        v.row("two", ui.Box { w: .Fill, h: .Fixed(22.0), gap: 3.0 }) { mut v =>
+                            pin_button(mut v, "edit", "Edit", 50.0, grey, .Edit)
+                            pin_button(mut v, "opacity", pct, 51.0, grey, .Opacity)
+                        }
+                    }
+                }
+            }
+            let handle = ui.Insets { left: w - PIN_HANDLE, top: h - PIN_HANDLE, right: 0.0, bottom: 0.0 }
+            v.col("corner", ui.Box { w: .Fill, h: .Fill, pad: handle }) { mut v =>
+                v.canvas_static("handle", ui.Size { w: PIN_HANDLE, h: PIN_HANDLE }) { mut c => paint_pin_handle(mut c) }
+            }
+        }
+    }
+}
+
+fn paint_pin_handle(mut c: ui.canvas.Ctx) {
+    for line in [(5.0f32, 3.4f32, ui.Color.srgb(0u8, 0u8, 0u8, 0.6)), (5.0f32, 1.4f32, ui.Color.srgb(255u8, 255u8, 255u8, 0.9))] {
+        let (from, width, ink) = line
+        let st = ui.canvas.StrokeStyle { width, ink }
+        c.line(ui.canvas.Pt.new(from, 16.0), ui.canvas.Pt.new(16.0, from), st)
+        c.line(ui.canvas.Pt.new(from + 6.0, 16.0), ui.canvas.Pt.new(16.0, from + 6.0), st)
+    }
+}
+
+pub fn on_pin(mut s: PinState, move msg: PinMsg, move cmds: ui.Cmds<PinMsg>) -> ui.Cmds<PinMsg> {
+    s.clicked = .Some(msg)
+    move cmds
+}
+
+pub fn PinEntry.close_panel(mut e: PinEntry) needs { ui.WindowHost } {
+    let held = std.mem.replace(mut e.panel, Option<HudPanel<PinState, PinMsg>>.None)
+    match move held { .Some(p) => { let q = move p; q.close() }, .None => {} }
+}
+
+pub fn close_all_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost } {
+    for i in 0..pins.len() { pins[i].close_panel() }
+    pins.clear()
+}
+
+/// Linux has no way to keep a window out of captures, so shielded pins leave the screen before one.
+/// `tick_pins` brings them back.
+pub fn conceal_pins(mut pins: Vec<PinEntry>) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if !(std.os.target() is .Linux) { return }
+    let hid = false
+    for i in 0..pins.len() {
+        if pins[i].shield && pins[i].visible && pins[i].panel is .Some(_) {
+            pins[i].set_visible(false)
+            hid = true
+        }
+    }
+    // Time for the window manager or compositor to repaint.
+    if hid { spattershot.macos.sleep_ms(60u32) }
+}
+
+fn PinEntry.set_visible(mut e: PinEntry, visible: bool) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if e.visible == visible { return }
+    let held = std.mem.replace(mut e.panel, Option<HudPanel<PinState, PinMsg>>.None)
+    match move held {
+        .Some(p) => {
+            let q = move p
+            q.set_visible(visible)
+            // Some window managers place a window again when it comes back.
+            if visible { q.move_to((e.x, e.y)) }
+            e.visible = visible
+            e.panel = .Some(move q)
+        }
+        .None => {}
+    }
+}
+
+fn PinEntry.open_panel(mut e: PinEntry, sh: ui.Window, nth: u64, shield: bool) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    let fresh = std.mem.replace(mut e.preview, Option<image.Image>.None)
+    let img = match move fresh { .Some(i) => move i, .None => render_doc_native(e.doc, .None) }
+    if img.w == 0u32 || img.h == 0u32 { return }
+    let screen = hud_screen(sh)
+    if e.full_w <= 0.0 {
+        e.full_w = img.w.to_f32() / screen.scale
+        e.full_h = img.h.to_f32() / screen.scale
+        e.zoom = pin_first_zoom(e.full_w, e.full_h, screen.usable)
+        let (w, h) = pin_size(e.full_w * e.zoom, e.full_h * e.zoom)
+        let (x, y) = pin_origin(w, h, screen.usable, nth)
+        e.x = x
+        e.y = y
+    }
+    let state = PinState { image_w: e.full_w * e.zoom, image_h: e.full_h * e.zoom, opacity: e.opacity }
+    let size = pin_size(state.image_w, state.image_h)
+    let p = HudPanel<PinState, PinMsg>.prepare("SpatterShot Pin", size, (e.x, e.y), screen, .OverlayHud { start_hidden: true }, move state, .Some(.Top))
+    let _ = p.sh.set_window_level(.Floating)
+    let _ = p.sh.set_screen_share_private(shield)
+    p.state.image = p.sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+    p.sh.set_visible(true)
+    e.shield = shield
+    e.visible = true
+    e.drag = .Idle
+    e.panel = .Some(move p)
+}
+
+/// Follows the pointer while the button is down.
+fn PinEntry.follow(mut e: PinEntry, mut p: HudPanel<PinState, PinMsg>, sh: ui.Window) needs { ui.WindowHost, spattershot.macos.Sys } {
+    let screen = hud_screen(sh)
+    match e.drag {
+        .Idle => {}
+        .Move(gx, gy) => {
+            // The pointer's place in the window changes with every move of the window, so take
+            // its place on the screen. Wayland does not tell it; there the pin jumps at the end.
+            let to = match hud_pointer(p.scale) {
+                .Some((x, y)) => (x - gx, y - gy)
+                .None => (e.x + p.ptr_x - gx, e.y + p.ptr_y - gy)
+            }
+            e.x = to.0
+            e.y = to.1
+            p.move_to(to)
+        }
+        .Resize(gap) => {
+            let zoom = pin_zoom_for(p.ptr_x + gap, (e.full_w, e.full_h), (e.x, e.y), screen.usable)
+            if (zoom - e.zoom).abs() * e.full_w >= 0.5 {
+                e.zoom = zoom
+                p.state.image_w = e.full_w * zoom
+                p.state.image_h = e.full_h * zoom
+                let (w, h) = pin_size(p.state.image_w, p.state.image_h)
+                p.resize(w, h)
+            }
+        }
+    }
+}
+
+/// Draws the pins and returns a button the user pressed, with the index of its pin.
+/// `hidden` keeps shielded pins off the screen on Linux while a scrolling capture runs.
+pub fn tick_pins(mut pins: Vec<PinEntry>, sh: ui.Window, shield: bool, hidden: bool) -> Option<(u64, PinMsg)> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    let result: Option<(u64, PinMsg)> = .None
+    for i in 0..pins.len() {
+        let hide = hidden && shield && std.os.target() is .Linux
+        if hide && pins[i].panel is .None { continue }
+        if pins[i].panel is .None { pins[i].open_panel(sh, i, shield) }
+        pins[i].set_visible(!hide)
+        if pins[i].tick(sh, shield) is .Some(msg) {
+            if result is .None { result = .Some((i, msg)) }
+        }
+    }
+    result
+}
+
+fn PinEntry.tick(mut e: PinEntry, sh: ui.Window, shield: bool) -> Option<PinMsg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    let held = std.mem.replace(mut e.panel, Option<HudPanel<PinState, PinMsg>>.None)
+    let .Some(held_panel) = move held else { return .None }
+    let p = move held_panel
+    if e.shield != shield {
+        e.shield = shield
+        let _ = p.sh.set_screen_share_private(shield)
+    }
+    p.pump(draw_pin, on_pin)
+    let (w, h) = pin_size(p.state.image_w, p.state.image_h)
+    let clicked = std.mem.replace(mut p.state.clicked, Option<PinMsg>.None)
+    if clicked == .Some(.Opacity) {
+        e.opacity = next_pin_opacity(e.opacity)
+        clicked = .None
+    }
+    if p.scrolled != 0.0 { e.opacity = clamp_f32(e.opacity + clamp_f32(p.scrolled * 0.004, -0.08, 0.08), 0.25, 1.0) }
+
+    if p.down_at is .Some((x, y)) {
+        let now = std.perf.now_ns()
+        match pin_zone(x, y, w, h) {
+            .Buttons => {}
+            .Handle => e.drag = .Resize(p.state.image_w - x)
+            .Body => {
+                if now - e.body_click_ns < DOUBLE_CLICK_NS { clicked = .Some(.Edit) }
+                e.body_click_ns = now
+                e.drag = .Move(x, y)
+            }
+        }
+    }
+    let layered = p.sh.uses_layer_shell()
+    let reopen = false
+    if e.drag != .Idle {
+        // Wayland cannot move or resize this kind of window, so it opens again in its new place.
+        if !layered { e.follow(mut p, sh) }
+        if p.released {
+            if layered {
+                let (x0, y0, zoom) = (e.x, e.y, e.zoom)
+                e.follow(mut p, sh)
+                reopen = e.zoom != zoom || (e.x - x0).abs() + (e.y - y0).abs() > 3.0
+            }
+            e.drag = .Idle
+        }
+    }
+
+    let hover = p.has_pointer(w, h) || e.drag != .Idle
+    if hover != p.state.hover || e.opacity != p.state.opacity {
+        p.state.hover = hover
+        p.state.opacity = e.opacity
+        p.dirty = true
+    }
+    if reopen && clicked is .None { p.close() } else { e.panel = .Some(move p) }
+    clicked
+}

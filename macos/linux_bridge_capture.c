@@ -315,27 +315,16 @@ static uint64_t capture_fullscreen_now(void) {
     return 0u;
 }
 
-// Time for the window manager or compositor to repaint after our windows leave the screen.
-#define CONCEAL_SETTLE_MS 60u
-
-
 uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     spatter_capture_free();
     if (w == 0 || h == 0) return 0u;
-    bool hid_pins = spatter_lnx_pins_conceal();
-    if (hid_pins) spatter_sleep_ms(CONCEAL_SETTLE_MS);
-    uint64_t len = capture_rect_now(x, y, w, h);
-    spatter_lnx_pins_reveal();
-    return len;
+    return capture_rect_now(x, y, w, h);
 }
 
 uint64_t spatter_capture_fullscreen_begin(uint32_t display_idx) {
     (void)display_idx;
     spatter_capture_free();
-    if (spatter_lnx_pins_conceal()) spatter_sleep_ms(CONCEAL_SETTLE_MS);
-    uint64_t len = capture_fullscreen_now();
-    spatter_lnx_pins_reveal();
-    return len;
+    return capture_fullscreen_now();
 }
 
 uint64_t spatter_capture_w(void) { return g_cap_w; }
@@ -575,7 +564,7 @@ uint32_t spatter_select_window_rect(void) {
     if (spatter_lnx_is_wayland() || !spatter_lnx_gtk_ensure()) return spatter_select_screen_rect();
     g_sel_x = g_sel_y = 0;
     g_sel_w = g_sel_h = 0;
-    spatter_sleep_ms(CONCEAL_SETTLE_MS); // let our own editor window finish hiding
+    spatter_sleep_ms(60u); // let our own editor window finish hiding
     collect_x11_windows();
     if (g_win_rect_count == 0) return spatter_select_screen_rect();
     return run_gtk_picker(true);
@@ -628,19 +617,6 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     return spatter_lnx_run_argv(argv, NULL, 0, NULL, NULL) == 0 ? 1u : 0u;
 }
 
-static bool g_scroll_pins_hidden = false;
-
-// Keeps shielded pins off screen for the whole session instead of blinking on every frame.
-void spatter_scroll_session(uint32_t active) {
-    if (active && !g_scroll_pins_hidden) {
-        (void)spatter_lnx_pins_conceal();
-        g_scroll_pins_hidden = true;
-    } else if (!active && g_scroll_pins_hidden) {
-        g_scroll_pins_hidden = false;
-        spatter_lnx_pins_reveal();
-    }
-}
-
 float spatter_primary_screen_height(void) { return 0.0f; }
 
 uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
@@ -650,7 +626,10 @@ uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
     if (!ptr) return 0u;
     int x = 0, y = 0;
     gdk_device_get_position(ptr, NULL, &x, &y);
-    xy_out[0] = (float)x;
-    xy_out[1] = (float)y;
+    // GDK counts in its own units; the app expects pixels.
+    GdkMonitor *mon = gdk_display_get_monitor_at_point(gdk_display_get_default(), x, y);
+    int k = mon ? gdk_monitor_get_scale_factor(mon) : 1;
+    xy_out[0] = (float)(x * k);
+    xy_out[1] = (float)(y * k);
     return 1u;
 }

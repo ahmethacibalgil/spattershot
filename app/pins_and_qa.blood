@@ -49,13 +49,6 @@ pub fn clone_doc_for_pin(doc: spattershot.core.Document) -> spattershot.core.Doc
     out
 }
 
-pub fn find_pin_idx(pins: [PinEntry], id: u64) -> Option<u64> {
-    for i in 0..pins.len() {
-        if pins[i].id == id { return .Some(i) }
-    }
-    .None
-}
-
 pub fn remove_pin_by_idx(mut pins: Vec<PinEntry>, drop_idx: u64) -> Option<PinEntry> {
     if drop_idx >= pins.len() { return .None }
     let kept: Vec<PinEntry> = []
@@ -84,16 +77,69 @@ pub fn create_pin_from_doc(
         return
     }
     let rendered = render_doc_native(doc, .None)
-    let id = spattershot.macos.pin_create(
-        rendered.pixels.view_of(), rendered.w, rendered.h, ui_state.privacy_shield,
-    )
-    if id > 0u64 {
-        pins.push(PinEntry { id, doc: clone_doc_for_pin(doc) })
-        ui_state.pin_count = spattershot.macos.pin_count()
-        ui_state.status_msg = "Pinned floating screenshot (#${ui_state.pin_count})"
-        ui_state.show_toast("Pinned floating screenshot", std.perf.now_ns())
-    } else {
-        ui_state.show_toast("Could not create pinned screenshot", std.perf.now_ns())
+    pins.push(PinEntry { doc: clone_doc_for_pin(doc), preview: .Some(move rendered) })
+    ui_state.status_msg = "Pinned floating screenshot (#${pins.len()})"
+    ui_state.show_toast("Pinned floating screenshot", std.perf.now_ns())
+}
+
+/// Does what the user pressed on a pin.
+pub fn handle_pin_action(
+    idx: u64,
+    msg: PinMsg,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    mut active_ocr_job: u64,
+    mut pins: Vec<PinEntry>,
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    match msg {
+        .Opacity => {}
+        .Copy => {
+            if export_clean_png_native(pins[idx].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
+                let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
+                ui_state.show_toast("Copied pinned screenshot", std.perf.now_ns())
+            }
+        }
+        .Save => {
+            if save_clean_export_to_dir(pins[idx].doc, RenderCache {}, ui_state.settings) is .Some((saved, kb, ext)) {
+                let copied = if ui_state.settings.auto_copy_on_save { " & copied" } else { "" }
+                if ui_state.settings.auto_copy_on_save {
+                    if export_clean_png_native(pins[idx].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
+                        let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
+                    }
+                }
+                ui_state.show_everywhere("Saved pinned .${ext} (${kb} KB)${copied}", .Success, parent_dir(saved), 3000u32)
+            } else {
+                ui_state.show_everywhere("Save failed - check folder permissions", .Error, "", 3500u32)
+            }
+        }
+        .Close => {
+            pins[idx].close_panel()
+            let _ = remove_pin_by_idx(mut pins, idx)
+        }
+        .Edit => {
+            pins[idx].close_panel()
+            if remove_pin_by_idx(mut pins, idx) is .Some(entry) {
+                ui_state.quick_menu.close()
+                cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
+                let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
+                doc = history.push_new(ui_state.has_image, move prev, move entry.doc)
+                cache.has_pixels = false
+                ui_state.has_image = true
+                ui_state.history_count = history.len()
+                ui_state.history_idx = history.active_idx
+                ui_state.reset_zoom()
+                ui_state.selected = .None
+                ui_state.sel_freehand_pts = []
+                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+                sh.set_visible(true)
+                ui_state.window_visible = true
+                ui_state.status_msg = "Editing pinned screenshot"
+            }
+        }
     }
 }
 

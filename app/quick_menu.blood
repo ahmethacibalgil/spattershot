@@ -312,12 +312,7 @@ fn QuickMenu.open_panel(mut m: QuickMenu, sh: ui.Window) needs { ui.WindowHost, 
     let screen = hud_screen(sh)
     let size = if m.ring { (QUICK_RING, QUICK_RING) } else { (QUICK_CARD_W, QUICK_CARD_H) }
     let at = if m.ring {
-        let k = if std.os.target() is .Windows { screen.scale } else { 1.0 }
-        let pointer: Option<(f32, f32)> = match spattershot.macos.pointer_position() {
-            .Some((x, y)) => .Some((x / k, y / k))
-            .None => .None
-        }
-        ring_origin(pointer, screen.usable)
+        ring_origin(hud_pointer(screen.scale), screen.usable)
     } else {
         card_origin(screen.usable, std.os.target() is .MacOs)
     }

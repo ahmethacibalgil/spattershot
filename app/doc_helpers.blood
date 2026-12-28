@@ -397,8 +397,10 @@ pub fn prepare_for_capture(
     mut timer: TimerState,
     mut scroll: ScrollSession,
     mut sh: ui.Window,
+    mut pins: Vec<PinEntry>,
 ) needs { ui.WindowHost, spattershot.macos.Sys } {
     ui_state.hud_toast.close()
+    conceal_pins(mut pins)
     scroll.close()
     let (had_timer, _) = cancel_active_timer_and_scroll(mut timer, mut scroll)
     if had_timer { timer.close_panel() }

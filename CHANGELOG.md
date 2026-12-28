@@ -7,6 +7,7 @@
 - The controls of a scrolling capture are one Blood window on every platform too. They sit beside the captured area, or in the corner of the screen when there is no room.
 - The message after a save is one Blood panel on every platform, at the top of the screen. A click opens the folder, on macOS and Linux too. Linux no longer sends it as a desktop notification.
 - The quick menu, both as a ring and as a corner card, is one Blood panel on every platform. It has the same order, colors, and keys everywhere. Its keys work while the pointer is over it, and otherwise belong to the app you are using.
+- Pinned screenshots are one Blood window on every platform. They open at their real size, move with a drag, and resize from the corner. Copy, Save, Edit, opacity, and Close appear under the pointer, the wheel changes the opacity, and a double-click opens the editor. Before, only macOS could resize them, and Windows had no Edit button.
 
 ### Fixed
 - Windows: a settings file without shortcuts, for example from an older version, no longer switches to the macOS shortcuts.

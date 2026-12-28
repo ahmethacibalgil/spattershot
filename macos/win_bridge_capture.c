@@ -332,9 +332,6 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     return SendInput(3, in, sizeof(INPUT)) == 3 ? 1u : 0u;
 }
 
-// Only Linux has work to do here: it keeps shielded pins hidden while it takes frames.
-void spatter_scroll_session(uint32_t active) { (void)active; }
-
 float spatter_primary_screen_height(void) { return 0.0f; }
 
 uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
@@ -550,8 +547,4 @@ uint32_t spatter_select_window_rect(void) {
         return spatter_select_screen_rect();
     }
     return 1u;
-}
-
-void spatter_win_pump_capture_windows(void) {
-    MSG msg;
 }

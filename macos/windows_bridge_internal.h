@@ -37,13 +37,3 @@ double spatter_win_dpi_scale_for_hwnd(HWND hwnd);
 
 // COM initialization helper for calling thread.
 void spatter_ensure_com_initialized(void);
-
-// Applies or removes WDA_EXCLUDEFROMCAPTURE on a native HWND.
-void spatter_apply_privacy_shield(HWND hwnd, uint32_t privacy_shield);
-
-// Thread-safe overlay event ring queue.
-void spatter_overlay_emit(uint32_t kind, uint64_t target_id);
-
-// Non-blocking message pumps for auxiliary native windows (never steals main UI window messages).
-void spatter_win_pump_capture_windows(void);
-void spatter_win_pump_pin_windows(void);

@@ -18,14 +18,9 @@ pub const TRAY_TIMER_5S_AREA: i32 = 10
 pub const TRAY_TIMER_3S_FULLSCREEN: i32 = 11
 pub const TRAY_SCROLL_CAPTURE: i32 = 12
 
-pub const OV_NONE: u32 = 0u32
 
 
 
-pub const OV_PIN_COPY: u32 = 30u32
-pub const OV_PIN_EDIT: u32 = 31u32
-pub const OV_PIN_CLOSE: u32 = 32u32
-pub const OV_PIN_SAVE: u32 = 33u32
 
 @derive(Copy, Eq, Show)
 pub struct CapturedRect {
@@ -99,10 +94,6 @@ pub shareable extern service Sys {
     priv fn get_launch_at_login() -> u32 = "spatter_get_launch_at_login";
     priv fn set_launch_at_login(enabled: u32) -> u32 = "spatter_set_launch_at_login";
     priv fn set_cursor_hidden(hidden: u32) = "spatter_set_cursor_hidden";
-    priv fn overlay_init_fd() -> i32 = "spatter_overlay_init_fd";
-    priv fn overlay_poll_next() -> u32 = "spatter_overlay_poll_next";
-    priv fn overlay_last_id() -> u64 = "spatter_overlay_last_id";
-    priv fn overlay_destroy() = "spatter_overlay_destroy";
     priv fn select_screen_rect() -> u32 = "spatter_select_screen_rect";
     priv fn picker_smoke_test() -> u32 = "spatter_picker_smoke_test";
     priv fn selected_x() -> i32 = "spatter_selected_x";
@@ -113,15 +104,8 @@ pub shareable extern service Sys {
     priv fn sleep_ms(ms: u32) = "spatter_sleep_ms";
     priv fn can_post_scroll() -> u32 = "spatter_can_post_scroll";
     priv fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> u32 = "spatter_scroll_send_wheel";
-    priv fn scroll_session(active: u32) = "spatter_scroll_session";
     priv fn primary_screen_height() -> f32 = "spatter_primary_screen_height";
     priv fn pointer_position(mut xy: [f32]) -> u32 = "spatter_pointer_position";
-    priv fn pin_create(rgba: [u8], w: u64, h: u64, privacy_shield: u32) -> u64 = "spatter_pin_create";
-    priv fn pin_close(pin_id: u64) = "spatter_pin_close";
-    priv fn pin_close_all() = "spatter_pin_close_all";
-    priv fn pin_count() -> u32 = "spatter_pin_count";
-    priv fn pins_set_privacy(privacy_shield: u32) = "spatter_pins_set_privacy";
-    priv fn pin_action_bar_fits(pin_id: u64) -> u32 = "spatter_pin_action_bar_fits";
     priv fn clipboard_write_text_ex(utf8: [u8], transient: u32) -> u64 = "spatter_clipboard_write_text_ex";
     priv fn format_local_timestamp(mut out: [u8]) -> u64 = "spatter_format_local_timestamp";
     priv fn capture_rect_begin(x: i32, y: i32, w: u32, h: u32) -> u64 = "spatter_capture_rect_begin";
@@ -345,22 +329,6 @@ pub fn set_cursor_hidden(hidden: bool) needs { Sys } {
     Sys.set_cursor_hidden(if hidden { 1u32 } else { 0u32 })
 }
 
-// ---- Overlay Event Pipe (EV_OVERLAY_WAKE = 42) ----
-
-pub fn overlay_init_fd() -> i32 needs { Sys } { Sys.overlay_init_fd() }
-
-pub fn overlay_poll_next() -> u32 needs { Sys } { Sys.overlay_poll_next() }
-
-pub fn overlay_last_id() -> u64 needs { Sys } { Sys.overlay_last_id() }
-
-pub fn overlay_poll_event() -> (u32, u64) needs { Sys } {
-    let kind = Sys.overlay_poll_next()
-    let id = Sys.overlay_last_id()
-    (kind, id)
-}
-
-pub fn overlay_destroy() needs { Sys } { Sys.overlay_destroy() }
-
 // ---- F1: Quick Access Overlay ----
 
 // ---- F2: Region Picker, Display Index, Sleep & Countdown Timer HUD ----
@@ -405,9 +373,6 @@ pub fn pointer_position() -> Option<(f32, f32)> needs { Sys } {
     .Some((xy[0], xy[1]))
 }
 
-/// Linux keeps shielded pins hidden while a scrolling capture runs.
-pub fn scroll_session(active: bool) needs { Sys } { Sys.scroll_session(if active { 1u32 } else { 0u32 }) }
-
 pub fn display_index_at_cursor() -> u32 needs { Sys } {
     Sys.display_index_at_cursor()
 }
@@ -424,32 +389,6 @@ pub fn can_post_scroll() -> bool needs { Sys } {
 
 pub fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> bool needs { Sys } {
     Sys.scroll_send_wheel(screen_x, screen_y, delta_px) != 0u32
-}
-
-// ---- F4: Pinned / Floating Screenshot Manager ----
-
-pub fn pin_create(rgba: [u8], w: u32, h: u32, privacy_shield: bool) -> u64 needs { Sys } {
-    Sys.pin_create(rgba, w.to_u64(), h.to_u64(), if privacy_shield { 1u32 } else { 0u32 })
-}
-
-pub fn pin_close(pin_id: u64) needs { Sys } {
-    Sys.pin_close(pin_id)
-}
-
-pub fn pin_close_all() needs { Sys } {
-    Sys.pin_close_all()
-}
-
-pub fn pin_count() -> u32 needs { Sys } {
-    Sys.pin_count()
-}
-
-pub fn pins_set_privacy(privacy_shield: bool) needs { Sys } {
-    Sys.pins_set_privacy(if privacy_shield { 1u32 } else { 0u32 })
-}
-
-pub fn pin_action_bar_fits(pin_id: u64) -> bool needs { Sys } {
-    Sys.pin_action_bar_fits(pin_id) != 0u32
 }
 
 // ---- F5: NSPasteboard UTF-8 Text Write ----

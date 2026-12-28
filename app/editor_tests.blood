@@ -357,8 +357,8 @@ test "TimerState, ScrollSession stitch into Document, and PinEntry preserve inde
 
     let doc = spattershot.core.Document.new(move stitched)
     doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(10u32, 20u32, 40u32, 50u32), dim_opacity: 165u8 })
-    let pin = PinEntry { id: 7u64, doc }
-    assert pin.id == 7u64 && pin.doc.annotations.len() == 1u64
+    let pin = PinEntry { doc }
+    assert pin.doc.annotations.len() == 1u64
     provide { spattershot.macos.Sys } {
         let rendered = render_doc_native(pin.doc, .None)
         assert rendered.w == w && rendered.h == full_h
@@ -857,6 +857,54 @@ test "a message for the desktop keeps its folder and is not repeated without it"
     s.show_everywhere("Saved to Desktop", .Success, "/home/a/Desktop", 3000u32)
     assert s.toast_msg == "Saved to Desktop" && s.last_hud_toast_msg == s.toast_msg
     assert s.hud_toast.request is .Some(_) && s.hud_toast.request_ms == 3000u32
+}
+
+test "a pin opens at its real size, fits the screen, and keeps room for its buttons" {
+    let screen = ui.Rect { x: 0.0, y: 25.0, w: 1280.0, h: 775.0 }
+    assert pin_first_zoom(300.0, 200.0, screen) == 1.0
+    assert pin_first_zoom(1280.0, 720.0, screen) == 0.5
+    assert pin_size(60.0, 700.0) == (120.0, 700.0) && pin_size(500.0, 20.0) == (500.0, 80.0)
+    for n in 0..MAX_PINS {
+        let (x, y) = pin_origin(640.0, 480.0, screen, n)
+        assert x >= 12.0 && y >= 37.0 && x + 640.0 <= 1268.0 && y + 480.0 <= 788.0
+    }
+    // Every button fits into the narrowest and the first wide pin.
+    for w in [120.0f32, 224.0f32] {
+        let (bw, bh) = pin_bar_size(w)
+        assert bw + 8.0 <= w && bh + 4.0 + 20.0 <= 80.0
+    }
+}
+
+test "a pin tells its buttons, its corner, and its body apart, and stops growing at the screen edge" {
+    assert pin_zone(200.0, 100.0, 400.0, 300.0) == .Body
+    assert pin_zone(390.0, 10.0, 400.0, 300.0) == .Buttons && pin_zone(100.0, 10.0, 400.0, 300.0) == .Body
+    assert pin_zone(395.0, 295.0, 400.0, 300.0) == .Handle
+    let screen = ui.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 800.0 }
+    assert pin_zoom_for(800.0, (400.0, 200.0), (100.0, 100.0), screen) == 2.0
+    assert pin_zoom_for(5000.0, (400.0, 200.0), (200.0, 100.0), screen) == 2.0
+    assert pin_zoom_for(-50.0, (400.0, 200.0), (200.0, 100.0), screen) == 0.2
+    let o: f32 = 1.0
+    for want in [0.8f32, 0.6f32, 0.35f32, 1.0f32] {
+        o = next_pin_opacity(o)
+        assert o == want
+    }
+}
+
+test "the pin panel shows its buttons only under the pointer" {
+    let scene = ui.Scene.open_in<PinMsg>(2, 64, 300.0, 200.0)
+    let sh = ui.FakeShell {}
+    let text = ui.OutlineText { advance: 7.0 }
+    let s = PinState { image_w: 300.0, image_h: 200.0 }
+    let _ = scene.step_with(s, mut sh, text, draw_pin)
+    let bar = ui.key("pin").child("top").child("bar")
+    assert scene.rect_of(ui.key("pin")) is .Some(_) && scene.rect_of(bar) is .None
+    s.hover = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, text, draw_pin)
+    let .Some(r) = scene.rect_of(bar) else { assert false; return }
+    assert r.x == 80.0 && r.y == 4.0
+    let .Some(x) = scene.rect_of(bar.child("close")) else { assert false; return }
+    assert x.x + x.w <= r.x + r.w && x.w == 28.0
 }
 
 test "settings that a file does not mention come from the platform's defaults" {

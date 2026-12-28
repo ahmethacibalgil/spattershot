@@ -122,6 +122,21 @@ static HWND wait_window(const wchar_t *cls, const wchar_t *title, int ms, bool g
     return h;
 }
 
+static void drag_by(int x, int y, int dx, int dy) {
+    INPUT in;
+    ZeroMemory(&in, sizeof(in));
+    in.type = INPUT_MOUSE;
+    SetCursorPos(x, y);
+    Sleep(300);
+    in.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    SendInput(1, &in, sizeof(in));
+    for (int i = 1; i <= 10; ++i) { Sleep(30); SetCursorPos(x + dx * i / 10, y + dy * i / 10); }
+    Sleep(200);
+    in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(1, &in, sizeof(in));
+    Sleep(400);
+}
+
 // Ctrl+Alt+3 in the editor: pick an area and return the countdown window.
 static HWND start_countdown(void) {
     SetCursorPos(200, 200);
@@ -422,6 +437,38 @@ static int run_app(const char *exe) {
             check("Cancel closes the scrolling controls", wait_window(NULL, L"SpatterShot Scrolling Capture", 2000, true) == NULL);
             Sleep(800);
             check("the editor returns after the scrolling capture", IsWindowVisible(found.hwnd) != 0);
+        }
+
+        // Pin the image, then move, resize, and close the pin with the mouse.
+        SetForegroundWindow(found.hwnd);
+        Sleep(300);
+        key(VK_CONTROL, false);
+        press('P');
+        key(VK_CONTROL, true);
+        HWND pin = wait_window(NULL, L"SpatterShot Pin", 5000, false);
+        check("Ctrl+P pins the image", pin != NULL);
+        if (pin) {
+            Sleep(700);
+            RECT a, b, c;
+            GetWindowRect(pin, &a);
+            printf("pin at %ld,%ld size %ldx%ld\n", a.left, a.top, a.right - a.left, a.bottom - a.top);
+            check("the pin does not take the keyboard", GetForegroundWindow() != pin);
+            drag_by(a.left + 60, a.bottom - 60, -50, -20);
+            GetWindowRect(pin, &b);
+            printf("moved to %ld,%ld\n", b.left, b.top);
+            check("dragging moves the pin with the pointer", labs(b.left - a.left + 50) <= 1 && labs(b.top - a.top + 20) <= 1
+                && b.right - b.left == a.right - a.left);
+            save_screen("smoke-pin.ppm");
+            drag_by(b.right - 8, b.bottom - 8, -100, -60);
+            GetWindowRect(pin, &c);
+            printf("resized to %ldx%ld\n", c.right - c.left, c.bottom - c.top);
+            check("the corner resizes the pin", labs((b.right - b.left) - (c.right - c.left) - 100) <= 2
+                && c.left == b.left && c.top == b.top);
+            SetCursorPos(c.right - 22, c.top + 19);
+            Sleep(300);
+            save_screen("smoke-pin-small.ppm");
+            click();
+            check("the pin's close button closes it", wait_window(NULL, L"SpatterShot Pin", 2000, true) == NULL);
         }
 
         // The default shortcut, an area selection, and the quick menu that follows.

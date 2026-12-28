@@ -124,7 +124,7 @@ jobs:
 
       - name: Verify Windows mirror sync and strict C compile of Linux bridge
         run: |
-          for f in capture image ocr overlay pins tray; do
+          for f in capture image ocr tray; do
             diff -u "macos/win_bridge_${f}.c" "windows/bridge_${f}.c"
           done
           diff -u macos/windows_bridge.h windows/windows_bridge.h

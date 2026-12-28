@@ -75,20 +75,12 @@ test "CoreText measures and renders UTF-8 Turkish text callout without crashing"
     }
 }
 
-test "overlay pipe lifecycle, CapturedRect, display index, sleep, and scroll permission check" {
+test "CapturedRect, display index, sleep, and scroll permission check" {
     let r1 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
     let r2 = spattershot.macos.CapturedRect { x: 10, y: 20, w: 300u32, h: 200u32 }
     assert r1 == r2
 
     provide { spattershot.macos.Sys } {
-        let fd = spattershot.macos.overlay_init_fd()
-        if !(std.os.target() is .Windows) {
-            assert fd >= 0
-        }
-        let (ev, eid) = spattershot.macos.overlay_poll_event()
-        assert ev == spattershot.macos.OV_NONE && eid == 0u64
-        spattershot.macos.overlay_destroy()
-
         let disp = spattershot.macos.display_index_at_cursor()
         assert disp >= 1u32
         spattershot.macos.sleep_ms(5u32)
@@ -106,79 +98,8 @@ test "clipboard_write_text_privacy handles UTF-8 text and transient flag" {
     }
 }
 
-test "pin manager create, count, privacy shield, single close, max 8 cap, and close_all" {
-    let w: u32 = 160u32
-    let h: u32 = 100u32
-    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 180u8)
-
-    provide { spattershot.macos.Sys } {
-        spattershot.macos.pin_close_all()
-        assert spattershot.macos.pin_count() == 0u32
-
-        let p1 = spattershot.macos.pin_create(px.view_of(), w, h, true)
-        let p2 = spattershot.macos.pin_create(px.view_of(), w, h, false)
-        assert p1 > 0u64 && p2 > p1
-        assert spattershot.macos.pin_count() == 2u32
-
-        spattershot.macos.pins_set_privacy(true)
-        spattershot.macos.pin_close(p1)
-        assert spattershot.macos.pin_count() == 1u32
-
-        // Fill remaining 7 slots up to max 8, then verify 9th returns 0
-        let created_extra: u32 = 0u32
-        for _ in 0..7 {
-            let pid = spattershot.macos.pin_create(px.view_of(), w, h, true)
-            assert pid > 0u64
-            created_extra += 1u32
-        }
-        assert created_extra == 7u32
-        assert spattershot.macos.pin_count() == 8u32
-        assert spattershot.macos.pin_create(px.view_of(), w, h, true) == 0u64
-
-        spattershot.macos.pin_close_all()
-        assert spattershot.macos.pin_count() == 0u32
-    }
-}
-
-test "overlay events and the scroll session start and stop cleanly" {
-    provide { spattershot.macos.Sys } {
-        let fd = spattershot.macos.overlay_init_fd()
-        if !(std.os.target() is .Windows) {
-            assert fd >= 0
-        }
-
-        spattershot.macos.scroll_session(true)
-        spattershot.macos.scroll_session(false)
-
-        spattershot.macos.overlay_destroy()
-    }
-}
-
-test "SpatterPickerWindow teardown does not double-release and narrow/tall pin action bar fits without clipping" {
-    let nw: u32 = 100u32
-    let nh: u32 = 800u32
-    let tall_px: Vec<u8> = Vec.filled<u8>(nw.to_u64() * nh.to_u64() * 4u64, 150u8)
-
-    let ww: u32 = 400u32
-    let wh: u32 = 300u32
-    let wide_px: Vec<u8> = Vec.filled<u8>(ww.to_u64() * wh.to_u64() * 4u64, 170u8)
-
-    provide { spattershot.macos.Sys } {
-        assert spattershot.macos.picker_smoke_test()
-
-        spattershot.macos.pin_close_all()
-        let p_tall = spattershot.macos.pin_create(tall_px.view_of(), nw, nh, true)
-        assert p_tall > 0u64
-        assert spattershot.macos.pin_action_bar_fits(p_tall)
-
-        let p_wide = spattershot.macos.pin_create(wide_px.view_of(), ww, wh, false)
-        assert p_wide > 0u64
-        assert spattershot.macos.pin_action_bar_fits(p_wide)
-
-        spattershot.macos.pin_close(p_tall)
-        spattershot.macos.pin_close(p_wide)
-        assert spattershot.macos.pin_count() == 0u32
-    }
+test "closing the area picker releases it only once" {
+    provide { spattershot.macos.Sys } { assert spattershot.macos.picker_smoke_test() }
 }
 
 test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {

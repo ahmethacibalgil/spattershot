@@ -116,7 +116,6 @@ pub fn ScrollSession.start(
     let k = if std.os.target() is .MacOs { 1.0 } else { first.w.to_f32() / rect.w.to_f32() / screen.scale }
     let area = ui.Rect { x: rect.x.to_f32() * k, y: rect.y.to_f32() * k, w: rect.w.to_f32() * k, h: rect.h.to_f32() * k }
     let (x, y, covers) = place_beside(area, screen.usable, SCROLL_HUD_W, SCROLL_HUD_H)
-    spattershot.macos.scroll_session(true)
     let state = ScrollHudState {
         frames: stitch.frames_stitched, height_px: stitch.total_h,
         status: if can_auto { "Auto-scrolling..." } else { "Scroll manually, click +Snap or Done" },
@@ -142,7 +141,6 @@ pub fn ScrollSession.close(mut s: ScrollSession) needs { ui.WindowHost, spatters
         .Some(p) => {
             let q = move p
             q.close()
-            spattershot.macos.scroll_session(false)
         }
         .None => {}
     }

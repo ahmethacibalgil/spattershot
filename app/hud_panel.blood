@@ -23,6 +23,12 @@ pub struct HudPanel<S, Msg> {
     /// Where the button went down, and the keys pressed, since the last `pump`.
     pub down_at: Option<(f32, f32)>
     pub keys: Vec<ui.KeyIn>
+    /// The button went up, and how far the wheel turned (up is positive), since the last `pump`.
+    pub released: bool
+    pub scrolled: f32
+    /// Scale of the screen it opened on; positions are measured in its points.
+    pub scale: f32
+    height: f32
 }
 
 pub fn HudPanel.has_pointer<S, Msg>(p: HudPanel<S, Msg>, w: f32, h: f32) -> bool {
@@ -53,6 +59,15 @@ pub fn hud_screen(sh: ui.Window) -> HudScreen needs { ui.WindowHost, spattershot
     }
 }
 
+/// The pointer in the same points as `HudScreen`; `None` where the system does not tell it (Wayland).
+pub fn hud_pointer(scale: f32) -> Option<(f32, f32)> needs { spattershot.macos.Sys } {
+    let k = if std.os.target() is .MacOs { 1.0 } else { scale }
+    match spattershot.macos.pointer_position() {
+        .Some((x, y)) => .Some((x / k, y / k))
+        .None => .None
+    }
+}
+
 /// Opens a panel with its top left corner at `at`. It never takes the keyboard from the active app
 /// and never appears in captures (Linux cannot hide it; see `HudPanel.set_visible`).
 pub fn HudPanel.open<S, Msg: std.Clone + std.Storable>(
@@ -78,6 +93,7 @@ pub fn HudPanel.prepare<S, Msg: std.Clone + std.Storable>(
     screen: HudScreen,
     mode: ui.SurfaceMode,
     move state: S,
+    layer: Option<ui.WaylandLayer> = .None,
 ) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
     let (w, h) = size
     let (x, y) = at
@@ -87,25 +103,42 @@ pub fn HudPanel.prepare<S, Msg: std.Clone + std.Storable>(
         w, h, title, ui.tokens.Theme.Dark,
         mode,
         ui.WaylandOptions {
+            layer,
             left: if centred { .None } else { .Some((x - screen.frame.x).to_i32()) },
             top: .Some((y - screen.frame.y).to_i32()),
             keyboard: .Exclusive, // ignored for an OverlayHud, which never takes keys
         }
     )
     let _ = sh.set_screen_share_private(true)
-    let py = flip_y(y, h, spattershot.macos.primary_screen_height())
-    // Windows converts with the scale of the screen the window is on now, so correct for that
-    // and repeat once the window has reached its screen.
-    for _ in 0..2u32 {
-        let k = if std.os.target() is .Windows { screen.scale / query_backing_scale(sh) } else { 1.0 }
-        let _ = sh.set_panel_origin(x * k, py * k)
-    }
+    place_window(mut sh, x, y, h, screen.scale)
     let scene = ui.Scene.open_in<Msg>(2, 32, w, h)
     scene.set_pixel_scale(query_backing_scale(sh))
     HudPanel<S, Msg> {
         sh: move sh, scene: move scene, state: move state, dirty: true,
         ptr_x: -1.0, ptr_y: -1.0, ptr_seen: false, down_at: .None, keys: [],
+        released: false, scrolled: 0.0, scale: screen.scale, height: h,
     }
+}
+
+fn place_window(mut sh: ui.Window, x: f32, y: f32, h: f32, scale: f32) needs { ui.WindowHost, spattershot.macos.Sys } {
+    let py = flip_y(y, h, spattershot.macos.primary_screen_height())
+    // Windows converts with the scale of the screen the window is on now, so correct for that
+    // and repeat once the window has reached its screen.
+    for _ in 0..2u32 {
+        let k = if std.os.target() is .Windows { scale / query_backing_scale(sh) } else { 1.0 }
+        let _ = sh.set_panel_origin(x * k, py * k)
+    }
+}
+
+pub fn HudPanel.move_to<S, Msg>(mut p: HudPanel<S, Msg>, at: (f32, f32)) needs { ui.WindowHost, spattershot.macos.Sys } {
+    place_window(mut p.sh, at.0, at.1, p.height, p.scale)
+}
+
+/// The top left corner stays where it is.
+pub fn HudPanel.resize<S, Msg>(mut p: HudPanel<S, Msg>, w: f32, h: f32) needs { ui.WindowHost } {
+    p.height = h
+    p.sh.set_logical_size((w + 0.5).to_u32(), (h + 0.5).to_u32())
+    p.dirty = true
 }
 
 /// Handles input and redraws. Set `dirty` after changing `state` from outside.
@@ -117,6 +150,8 @@ pub fn HudPanel.pump<S, Msg: std.Clone + std.Storable>(
     let evs: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
     p.down_at = .None
     p.keys.clear()
+    p.released = false
+    p.scrolled = 0.0
     let n = p.sh.poll(0u64, mut evs)
     for i in 0..n {
         let ev = evs[i]
@@ -124,8 +159,11 @@ pub fn HudPanel.pump<S, Msg: std.Clone + std.Storable>(
             p.ptr_x = ev.a.to_f32() / 16.0
             p.ptr_y = ev.b.to_f32() / 16.0
             p.ptr_seen = true
-            if ev.kind == ui.engine.EV_DOWN { p.down_at = .Some((p.ptr_x, p.ptr_y)) }
+            let left = !(ui.engine.button_from_mods(ev.mods) is .Right) && !(ui.engine.button_from_mods(ev.mods) is .Middle)
+            if ev.kind == ui.engine.EV_UP && left { p.released = true }
+            if ev.kind == ui.engine.EV_DOWN && left { p.down_at = .Some((p.ptr_x, p.ptr_y)) }
         }
+        if ev.kind == ui.engine.EV_SCROLL { p.scrolled += ev.b.to_f32() / 16.0 }
         if ev.kind == ui.engine.EV_HOTKEY {
             p.keys.push(.Hotkey { id: ev.a.to_u32() })
             continue

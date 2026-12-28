@@ -19,10 +19,6 @@
 
 
 
-#define SPATTER_OV_PIN_COPY          30u
-#define SPATTER_OV_PIN_EDIT          31u
-#define SPATTER_OV_PIN_CLOSE         32u
-#define SPATTER_OV_PIN_SAVE          33u
 
 // Synchronous + asynchronous local Apple Vision OCR
 const char *spatter_ocr_rgba(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h);
@@ -104,10 +100,6 @@ uint32_t spatter_set_launch_at_login(uint32_t enabled);
 void spatter_set_cursor_hidden(uint32_t hidden);
 
 // Overlay event pipe ABI (EV_OVERLAY_WAKE = 42)
-int32_t spatter_overlay_init_fd(void);
-uint32_t spatter_overlay_poll_next(void);
-uint64_t spatter_overlay_last_id(void);
-void spatter_overlay_destroy(void);
 
 
 // F2: Interactive Region Picker, Display Index, Sleep, and Countdown Timer HUD
@@ -127,15 +119,8 @@ void spatter_sleep_ms(uint32_t ms);
 // F3: Scrolling Capture Control & HUD
 uint32_t spatter_can_post_scroll(void);
 uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t delta_px);
-void spatter_scroll_session(uint32_t active);
 
 // F4: Pinned / Floating Screenshot Manager (up to 8 concurrent pins)
-uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t privacy_shield);
-void spatter_pin_close(uint64_t pin_id);
-void spatter_pin_close_all(void);
-uint32_t spatter_pin_count(void);
-void spatter_pins_set_privacy(uint32_t privacy_shield);
-uint32_t spatter_pin_action_bar_fits(uint64_t pin_id);
 
 // F5: NSPasteboard UTF-8 Text Write (with optional TransientType / ConcealedType privacy flags)
 uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t transient);
