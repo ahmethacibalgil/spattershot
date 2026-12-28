@@ -72,7 +72,8 @@ int32_t spatter_overlay_init_fd(void) {
 static void qa_render_layered(void);
 static int radial_hit_sector(int x, int y, int w, int h);
 static int card_hit_button(int x, int y);
-static bool g_qa_prev_keys[7] = {false, false, false, false, false, false, false};
+static bool g_qa_prev_keys[8];
+static bool g_qa_inside = false;
 
 static void qa_poll_hover_and_keys(void) {
     if (!g_qa_hwnd || !IsWindowVisible(g_qa_hwnd)) return;
@@ -85,7 +86,12 @@ static void qa_poll_hover_and_keys(void) {
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
         int idx = -1;
-        if (pt.x >= 0 && pt.y >= 0 && pt.x < w && pt.y < h) {
+        bool inside = pt.x >= 0 && pt.y >= 0 && pt.x < w && pt.y < h;
+        if (inside != g_qa_inside) {
+            g_qa_inside = inside;
+            spatter_overlay_emit(inside ? SPATTER_OV_QA_HOVER_ENTER : SPATTER_OV_QA_HOVER_EXIT, g_qa_active_id);
+        }
+        if (inside) {
             idx = (g_qa_style == 1u) ? radial_hit_sector(pt.x, pt.y, w, h) : card_hit_button(pt.x, pt.y);
         }
         if (idx != g_qa_hovered) {
@@ -93,23 +99,14 @@ static void qa_poll_hover_and_keys(void) {
             qa_render_layered();
         }
     }
-    // Non-focus-stealing keyboard shortcuts for Quick Access Radial / Card
-    static const int kKeys[7] = { VK_ESCAPE, 'C', 'S', 'O', 'E', 'P', VK_DELETE };
-    static const uint32_t kEvs[7] = {
-        SPATTER_OV_QA_DISMISS,
-        SPATTER_OV_QA_COPY,
-        SPATTER_OV_QA_SAVE,
-        SPATTER_OV_QA_OCR,
-        SPATTER_OV_QA_EDIT,
-        SPATTER_OV_QA_PIN,
-        SPATTER_OV_QA_DELETE,
-    };
-    for (int i = 0; i < 7; ++i) {
+    // The window never takes the focus, so keys are read globally. The card stays open while the
+    // user works elsewhere: it only listens under the pointer, or typing would trigger it.
+    bool listen = g_qa_style == 1u || g_qa_inside;
+    static const int kKeys[8] = { VK_ESCAPE, VK_DELETE, VK_BACK, 'C', 'S', 'O', 'E', 'P' };
+    static const uint32_t kCodes[8] = { 27u, 127u, 127u, 'c', 's', 'o', 'e', 'p' };
+    for (int i = 0; i < 8; ++i) {
         bool down = (GetAsyncKeyState(kKeys[i]) & 0x8000) != 0;
-        if (i == 6 && !down) down = (GetAsyncKeyState(VK_BACK) & 0x8000) != 0;
-        if (down && !g_qa_prev_keys[i]) {
-            spatter_overlay_emit(kEvs[i], g_qa_active_id);
-        }
+        if (listen && down && !g_qa_prev_keys[i]) spatter_overlay_emit(SPATTER_OV_QA_KEY | kCodes[i], g_qa_active_id);
         g_qa_prev_keys[i] = down;
     }
 }
@@ -564,7 +561,8 @@ static void qa_render_layered(void) {
             uint8_t fb = i == 0 ? 179 : (i == 5 ? 38 : 56);
             if (hov) { fr = (uint8_t)(fr + 28 > 255 ? 255 : fr + 28); fg = (uint8_t)(fg + 28 > 255 ? 255 : fg + 28); fb = (uint8_t)(fb + 28 > 255 ? 255 : fb + 28); }
             draw_rounded_rect_into_argb(buf, W, H, bx0, H - 38.0 * s, bx1, H - 12.0 * s, 6.0 * s, fr, fg, fb, 0.95, 255, 255, 255, hov ? 0.45 : 0.14, 1.0 * s);
-            render_text_into_argb(buf, W, H, (int)((bx0 + bx1) * 0.5), H - (int)(25.0 * s), kRadialLabels[i], (int)(11.0 * s), FW_SEMIBOLD, 245, 248, 255, 1.0);
+            render_text_into_argb(buf, W, H, (int)((bx0 + bx1) * 0.5), H - (int)(30.0 * s), kRadialLabels[i], (int)(11.0 * s), FW_SEMIBOLD, 245, 248, 255, 1.0);
+            render_text_into_argb(buf, W, H, (int)((bx0 + bx1) * 0.5), H - (int)(18.5 * s), kRadialKeys[i], (int)(9.0 * s), FW_MEDIUM, 199, 219, 250, hov ? 0.95 : 0.70);
         }
     }
 
@@ -655,16 +653,6 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_RBUTTONUP:
             spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
             return 0;
-        case WM_KEYDOWN: {
-            if (wp == VK_ESCAPE) spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
-            else if (wp == VK_BACK || wp == VK_DELETE) spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_active_id);
-            else if (wp == 'C') spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_active_id);
-            else if (wp == 'S') spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_active_id);
-            else if (wp == 'O') spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_active_id);
-            else if (wp == 'E') spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_active_id);
-            else if (wp == 'P') spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_active_id);
-            return 0;
-        }
         case WM_SETCURSOR:
             if (g_qa_hovered >= 0 && g_qa_hovered < 6) {
                 SetCursor(LoadCursorW(NULL, IDC_HAND));
@@ -727,7 +715,8 @@ uint64_t spatter_qa_show(
 
     g_qa_privacy = privacy_shield;
     g_qa_hovered = -1;
-    for (int i = 0; i < 7; ++i) g_qa_prev_keys[i] = false;
+    for (int i = 0; i < 8; ++i) g_qa_prev_keys[i] = false;
+    g_qa_inside = false;
     qa_set_bitmap(rgba_ptr, rgba_len, w, h);
     qa_set_badge(badge_ptr, badge_len);
 

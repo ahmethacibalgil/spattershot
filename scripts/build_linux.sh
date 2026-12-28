@@ -13,7 +13,7 @@ fi
 echo "==> Checking Blood version"
 "$BLOOD_BIN" --version
 
-echo "==> Verifying 85-symbol FFI ABI parity across macOS, Windows, and Linux"
+echo "==> Verifying 80-symbol FFI ABI parity across macOS, Windows, and Linux"
 python3 - "$ROOT" <<'PY'
 import re, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -34,11 +34,31 @@ PY
 echo "==> Fetching verified Blood dependencies"
 (cd "$ROOT" && "$BLOOD_BIN" pkg fetch)
 
+if [[ ! -f /usr/local/include/webgpu/wgpu.h || ! -f /usr/local/lib/libwgpu_native.a ]]; then
+  echo "error: wgpu-native v29 is missing; run: sudo ./scripts/install_wgpu_linux.sh" >&2
+  exit 1
+fi
+
+# UI_LINUX_HAS_WGPU=1 (set in the wrapper below) turns missing headers into a build error.
+# Without it Blood silently builds a binary that cannot open a window.
 # Workaround for Blood v0.0.23: compiler passes -fno-gnu-inline-asm, which breaks its own
 # pkg/ui/linux/*.c UI_LINUX_DEP_LIB(__asm__) macro on Linux.
 CC_WRAP_DIR="$(mktemp -d)"
 trap 'rm -rf "$CC_WRAP_DIR"' EXIT
-REAL_CC="${BLOOD_CC:-$(command -v clang)}"
+# Blood's renderer source uses C23 #embed, which needs clang 19 or newer.
+REAL_CC="${BLOOD_CC:-}"
+if [[ -z "$REAL_CC" ]]; then
+  for c in clang clang-22 clang-21 clang-20 clang-19; do
+    if command -v "$c" >/dev/null && [[ "$("$c" -dumpversion | cut -d. -f1)" -ge 19 ]]; then
+      REAL_CC="$(command -v "$c")"
+      break
+    fi
+  done
+fi
+if [[ -z "$REAL_CC" ]]; then
+  echo "error: clang 19 or newer is required (Ubuntu 24.04: apt install clang-19 lld-19)" >&2
+  exit 1
+fi
 cat > "$CC_WRAP_DIR/clang" <<EOF
 #!/usr/bin/env bash
 args=()
@@ -51,7 +71,7 @@ for a in "\$@"; do
     args+=("\$a")
   fi
 done
-exec "$REAL_CC" "\${args[@]}"
+exec "$REAL_CC" -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib "\${args[@]}"
 EOF
 chmod +x "$CC_WRAP_DIR/clang"
 ln -sf "$CC_WRAP_DIR/clang" "$CC_WRAP_DIR/cc"
@@ -88,6 +108,12 @@ fi
 
 cp -f "$BIN_CAND" "$ROOT/dist/linux/spattershot"
 chmod 0755 "$ROOT/dist/linux/spattershot"
+
+echo "==> Checking that the GPU renderer is linked in"
+if grep -aq "built without the wgpu-native" "$ROOT/dist/linux/spattershot"; then
+  echo "error: the binary has no renderer and could not open its editor window" >&2
+  exit 1
+fi
 
 echo "==> Auditing ELF DT_NEEDED for 0-Network compliance"
 if command -v readelf >/dev/null 2>&1; then

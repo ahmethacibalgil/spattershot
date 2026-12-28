@@ -11,7 +11,9 @@ Requires:       pango
 Requires:       cairo
 Requires:       dbus-libs
 Requires:       libpng
-Requires:       libjpeg-turbo
+Requires:       libxcb
+Requires:       vulkan-loader
+Recommends:     mesa-vulkan-drivers
 Recommends:     tesseract
 Recommends:     tesseract-langpack-eng
 Recommends:     tesseract-langpack-tur

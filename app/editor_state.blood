@@ -44,29 +44,6 @@ pub fn ZoomMode.label(z: ZoomMode) -> str {
     }
 }
 
-pub fn ZoomMode.zoom_in(z: ZoomMode) -> ZoomMode {
-    match z {
-        .Fit => .Pct { pct: 100u32 }
-        .Pct { pct } => {
-            if pct < 100u32 { .Pct { pct: 100u32 } }
-            else if pct < 150u32 { .Pct { pct: 150u32 } }
-            else { .Pct { pct: 200u32 } }
-        }
-    }
-}
-
-pub fn ZoomMode.zoom_out(z: ZoomMode) -> ZoomMode {
-    match z {
-        .Fit => .Pct { pct: 50u32 }
-        .Pct { pct } => {
-            if pct > 150u32 { .Pct { pct: 150u32 } }
-            else if pct > 100u32 { .Pct { pct: 100u32 } }
-            else if pct > 50u32 { .Pct { pct: 50u32 } }
-            else { .Fit }
-        }
-    }
-}
-
 /// `Clone` message enum supporting `SetTextDraft(str)` for native `ui.View.field` IME input.
 @derive(Eq, Show)
 pub enum Msg {
@@ -145,19 +122,12 @@ pub enum Msg {
     ToggleAutoCopyOnSave
     TogglePrivacyShieldDefault
     ToggleExport1x
-    CycleExportFormat
+    SetExportFormat(spattershot.core.ExportFormat)
     ToggleTransientClipboard
     ToggleQuickAccessEnabled
-    CycleQuickAccessStyle
-    CycleQuickAccessTimeout
+    SetQuickAccessStyle(spattershot.core.QuickAccessStyle)
+    SetQuickAccessTimeout(u32)
     ToggleOcrMaskSecrets
-    CycleHotkeyPreset
-    CycleFullHotkey
-    CyclePrevHotkey
-    CycleScrollHotkey
-    CycleOcrHotkey
-    CycleCopyHotkey
-    CyclePinHotkey
     BeginCustomHotkey(u32)
     ToggleRecordHotkey(u32)
     SetSettingsTab(u32)
@@ -347,29 +317,55 @@ pub fn compute_view_transform(
     pan_y: i32,
     backing_scale: f32,
 ) -> ViewTransform {
+    let pt_per_px = zoom_pt_per_px(zoom, rendered_w, rendered_h, avail_w, avail_h, backing_scale)
+    view_transform_at(
+        rendered_w, rendered_h, crop_x, crop_y, content_w, content_h, pad_x, pad_y,
+        avail_w, avail_h, pt_per_px, pan_x, pan_y, backing_scale,
+    )
+}
+
+pub fn valid_backing_scale(backing_scale: f32) -> f32 {
+    if backing_scale >= 1.0 && backing_scale <= 4.0 { backing_scale } else { 2.0 }
+}
+
+/// Points per rendered pixel for `zoom`. Fit never enlarges beyond 1:1.
+pub fn zoom_pt_per_px(zoom: ZoomMode, rendered_w: u32, rendered_h: u32, avail_w: f32, avail_h: f32, backing_scale: f32) -> f32 {
+    if rendered_w == 0u32 || rendered_h == 0u32 { return 1.0 }
+    let native_scale = 1.0 / valid_backing_scale(backing_scale)
+    match zoom {
+        .Fit => {
+            let sx = avail_w / rendered_w.to_f32()
+            let sy = avail_h / rendered_h.to_f32()
+            let raw = if sx < sy { sx } else { sy }
+            if raw > native_scale { native_scale } else if raw < 0.05 { 0.05 } else { raw }
+        }
+        .Pct { pct } => (pct.to_f32() / 100.0) * native_scale
+    }
+}
+
+/// `compute_view_transform` for an exact scale, as needed between two zoom levels.
+pub fn view_transform_at(
+    rendered_w: u32,
+    rendered_h: u32,
+    crop_x: u32,
+    crop_y: u32,
+    content_w: u32,
+    content_h: u32,
+    pad_x: u32,
+    pad_y: u32,
+    avail_w: f32,
+    avail_h: f32,
+    pt_per_px: f32,
+    pan_x: i32,
+    pan_y: i32,
+    backing_scale: f32,
+) -> ViewTransform {
     if rendered_w == 0u32 || rendered_h == 0u32 || avail_w <= 16.0 || avail_h <= 16.0 {
         return ViewTransform {}
     }
-    let bs = if backing_scale >= 1.0 && backing_scale <= 4.0 { backing_scale } else { 2.0 }
+    let bs = valid_backing_scale(backing_scale)
     let rw = rendered_w.to_f32()
     let rh = rendered_h.to_f32()
-
-    let sx = avail_w / rw
-    let sy = avail_h / rh
-    let fit_scale_raw = if sx < sy { sx } else { sy }
-    let native_scale = 1.0 / bs
-    let fit_scale = if fit_scale_raw > native_scale {
-        native_scale
-    } else if fit_scale_raw < 0.05 {
-        0.05
-    } else {
-        fit_scale_raw
-    }
-
-    let pt_per_px = match zoom {
-        .Fit => fit_scale
-        .Pct { pct } => (pct.to_f32() / 100.0) / bs
-    }
 
     let full_w = rw * pt_per_px
     let full_h = rh * pt_per_px
@@ -617,6 +613,8 @@ pub struct TextEditorState {
 pub struct UiState {
     pub has_image: bool = false
     pub tex: ui.ImageId = ui.ImageId.none()
+    /// Reused image behind `tex` where external texture slots are missing (Linux).
+    pub preview_img: ui.ImageId = ui.ImageId.none()
     pub base_w: u32 = 0u32
     pub base_h: u32 = 0u32
     pub img_w: u32 = 0u32
@@ -626,6 +624,9 @@ pub struct UiState {
     pub backing_scale: f32 = 2.0
     pub view_tx: ViewTransform = ViewTransform {}
     pub zoom: ZoomMode = .Fit
+    pub zoom_anim: ZoomAnim = ZoomAnim {}
+    /// Toolbar explanation under the pointer, see `tooltips.blood`.
+    pub tip: TipState = TipState {}
     pub pan_x: i32 = 0
     pub pan_y: i32 = 0
     pub pan_drag: PanDrag = PanDrag {}
@@ -715,6 +716,13 @@ pub fn UiState.new(settings: spattershot.core.AppSettings) -> UiState {
 pub fn UiState.show_toast(mut s: UiState, msg: str, now_ns: u64) {
     s.toast_msg = msg.clone()
     s.toast_until_ns = now_ns + 2_400_000_000u64
+}
+
+/// Padding of the `stage` container around the image.
+pub const STAGE_PAD_PT: f32 = 16.0
+
+pub fn stage_key() -> ui.Id {
+    ui.key("root").child("main").child("stage_stack").child("stage")
 }
 
 pub fn stage_avail(win_w: f32, win_h: f32, extra_top_bars_pt: f32) -> (f32, f32) {
@@ -951,9 +959,14 @@ pub fn UiState.sync_from_doc(
         (0u32, 0u32)
     }
     let (aw, ah) = stage_avail(s.win_w, s.win_h, s.extra_top_bars_pt())
-    s.view_tx = compute_view_transform(
+    let pt_per_px = if s.zoom_anim.active {
+        s.zoom_anim.live / 100.0 / valid_backing_scale(s.backing_scale)
+    } else {
+        zoom_pt_per_px(s.zoom, rendered_w, rendered_h, aw, ah, s.backing_scale)
+    }
+    s.view_tx = view_transform_at(
         rendered_w, rendered_h, crop_x, crop_y, content_w, content_h, pad_x, pad_y,
-        aw, ah, s.zoom, s.pan_x, s.pan_y, s.backing_scale,
+        aw, ah, pt_per_px, s.pan_x, s.pan_y, s.backing_scale,
     )
     if !s.view_tx.can_pan {
         s.pan_x = 0

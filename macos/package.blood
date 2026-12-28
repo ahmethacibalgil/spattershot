@@ -1,6 +1,6 @@
 /// Thin macOS native bridge: Apple Vision local OCR (sync + async), ImageIO fast decode,
-/// CoreGraphics high-quality Retina subrect resampler, CoreText UTF-8/Turkish callout renderer,
-/// clean metadata-free JPEG encoder, Screen Recording permission check, NSStatusItem tray,
+/// CoreText UTF-8/Turkish callout renderer,
+/// Screen Recording permission check, NSStatusItem tray,
 /// and NSPasteboard PNG (with optional TransientType clipboard-manager exclusion).
 /// Zero network frameworks linked.
 Package {
@@ -23,13 +23,8 @@ Package {
             "spatter_decode_h",
             "spatter_decode_copy",
             "spatter_decode_free",
-            "spatter_resample_rgba",
             "spatter_measure_text_px",
             "spatter_draw_text_rgba",
-            "spatter_encode_jpeg_begin",
-            "spatter_encode_jpeg_len",
-            "spatter_encode_jpeg_copy",
-            "spatter_encode_jpeg_free",
             "spatter_check_screen_permission",
             "spatter_request_screen_permission",
             "spatter_open_screen_settings",
@@ -178,7 +173,6 @@ Package {
                 "glib-2.0",
                 "dbus-1",
                 "png16",
-                "jpeg",
                 "m",
                 "pthread",
                 "dl",

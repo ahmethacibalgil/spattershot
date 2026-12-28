@@ -37,9 +37,7 @@ pub fn open_captured_document(
     ui_state.has_image = true
     ui_state.history_count = history.len()
     ui_state.history_idx = history.active_idx
-    ui_state.zoom = .Fit
-    ui_state.pan_x = 0
-    ui_state.pan_y = 0
+    ui_state.reset_zoom()
     ui_state.selected = .None
     ui_state.sel_overlay = SelectedOverlay {}
     ui_state.sel_label = ""
@@ -384,9 +382,7 @@ pub fn switch_history_slot(
     ui_state.edit_drag = EditDrag {}
     ui_state.drag = DragPreview {}
     ui_state.text_ed = TextEditorState {}
-    ui_state.zoom = .Fit
-    ui_state.pan_x = 0
-    ui_state.pan_y = 0
+    ui_state.reset_zoom()
     refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
     ui_state.show_toast("Capture ${target_idx + 1u64}/${history.len()}", std.perf.now_ns())
 }

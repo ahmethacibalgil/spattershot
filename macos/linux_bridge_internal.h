@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <gtk/gtk.h>
 
 // Runtime display-server helpers (0-network, env-based only).
 bool spatter_lnx_is_wayland(void);
@@ -48,6 +49,12 @@ void spatter_lnx_pipe_write_u8(int fd, uint8_t val);
 // Overlay event pipe sender (defined in linux_bridge_overlay.c).
 void spatter_lnx_overlay_emit(uint32_t ev_code, uint64_t obj_id);
 
+// Hides Privacy Shield pins while SpatterShot itself captures the screen. Calls nest.
+// X11 and Wayland offer no per-window exclusion from other apps' capture or screen sharing.
+// Returns true when a window was actually taken off screen by this call.
+bool spatter_lnx_pins_conceal(void);
+void spatter_lnx_pins_reveal(void);
+
 // Tray event pipe sender (defined in linux_bridge_tray.c).
 void spatter_lnx_tray_emit(uint8_t code);
 
@@ -55,6 +62,10 @@ void spatter_lnx_tray_emit(uint8_t code);
 // Safe to call repeatedly; returns true when a display connection is available.
 bool spatter_lnx_gtk_ensure(void);
 void spatter_lnx_gtk_pump(void);
+
+// Places a not-yet-shown window at a monitor-relative position through gtk-layer-shell
+// (defined in linux_bridge_overlay.c). Returns false when layer-shell is unavailable.
+bool spatter_lnx_layer_place(GtkWindow *win, GdkMonitor *mon, int x, int y);
 
 // PNG encoding helper used by clipboard (defined in linux_bridge_image.c).
 uint8_t *spatter_lnx_encode_png_rgba(

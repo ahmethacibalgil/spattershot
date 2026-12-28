@@ -1,0 +1,140 @@
+/// Hover explanations for the toolbar, inspector and status bar, shared by all platforms.
+namespace spattershot.app
+
+/// Rest time before the first tooltip. Moving on to a neighbour then shows its text at once.
+priv const TIP_DELAY_NS: u64 = 450_000_000u64
+priv const TIP_W: f32 = 250.0
+
+@derive(Copy)
+pub struct TipState {
+    pub hovered: ui.Id = ui.Id.none()
+    pub since_ns: u64 = 0u64
+    pub visible: bool = false
+    pub rect: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// `keys` are written for macOS and translated elsewhere.
+priv fn with_keys(text: str, keys: str) -> str {
+    if keys.is_empty() { return text.clone() }
+    let shown = if std.os.target() is .MacOs { keys.clone() } else { keys.replace("Cmd", "Ctrl") }
+    "${text}  (${shown})"
+}
+
+/// Explanation for the control `id`, or an empty text when there is none.
+pub fn tip_text(id: ui.Id, s: UiState) -> str {
+    let main = ui.key("root").child("main")
+    let bar = main.child("toolbar")
+    let tools = bar.child("tool_pill")
+    let sub = main.child("subbar")
+    let zoom = sub.child("zoom_pill")
+    let status = main.child("statusbar")
+
+    if id == bar.child("cap_area") { return "New capture: area, window, full screen, timer or scrolling" }
+    if id == bar.child("cap_clip") { return "Open the image from the clipboard" }
+    if id == bar.child("undo_btn") { return with_keys("Undo", "Cmd+Z") }
+    if id == bar.child("redo_btn") { return with_keys("Redo", "Cmd+Shift+Z") }
+    if id == bar.child("cfg_btn") { return with_keys("Settings: shortcuts, redaction, frame and export", "Cmd+,") }
+    if id == bar.child("copy_btn") { return with_keys("Copy the finished image", "Cmd+C") }
+    if id == bar.child("save_btn") { return with_keys("Save as .${s.settings.export_format.ext()} file", "Cmd+S") }
+
+    if id == tools.child("t_toggle") { return with_keys("Select and move; click a hidden secret to show or hide it", "V") }
+    if id == tools.child("t_redact") { return with_keys("Hide an area: solid, pixelated or blurred", "B") }
+    if id == tools.child("t_arrow") { return with_keys("Arrow", "A") }
+    if id == tools.child("t_rect") { return with_keys("Box", "U") }
+    if id == tools.child("t_mark") { return with_keys("Highlighter", "H") }
+    if id == tools.child("t_text") { return with_keys("Text", "X") }
+    if id == tools.child("t_step") { return with_keys("Numbered steps", "N") }
+    if id == tools.child("t_spot") { return with_keys("Spotlight: darken everything else", "S") }
+    if id == tools.child("t_pen") { return with_keys("Free drawing", "F") }
+    if id == tools.child("t_crop") { return with_keys(if s.has_crop { "Remove the crop" } else { "Crop" }, "C") }
+
+    if id == sub.child("auto_btn") { return with_keys("Hide detected keys, emails and other secrets", "R") }
+    if id == sub.child("pin_btn") { return with_keys("Keep this image floating above other windows", "Cmd+P") }
+    if id == sub.child("ocr_btn") { return with_keys("Copy the text in this image", "Cmd+Shift+C") }
+    if id == sub.child("t_frame") { return with_keys("Add a background, padding and shadow", "G") }
+    if id == sub.child("clr_btn") { return "Remove all drawings" }
+    if id == sub.child("z_back") { return "Send backward" }
+    if id == sub.child("z_fwd") { return "Bring forward" }
+    if id == sub.child("dup_sel") { return with_keys("Duplicate", "Cmd+D") }
+    if id == sub.child("del_sel") { return with_keys("Delete", "Del") }
+    if id == zoom.child("z_out") { return with_keys("Zoom out", "Cmd+- or Cmd+scroll") }
+    if id == zoom.child("z_in") { return with_keys("Zoom in", "Cmd+= or Cmd+scroll") }
+    if id == zoom.child("z_lbl") {
+        return if s.zoom is .Fit { with_keys("Show at 100%", "Cmd+1") } else { with_keys("Fit to window", "Cmd+0") }
+    }
+
+    if id == status.child("shield_btn") {
+        return if std.os.target() is .Linux {
+            "Keep SpatterShot windows out of its own captures"
+        } else {
+            "Hide SpatterShot windows from screen sharing and recordings"
+        }
+    }
+    ""
+}
+
+/// Follows the pointer. Returns `true` when the tooltip appears, changes or goes away.
+pub fn UiState.tip_tick(mut s: UiState, scene: ui.Scene<Msg>, now_ns: u64) -> bool {
+    let id = scene.hovered()
+    let t = s.tip
+    if id != t.hovered {
+        let was = t.visible
+        t.hovered = id
+        t.since_ns = now_ns
+        t.visible = false
+        if was && !tip_text(id, s).is_empty() {
+            if scene.rect_of(id) is .Some(r) {
+                t.rect = r
+                t.visible = true
+            }
+        }
+        s.tip = t
+        return was
+    }
+    if t.visible || id.is_none() || now_ns < t.since_ns + TIP_DELAY_NS { return false }
+    if s.settings_open || s.capture_menu_open || s.frame_menu_open || s.color_palette_open { return false }
+    if tip_text(id, s).is_empty() { return false }
+    let .Some(r) = scene.rect_of(id) else { return false }
+    t.rect = r
+    t.visible = true
+    s.tip = t
+    true
+}
+
+/// Hides the tooltip after a click until the pointer visits another control.
+pub fn UiState.tip_dismiss(mut s: UiState, now_ns: u64) {
+    s.tip = TipState { hovered: s.tip.hovered, since_ns: now_ns + 3_600_000_000_000u64, visible: false, rect: s.tip.rect }
+}
+
+pub fn draw_tip(s: UiState, mut v: ui.View<Msg>) {
+    if !s.tip.visible || s.settings_open || s.capture_menu_open || s.frame_menu_open || s.color_palette_open { return }
+    let text = tip_text(s.tip.hovered, s)
+    if text.is_empty() { return }
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let chip_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(236u8, 240u8, 248u8, 1.0))
+        pad: ui.Insets.xy(9.0, 5.0)
+        radius: 6.0
+    })
+    let txt_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(ui.Color.srgb(20u8, 23u8, 31u8, 1.0)) })
+    let r = s.tip.rect
+    let mid = r.x + r.w * 0.5
+    // The chip sits in a slot that is aligned to the nearer window edge, so it never runs outside.
+    let slot_w = TIP_W * 2.0
+    let raw_x = mid - TIP_W
+    let max_x = s.win_w - slot_w - 8.0
+    let x = if raw_x < 8.0 { 8.0 } else if raw_x > max_x { max_x } else { raw_x }
+    let side: ui.Align = if raw_x < 8.0 { .Start } else if raw_x > max_x { .End } else { .Center }
+    let below = r.y < s.win_h * 0.5
+    let y = if below { r.y + r.h + 6.0 } else { r.y - 32.0 }
+    v.col("tip_layer", ui.Box { w: .Fill, h: .Fill, style: layer_st }) { mut v =>
+        v.decorative()
+        v.spacer("tip_top", .Fixed { pt: 0.0 }, .Fixed { pt: y })
+        v.row("tip_row", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.spacer("tip_left", .Fixed { pt: x }, .Fixed { pt: 0.0 })
+            v.col("tip_slot", ui.Box { w: .Fixed { pt: slot_w }, h: .Hug, align: side }) { mut v =>
+                v.row("tip_chip", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v => v.text("tip_txt", text, txt_st) }
+            }
+        }
+    }
+}

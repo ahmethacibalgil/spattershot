@@ -121,11 +121,9 @@ pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> (Vec<u8>, u32, u32
     let th_raw = (rendered.h.to_f32() * sc + 0.5).to_u32()
     let tw = if tw_raw < 1u32 { 1u32 } else { tw_raw }
     let th = if th_raw < 1u32 { 1u32 } else { th_raw }
-    if spattershot.macos.resample_rgba_subrect(
-        rendered.pixels.view_of(), rendered.w, rendered.h,
-        0u32, 0u32, rendered.w, rendered.h, tw, th,
-    ) is .Some(thumb) {
-        return (move thumb, tw, th)
+    let whole = spattershot.core.PxRect.new(0u32, 0u32, rendered.w, rendered.h)
+    if spattershot.core.resample_subrect(rendered, whole, tw, th) is .Some(thumb) {
+        return (thumb.pixels, tw, th)
     }
     (rendered.pixels, rendered.w, rendered.h)
 }
@@ -154,7 +152,19 @@ pub fn query_backing_scale(sh: ui.Window) -> f32 needs { ui.WindowHost } {
     }
 }
 
-/// Uploads the viewport-cropped, Retina-matched preview texture to Metal slot `slot`.
+/// Shows `img` in the canvas. Blood's Linux renderer has no external texture slots, so there the
+/// preview is an ordinary image that gets replaced in place.
+priv fn put_preview(img: view image.Image, mut ui_state: UiState, mut sh: ui.Window, slot: ui.ExternalSlot) needs { ui.WindowHost } {
+    if sh.has_cap(ui.CAP_EXTERNAL_TEX) {
+        let _ = sh.upload_external(slot, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64(), ui.PixelOrder.Rgba8)
+        ui_state.tex = ui.ImageId.external(slot)
+    } else {
+        ui_state.preview_img = sh.replace_image(ui_state.preview_img, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+        ui_state.tex = ui_state.preview_img
+    }
+}
+
+/// Uploads the viewport-cropped, Retina-matched preview texture for the canvas.
 pub fn upload_display_texture(
     cache: RenderCache,
     mut ui_state: UiState,
@@ -180,6 +190,14 @@ pub fn upload_display_texture(
         return (vt.src_x, vt.src_y, vt.src_w, vt.src_h, dst_w, dst_h)
     }
 
+    // While zooming with the whole image in view, the GPU stretches the texture that is already there.
+    if !force && ui_state.zoom_anim.active && cache.tex_gen == cache.gen && cache.tex_ann_count == cache.ann_count
+        && cache.tex_src_w == cache.rendered.w && cache.tex_src_h == cache.rendered.h
+        && vt.src_w == cache.rendered.w && vt.src_h == cache.rendered.h
+    {
+        return (cache.tex_src_x, cache.tex_src_y, cache.tex_src_w, cache.tex_src_h, cache.tex_dst_w, cache.tex_dst_h)
+    }
+
     let full_match = vt.src_x == 0u32
         && vt.src_y == 0u32
         && vt.src_w == cache.rendered.w
@@ -188,42 +206,14 @@ pub fn upload_display_texture(
         && dst_h == cache.rendered.h
 
     if full_match {
-        let _ = sh.upload_external(
-            slot,
-            cache.rendered.pixels.view_of(),
-            cache.rendered.w.to_u64(),
-            cache.rendered.h.to_u64(),
-            ui.PixelOrder.Rgba8,
-        )
-    } else if spattershot.macos.resample_rgba_subrect(
-        cache.rendered.pixels.view_of(),
-        cache.rendered.w,
-        cache.rendered.h,
-        vt.src_x,
-        vt.src_y,
-        vt.src_w,
-        vt.src_h,
-        dst_w,
-        dst_h,
+        put_preview(cache.rendered, mut ui_state, mut sh, slot)
+    } else if spattershot.core.resample_subrect(
+        cache.rendered, spattershot.core.PxRect.new(vt.src_x, vt.src_y, vt.src_w, vt.src_h), dst_w, dst_h,
     ) is .Some(resampled) {
-        let _ = sh.upload_external(
-            slot,
-            resampled.view_of(),
-            dst_w.to_u64(),
-            dst_h.to_u64(),
-            ui.PixelOrder.Rgba8,
-        )
+        put_preview(resampled, mut ui_state, mut sh, slot)
     } else {
-        let _ = sh.upload_external(
-            slot,
-            cache.rendered.pixels.view_of(),
-            cache.rendered.w.to_u64(),
-            cache.rendered.h.to_u64(),
-            ui.PixelOrder.Rgba8,
-        )
+        put_preview(cache.rendered, mut ui_state, mut sh, slot)
     }
-
-    ui_state.tex = ui.ImageId.external(slot)
     (vt.src_x, vt.src_y, vt.src_w, vt.src_h, dst_w, dst_h)
 }
 

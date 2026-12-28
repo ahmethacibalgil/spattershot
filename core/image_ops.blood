@@ -1,0 +1,86 @@
+/// Scaling and JPEG export shared by all platforms, on top of the pure-Blood `image` package.
+namespace spattershot.core
+
+/// `image.resample` takes at most this many pixels, `image.resize_with_cap` twice as many.
+priv const FAST_MAX_PIXELS: u64 = image.DEFAULT_MAX_PIXELS
+
+/// Averages 2x2 blocks (alpha-weighted). Only used to bring very tall scrolling captures
+/// under the package limit before the real filter runs.
+priv fn halve(src: view image.Image) -> image.Image {
+    let w = src.w / 2u32
+    let h = src.h / 2u32
+    let stride = src.w.to_u64() * 4u64
+    let out: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let at = y.to_u64() * 2u64 * stride + x.to_u64() * 8u64
+            let offs: [u64; 4] = [at, at + 4u64, at + stride, at + stride + 4u64]
+            let r: u32 = 0u32
+            let g: u32 = 0u32
+            let b: u32 = 0u32
+            let a: u32 = 0u32
+            for i in 0u64..4u64 {
+                let o = offs[i]
+                let pa = src.pixels[o + 3u64].to_u32()
+                r += src.pixels[o].to_u32() * pa
+                g += src.pixels[o + 1u64].to_u32() * pa
+                b += src.pixels[o + 2u64].to_u32() * pa
+                a += pa
+            }
+            if a == 0u32 {
+                for _ in 0u32..4u32 { out.push(0u8) }
+            } else {
+                out.push(((r + a / 2u32) / a).to_u8())
+                out.push(((g + a / 2u32) / a).to_u8())
+                out.push(((b + a / 2u32) / a).to_u8())
+                out.push(((a + 2u32) / 4u32).to_u8())
+            }
+        }
+    }
+    image.Image { w, h, pixels: move out }
+}
+
+priv fn scale_to(src: view image.Image, w: u32, h: u32) -> Option<image.Image> {
+    if src.w.to_u64() * src.h.to_u64() > FAST_MAX_PIXELS && src.w >= 2u32 && src.h >= 2u32 {
+        let half = halve(src)
+        return scale_to(half, w, h)
+    }
+    match try image.resample(src, w, h, .Bicubic) {
+        .Ok(img) => .Some(move img)
+        .Err(_) => .None
+    }
+}
+
+/// Scales the `rect` part of `src` to `dst_w` x `dst_h` (straight-alpha RGBA8), fast enough for
+/// live pan and zoom. Returns `.None` when the rect is empty or outside the image.
+pub fn resample_subrect(src: view image.Image, rect: PxRect, dst_w: u32, dst_h: u32) -> Option<image.Image> {
+    if dst_w == 0u32 || dst_h == 0u32 || rect.w == 0u32 || rect.h == 0u32 { return .None }
+    if rect.x.to_u64() + rect.w.to_u64() > src.w.to_u64() { return .None }
+    if rect.y.to_u64() + rect.h.to_u64() > src.h.to_u64() { return .None }
+    if rect.w == src.w && rect.h == src.h { return scale_to(src, dst_w, dst_h) }
+    let part = apply_crop(src, rect)
+    if rect.w == dst_w && rect.h == dst_h { return .Some(move part) }
+    scale_to(part, dst_w, dst_h)
+}
+
+/// Half-size (`@1x`) export. Bicubic comes closer to text drawn at that size than Lanczos, which
+/// adds faint halos around letters; Lanczos only takes over above the bicubic size limit.
+pub fn downscale_half(src: view image.Image) -> Option<image.Image> {
+    let w = src.w / 2u32
+    let h = src.h / 2u32
+    if src.w.to_u64() * src.h.to_u64() <= FAST_MAX_PIXELS { return scale_to(src, w, h) }
+    match try image.resize_with_cap(src, w, h, image.MAX_RASTER_PIXELS) {
+        .Ok(img) => .Some(move img)
+        .Err(_) => .None
+    }
+}
+
+/// Encodes a 4:4:4 JPEG, which keeps coloured text sharp. The encoder writes no EXIF, XMP,
+/// IPTC or comment segments. Alpha is ignored.
+pub fn encode_clean_jpeg(src: image.Image, quality_pct: u32) -> Option<Vec<u8>> {
+    let q = if quality_pct < 40u32 { 40u32 } else if quality_pct > 100u32 { 100u32 } else { quality_pct }
+    match try image.jpeg_encode(src, q) {
+        .Ok(b) => .Some(move b)
+        .Err(_) => .None
+    }
+}

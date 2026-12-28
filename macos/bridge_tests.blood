@@ -1,4 +1,4 @@
-/// Smoke and correctness tests for Apple Vision sync/async OCR, ImageIO decode, and Retina subrect resampler.
+/// Smoke and correctness tests for Apple Vision sync/async OCR and the native bridges.
 namespace spattershot.macos
 
 test "Vision OCR runs locally on a solid RGBA image without crashing and returns valid JSON array" {
@@ -16,59 +16,6 @@ test "Vision OCR runs locally on a solid RGBA image without crashing and returns
         let json = spattershot.macos.ocr_rgba_json(px.view_of(), w, h)?
         assert json.starts_with("[")
         assert json.ends_with("]")
-    }
-}
-
-test "resample_rgba_subrect preserves top-left orientation, straight alpha, and high-quality downscaling" {
-    // 16x16 image with 4 distinct 8x8 quadrants:
-    // TL=(255,0,0,255) red, TR=(0,255,0,255) green, BL=(0,0,255,255) blue, BR=(200,100,50,128) semi-transparent
-    let src: Vec<u8> = Vec.with_capacity_u8(16u64 * 16u64 * 4u64)
-    for y in 0..16u32 {
-        for x in 0..16u32 {
-            if x < 8u32 && y < 8u32 {
-                src.push(255u8); src.push(0u8); src.push(0u8); src.push(255u8)
-            } else if x >= 8u32 && y < 8u32 {
-                src.push(0u8); src.push(255u8); src.push(0u8); src.push(255u8)
-            } else if x < 8u32 && y >= 8u32 {
-                src.push(0u8); src.push(0u8); src.push(255u8); src.push(255u8)
-            } else {
-                src.push(200u8); src.push(100u8); src.push(50u8); src.push(128u8)
-            }
-        }
-    }
-
-    provide { spattershot.macos.Sys } {
-        // Downscale 16x16 -> 4x4: interior corner pixels (0,0) red, (3,0) green, (0,3) blue, (3,3) semi-transparent BR
-        let .Some(small) = spattershot.macos.resample_rgba_subrect(
-            src.view_of(), 16u32, 16u32, 0u32, 0u32, 16u32, 16u32, 4u32, 4u32
-        ) else {
-            assert false
-            return
-        }
-        assert small.len() == 64u64
-        // (0,0) red
-        let tl = 0u64
-        assert small[tl] > 235u8 && small[tl + 1] < 20u8 && small[tl + 2] < 20u8 && small[tl + 3] == 255u8
-        // (3,0) green
-        let tr = 3u64 * 4u64
-        assert small[tr] < 20u8 && small[tr + 1] > 235u8 && small[tr + 2] < 20u8 && small[tr + 3] == 255u8
-        // (0,3) blue
-        let bl = (3u64 * 4u64) * 4u64
-        assert small[bl] < 20u8 && small[bl + 1] < 20u8 && small[bl + 2] > 235u8 && small[bl + 3] == 255u8
-        // (3,3) unpremultiplied semi-transparent (r ~ 200, g ~ 100, b ~ 50, a ~ 128)
-        let br = (3u64 * 4u64 + 3u64) * 4u64
-        assert small[br] > 180u8 && small[br + 1] > 80u8 && small[br + 1] < 120u8 && small[br + 3] > 115u8 && small[br + 3] < 140u8
-
-        // Subrect crop of just the bottom-left 8x8 blue quadrant resampled to 6x6
-        let .Some(bl_zoom) = spattershot.macos.resample_rgba_subrect(
-            src.view_of(), 16u32, 16u32, 0u32, 8u32, 8u32, 8u32, 6u32, 6u32
-        ) else {
-            assert false
-            return
-        }
-        assert bl_zoom.len() == 144u64
-        let off = (3u64 * 6u64 + 3u64) * 4u64
-        assert bl_zoom[off] < 10u8 && bl_zoom[off + 1] < 10u8 && bl_zoom[off + 2] > 245u8 && bl_zoom[off + 3] == 255u8
     }
 }
 
@@ -104,7 +51,7 @@ test "async OCR lifecycle starts, completes, cancels stale job, and destroys cle
     }
 }
 
-test "CoreText measures and renders UTF-8 Turkish text callout and clean JPEG encodes without crashing" {
+test "CoreText measures and renders UTF-8 Turkish text callout without crashing" {
     let w: u32 = 320u32
     let h: u32 = 120u32
     let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 240u8)
@@ -119,15 +66,6 @@ test "CoreText measures and renders UTF-8 Turkish text callout and clean JPEG en
         // Verify dark pill rendered over the 240 background
         let mid_off = (36u64 * w.to_u64() + 50u64) * 4u64
         assert buf.get(mid_off) < 200u8
-
-        // Clean JPEG encode produces valid SOI/EOI JPEG bytes
-        let view_slice: [u8] = std.buf.slice_u8(buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
-        let .Some(jpg) = spattershot.macos.encode_clean_jpeg(view_slice, w, h, 88u32) else {
-            assert false
-            return
-        }
-        assert jpg.len() > 200u64
-        assert jpg[0] == 0xFFu8 && jpg[1] == 0xD8u8
 
         // Idempotent cursor hide/unhide must never crash or drift
         spattershot.macos.set_cursor_hidden(true)
@@ -259,7 +197,7 @@ test "SpatterPickerWindow teardown does not double-release and narrow/tall pin a
     }
 }
 
-test "CoreText pill exceeds plain size, clips out-of-bounds text safely, and clean JPEG omits EXIF APP1" {
+test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
     let w: u32 = 80u32
     let h: u32 = 40u32
     let buf: buf<u8> = std.buf.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 180u8)
@@ -280,28 +218,5 @@ test "CoreText pill exceeds plain size, clips out-of-bounds text safely, and cle
             spattershot.macos.draw_text_rgba(mut slice, w, h, -12, -8, "ÖÜŞİĞÇ uzun metin", 24u32, 239u8, 68u8, 68u8, true)
         }
         assert ok_clip
-
-        // Clean JPEG must start with SOI (FF D8) and must NOT contain EXIF APP1 marker (FF E1)
-        let view_slice: [u8] = std.buf.slice_u8(buf, 0u64, w.to_u64() * h.to_u64() * 4u64)
-        let .Some(jpg) = spattershot.macos.encode_clean_jpeg(view_slice, w, h, 85u32) else {
-            assert false
-            return
-        }
-        assert jpg.len() > 64u64 && jpg[0] == 0xFFu8 && jpg[1] == 0xD8u8
-        let has_app1 = false
-        let pos: u64 = 2u64
-        while pos + 3u64 < jpg.len() {
-            if jpg[pos] != 0xFFu8 { break }
-            let marker = jpg[pos + 1u64]
-            if marker == 0xDAu8 || marker == 0xD9u8 { break } // Start of Scan / EOI
-            if marker == 0xE1u8 {
-                has_app1 = true
-                break
-            }
-            let seg_len = (jpg[pos + 2u64].to_u64() << 8) | jpg[pos + 3u64].to_u64()
-            if seg_len < 2u64 { break }
-            pos += 2u64 + seg_len
-        }
-        assert !has_app1
     }
 }

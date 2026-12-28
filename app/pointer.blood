@@ -325,9 +325,7 @@ pub fn handle_canvas_pointer(
                     if rect.w >= 16u32 && rect.h >= 16u32 {
                         doc.set_crop(rect)
                         ui_state.tool = .AutoToggle
-                        ui_state.zoom = .Fit
-                        ui_state.pan_x = 0
-                        ui_state.pan_y = 0
+                        ui_state.reset_zoom()
                         ui_state.selected = .None
                         ui_state.status_msg = "Cropped to ${rect.w}x${rect.h} (Ctrl/Cmd+Z to undo)"
                     }

@@ -619,3 +619,91 @@ test "export_clean_png_native falls back to fresh render when cache has skipped_
         assert decoded.pixels[off] == 0u8 && decoded.pixels[off + 1u64] == 0u8 && decoded.pixels[off + 2u64] == 0u8
     }
 }
+
+test "zoom eases to its goal without overshoot and keeps the pixel under the pointer" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.has_image = true
+    s.win_w = 1040.0
+    s.win_h = 720.0
+    s.backing_scale = 2.0
+    let doc = spattershot.core.Document.new(image.Image { w: 2400u32, h: 1500u32, pixels: Vec.filled<u8>(2400u64 * 1500u64 * 4u64, 90u8) })
+    s.sync_from_doc(doc, 2400u32, 1500u32)
+    let fit = s.zoom_goal_pct()
+    assert fit < 100.0
+
+    let fx: f32 = 300.0
+    let fy: f32 = 200.0
+    let before = s.view_tx.src_x.to_f32() + (fx - s.view_tx.offset_x) / s.view_tx.pt_per_px
+    s.zoom_to(.Some(200.0), .Some((fx, fy)), 0u64)
+    let now: u64 = 0u64
+    let last: f32 = fit
+    let frames: u32 = 0u32
+    while s.zoom_anim.active && frames < 200u32 {
+        now += 16_000_000u64
+        let _ = s.zoom_tick(now)
+        s.sync_from_doc(doc, 2400u32, 1500u32)
+        let live = s.view_tx.pt_per_px * 200.0
+        assert live >= last - 0.01 && live <= 200.01
+        last = live
+        if s.view_tx.src_w < 2400u32 && s.view_tx.src_x > 0u32 {
+            let at = s.view_tx.src_x.to_f32() + (fx - s.view_tx.offset_x) / s.view_tx.pt_per_px
+            assert (at - before).abs() <= 1.5
+        }
+        frames += 1u32
+    }
+    assert s.zoom == .Pct { pct: 200u32 }
+    // Fast enough to feel direct, slow enough to be seen.
+    assert frames >= 6u32 && frames <= 30u32
+
+    s.zoom_to(.None, .None, now)
+    for _ in 0u32..60u32 { now += 16_000_000u64; let _ = s.zoom_tick(now); s.sync_from_doc(doc, 2400u32, 1500u32) }
+    assert s.zoom is .Fit && !s.zoom_anim.active && s.pan_x == 0 && s.pan_y == 0
+}
+
+test "zoom inputs add up, stay in range and share one set of stops" {
+    assert zoom_step(43.0, true) == 50.0 && zoom_step(100.0, true) == 125.0 && zoom_step(400.0, true) == 400.0
+    assert zoom_step(100.0, false) == 75.0 && zoom_step(43.0, false) == 25.0 && zoom_step(10.0, false) == 25.0
+    let up = zoom_wheel_goal(100.0, 24.0)
+    assert up > 110.0 && up < 125.0
+    assert (zoom_wheel_goal(up, -24.0) - 100.0).abs() < 0.01
+    assert zoom_wheel_goal(100.0, 9000.0) < 200.0
+
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.zoom_to(.Some(200.0), .None, 0u64)
+    assert !s.zoom_anim.active
+    s.has_image = true
+    s.view_tx = compute_view_transform(800u32, 600u32, 0u32, 0u32, 800u32, 600u32, 0u32, 0u32, 1012.0, 576.0, .Fit, 0, 0, 2.0)
+    s.zoom_to(.Some(9000.0), .None, 0u64)
+    assert s.zoom_anim.goal == 400.0
+    s.zoom_to(.Some(1.0), .None, 0u64)
+    assert s.zoom_anim.goal == 25.0
+}
+
+test "every quick menu key maps to the button with the same meaning" {
+    assert resolve_overlay_kind(0x100u32 | 99u32) == spattershot.macos.OV_QA_COPY
+    assert resolve_overlay_kind(0x100u32 | 115u32) == spattershot.macos.OV_QA_SAVE
+    assert resolve_overlay_kind(0x100u32 | 111u32) == spattershot.macos.OV_QA_OCR
+    assert resolve_overlay_kind(0x100u32 | 101u32) == spattershot.macos.OV_QA_EDIT
+    assert resolve_overlay_kind(0x100u32 | 13u32) == spattershot.macos.OV_QA_EDIT
+    assert resolve_overlay_kind(0x100u32 | 112u32) == spattershot.macos.OV_QA_PIN
+    assert resolve_overlay_kind(0x100u32 | 127u32) == spattershot.macos.OV_QA_DELETE
+    assert resolve_overlay_kind(0x100u32 | 27u32) == spattershot.macos.OV_QA_DISMISS
+    assert resolve_overlay_kind(0x100u32 | 120u32) == spattershot.macos.OV_QA_KEY
+    assert resolve_overlay_kind(spattershot.macos.OV_PIN_SAVE) == spattershot.macos.OV_PIN_SAVE
+}
+
+test "every toolbar control has a tooltip" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    let bar = ui.key("root").child("main").child("toolbar")
+    for k in ["cap_area", "cap_clip", "undo_btn", "redo_btn", "cfg_btn", "copy_btn", "save_btn"] { assert !tip_text(bar.child(k), s).is_empty() }
+    for k in ["t_toggle", "t_redact", "t_arrow", "t_rect", "t_mark", "t_text", "t_step", "t_spot", "t_pen", "t_crop"] {
+        assert !tip_text(bar.child("tool_pill").child(k), s).is_empty()
+    }
+    assert tip_text(ui.Id.none(), s).is_empty()
+}
+
+test "Ctrl on Windows and Linux and Cmd on macOS both count as the main shortcut key" {
+    // HostEvent.mods bit 0 is Cmd on macOS and Ctrl on the other hosts
+    assert is_primary_only(ui.engine.mac_mods(1u32))
+    for bits in [0u32, 2u32, 3u32, 5u32, 8u32, 9u32] { assert !is_primary_only(ui.engine.mac_mods(bits)) }
+}

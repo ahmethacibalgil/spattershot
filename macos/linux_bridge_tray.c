@@ -87,17 +87,9 @@ bool spatter_lnx_cache_dir(char *out_buf, size_t out_size) {
 }
 
 int spatter_lnx_make_pipe(int fds[2]) {
-    if (pipe(fds) != 0) {
-        fds[0] = fds[1] = -1;
-        return -1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        int fl = fcntl(fds[i], F_GETFL, 0);
-        if (fl >= 0) fcntl(fds[i], F_SETFL, fl | O_NONBLOCK);
-        int fdfl = fcntl(fds[i], F_GETFD, 0);
-        if (fdfl >= 0) fcntl(fds[i], F_SETFD, fdfl | FD_CLOEXEC);
-    }
-    return 0;
+    if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) == 0) return 0;
+    fds[0] = fds[1] = -1;
+    return -1;
 }
 
 void spatter_lnx_pipe_write_u8(int fd, uint8_t val) {
@@ -122,11 +114,13 @@ int spatter_lnx_run_argv_cap(
 
     int in_pipe[2] = { -1, -1 };
     int out_pipe[2] = { -1, -1 };
+    // Close-on-exec from the start: a child started by another thread would otherwise inherit our
+    // write end, and two OCR runs would each wait forever for the other's end of input.
     if (stdin_buf && stdin_len > 0) {
-        if (pipe(in_pipe) != 0) return -1;
+        if (pipe2(in_pipe, O_CLOEXEC) != 0) return -1;
     }
     if (stdout_buf) {
-        if (pipe(out_pipe) != 0) {
+        if (pipe2(out_pipe, O_CLOEXEC) != 0) {
             if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
             return -1;
         }

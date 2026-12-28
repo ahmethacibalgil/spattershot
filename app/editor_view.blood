@@ -44,7 +44,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
     })
     let stage_bg = v.style(ui.Style {
         bg: .Some(ui.Color.srgb(11u8, 13u8, 18u8, 1.0))
-        pad: ui.Insets.all(16.0)
+        pad: ui.Insets.all(STAGE_PAD_PT)
         clip_children: true
     })
     let field_st = v.style(ui.Style {
@@ -509,6 +509,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
         draw_frame_menu_popover(s, mut v)
         draw_color_palette_popover(s, mut v)
         draw_settings_drawer(s, mut v)
+        draw_tip(s, mut v)
     }
 }
 

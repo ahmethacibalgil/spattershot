@@ -1,0 +1,134 @@
+/// Smooth zoom: every zoom input only moves a goal, and the main loop eases the canvas towards it
+/// while the image point under the pointer stays where it is. Shared by all platforms.
+namespace spattershot.app
+
+pub const ZOOM_MAX_PCT: f32 = 400.0
+priv const ZOOM_MIN_PCT: f32 = 25.0
+/// Time constant of the easing: about 95% of the way after three of these.
+priv const ZOOM_EASE_MS: f32 = 50.0
+/// Wheel travel in points that doubles the scale. One mouse notch is 24 points on Windows.
+priv const ZOOM_POINTS_PER_DOUBLING: f32 = 110.0
+
+@derive(Copy)
+pub struct ZoomAnim {
+    pub active: bool = false
+    /// Scale shown right now, in percent of physical pixels.
+    pub live: f32 = 100.0
+    pub goal: f32 = 100.0
+    /// Ends in `ZoomMode.Fit` instead of a fixed percentage.
+    pub to_fit: bool = false
+    /// Point of the stage that stays put, and the image pixel below it.
+    pub focus_x: f32 = 0.0
+    pub focus_y: f32 = 0.0
+    pub img_x: f32 = 0.0
+    pub img_y: f32 = 0.0
+    pub last_ns: u64 = 0u64
+}
+
+/// Next button or keyboard stop above or below `pct`.
+pub fn zoom_step(pct: f32, up: bool) -> f32 {
+    let stops: [f32; 9] = [25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 300.0, 400.0]
+    if up {
+        for i in 0u64..9u64 { if stops[i] > pct + 0.5 { return stops[i] } }
+        return ZOOM_MAX_PCT
+    }
+    for i in 0u64..9u64 { if stops[8u64 - i] < pct - 0.5 { return stops[8u64 - i] } }
+    ZOOM_MIN_PCT
+}
+
+/// Goal after a wheel or trackpad movement of `dy` points (positive zooms in).
+pub fn zoom_wheel_goal(goal: f32, dy: f32) -> f32 {
+    let d = if dy > 80.0 { 80.0 } else if dy < -80.0 { -80.0 } else { dy }
+    goal * std.f32.exp2(d / ZOOM_POINTS_PER_DOUBLING)
+}
+
+/// Moves `live` towards `goal` by `dt_ms`. Eases the ratio, so zooming in and out feel the same.
+pub fn zoom_ease(live: f32, goal: f32, dt_ms: f32) -> f32 {
+    if live <= 0.0 || goal <= 0.0 { return goal }
+    let left = std.f32.ln(live / goal) * std.f32.exp(0.0 - dt_ms / ZOOM_EASE_MS)
+    if left.abs() < 0.003 { goal } else { goal * std.f32.exp(left) }
+}
+
+/// Pan value for one axis that puts image pixel `img` below stage point `focus`.
+pub fn focus_pan(rendered: u32, avail: f32, pt_per_px: f32, img: f32, focus: f32) -> i32 {
+    let size = rendered.to_f32()
+    if pt_per_px <= 0.0 || size * pt_per_px <= avail + 0.5 { return 0 }
+    let max = (size - avail / pt_per_px + 0.5).to_i32()
+    let start = std.f32.round(img - focus / pt_per_px).to_i32()
+    clamp_i32(start, 0, max) - max / 2
+}
+
+/// Jumps to Fit without animation, for new, switched and cropped images.
+pub fn UiState.reset_zoom(mut s: UiState) {
+    s.zoom = .Fit
+    s.zoom_anim = ZoomAnim {}
+    s.pan_x = 0
+    s.pan_y = 0
+}
+
+/// Where the zoom is heading, so quick repeated clicks add up.
+pub fn UiState.zoom_goal_pct(s: UiState) -> f32 {
+    if s.zoom_anim.active { s.zoom_anim.goal } else { s.view_tx.pt_per_px * valid_backing_scale(s.backing_scale) * 100.0 }
+}
+
+/// Starts or redirects a zoom towards `goal` percent (`.None` is Fit), keeping `focus` in place.
+/// `focus` is relative to the top left of the stage content; `.None` is the middle of the stage.
+pub fn UiState.zoom_to(mut s: UiState, goal: Option<f32>, focus: Option<(f32, f32)>, now_ns: u64) {
+    if !s.has_image || s.view_tx.pt_per_px <= 0.0 { return }
+    let (aw, ah) = stage_avail(s.win_w, s.win_h, s.extra_top_bars_pt())
+    let (fx, fy) = focus ?? (aw * 0.5, ah * 0.5)
+    let vt = s.view_tx
+    let fit = zoom_pt_per_px(.Fit, vt.rendered_w, vt.rendered_h, aw, ah, s.backing_scale) * valid_backing_scale(s.backing_scale) * 100.0
+    let min = if fit < ZOOM_MIN_PCT { fit } else { ZOOM_MIN_PCT }
+    let a = s.zoom_anim
+    let moved = (fx - a.focus_x).abs() > 0.5 || (fy - a.focus_y).abs() > 0.5
+    // While the pointer rests, keep the first pixel: reading it back every time would drift.
+    if !a.active || moved {
+        a.focus_x = fx
+        a.focus_y = fy
+        a.img_x = vt.src_x.to_f32() + (fx - vt.offset_x) / vt.pt_per_px
+        a.img_y = vt.src_y.to_f32() + (fy - vt.offset_y) / vt.pt_per_px
+    }
+    if !a.active {
+        a.live = vt.pt_per_px * valid_backing_scale(s.backing_scale) * 100.0
+        a.last_ns = now_ns
+    }
+    match goal {
+        .Some(g) => {
+            a.goal = if g > ZOOM_MAX_PCT { ZOOM_MAX_PCT } else if g < min { min } else { g }
+            // A huge capture can fit below the lowest stop; the end of the range is then Fit itself.
+            a.to_fit = a.goal <= fit && fit <= ZOOM_MIN_PCT
+        }
+        .None => {
+            a.goal = fit
+            a.to_fit = true
+        }
+    }
+    a.active = true
+    s.zoom_anim = a
+}
+
+/// Advances the running zoom. Returns `true` on the frame that ends it.
+pub fn UiState.zoom_tick(mut s: UiState, now_ns: u64) -> bool {
+    let a = s.zoom_anim
+    if !a.active { return false }
+    let dt_raw = if now_ns > a.last_ns { (now_ns - a.last_ns).to_f32() / 1_000_000.0 } else { 0.0 }
+    let dt = if dt_raw > 64.0 { 64.0 } else { dt_raw }
+    a.last_ns = now_ns
+    // Whole percentages only, so the last frame matches the label exactly.
+    let goal = if a.to_fit { a.goal } else { std.f32.round(a.goal) }
+    a.live = zoom_ease(a.live, goal, dt)
+    let done = a.live == goal
+    a.active = !done
+    s.zoom_anim = a
+    if done && a.to_fit {
+        s.reset_zoom()
+        return true
+    }
+    s.zoom = .Pct { pct: std.f32.round(a.live).to_u32() }
+    let scale = a.live / 100.0 / valid_backing_scale(s.backing_scale)
+    let (aw, ah) = stage_avail(s.win_w, s.win_h, s.extra_top_bars_pt())
+    s.pan_x = focus_pan(s.view_tx.rendered_w, aw, scale, a.img_x, a.focus_x)
+    s.pan_y = focus_pan(s.view_tx.rendered_h, ah, scale, a.img_y, a.focus_y)
+    done
+}

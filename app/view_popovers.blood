@@ -188,6 +188,57 @@ pub fn draw_frame_menu_popover(s: UiState, mut v: ui.View<Msg>) {
     }
 }
 
+/// Label, optional explanation and switch in one clickable row that lines up with its neighbours.
+priv fn draw_switch_row(mut v: ui.View<Msg>, key: str, label: str, hint: str, checked: bool, move msg: Msg) {
+    let h: f32 = if hint.is_empty() { 30.0 } else { 44.0 }
+    let action_st = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.srgb(233u8, 237u8, 245u8, 1.0))
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets { left: 0.0, top: 7.0, right: 48.0, bottom: h - 23.0 }
+    })
+    let hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(126u8, 138u8, 160u8, 1.0)) })
+    let track_st = v.style(ui.Style {
+        corners: .Capsule
+        bg: .Some(if checked { ui.Color.srgb(220u8, 38u8, 38u8, 1.0) } else { ui.Color.srgb(78u8, 84u8, 102u8, 1.0) })
+        pad: ui.Insets { left: if checked { 16.0 } else { 2.0 }, top: 2.0, right: 0.0, bottom: 2.0 }
+    })
+    let thumb_st = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        v.button_box("action", label, .Fill, .Fill, action_st, move msg)
+        v.describe_switch(checked)
+        v.row("overlay", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.decorative()
+            v.col("texts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if !hint.is_empty() {
+                    v.spacer("gap", .Fixed { pt: 0.0 }, .Fixed { pt: 25.0 })
+                    v.text("hint", hint, hint_st)
+                }
+            }
+            v.row("track", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, style: track_st }) { mut v =>
+                v.rect("thumb", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: thumb_st })
+            }
+        }
+    }
+}
+
+/// One global shortcut: the shortcut itself is the button that records a new one.
+priv fn draw_hotkey_row(mut v: ui.View<Msg>, s: UiState, key: str, label: str, slot_id: u32, shown: str, custom: bool, conflict: bool) {
+    let name_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(233u8, 237u8, 245u8, 1.0)) })
+    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(245u8, 196u8, 105u8, 1.0)) })
+    let recording = s.custom_hk_recording && s.custom_hk_editing == slot_id
+    v.row("${key}_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        v.text("${key}_lbl", label, name_st)
+        v.space()
+        if custom && !recording {
+            ui.kit.button(mut v, "${key}_rst", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(slot_id))
+        }
+        let text = if recording { "Press keys..." } else if shown == "Disabled" { "Set shortcut" } else { shown.clone() }
+        ui.kit.button(mut v, "${key}_rec", text, tool_btn_style(recording), .Dark, .ToggleRecordHotkey(slot_id))
+    }
+    if conflict { v.text("${key}_warn", "Already in use. Click the shortcut to choose another one.", warn_st) }
+}
+
 pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
     let set = s.settings
     let card_st = v.style(ui.Style {
@@ -272,81 +323,27 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
 
                     if s.custom_hk_recording && s.custom_hk_editing != 0u32 {
                         v.row("s_rec_banner", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: rec_banner_st }) { mut v =>
-                            v.text("s_rec_txt", "Recording... press key or combo (Esc cancel, Del clear)", rec_txt_st)
+                            v.text("s_rec_txt", "Press the new shortcut. Esc cancels, Del removes it.", rec_txt_st)
                             v.space()
-                            ui.kit.button(mut v, "s_rec_stop", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
+                            ui.kit.button(mut v, "s_rec_type", "Type it", tool_btn_style(false), .Dark, .BeginCustomHotkey(s.custom_hk_editing))
+                            ui.kit.button(mut v, "s_rec_stop", "Cancel", tool_btn_style(false), .Dark, .CancelCustomHotkey)
                         }
                     }
 
-                    v.row("s_hk_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hk_lbl", "Area", val_st)
-                        v.space()
-                        v.row("s_hk_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hk_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA { "Press keys..." } else { lbl_area }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hk_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_AREA), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_AREA))
-                        ui.kit.button(mut v, "s_hk_btn", "Preset", action_btn_style(false, false), .Dark, .CycleHotkeyPreset)
-                        ui.kit.button(mut v, "s_hk_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_AREA && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_AREA))
+                    if std.os.target() is .Linux {
+                        v.text("s_hk_lnx1", "Area: ${lbl_area}      Full screen: ${lbl_full}", key_hint_st)
+                        v.text("s_hk_lnx2", "Previous area: ${lbl_prev}      Scrolling page: ${lbl_scrl}", key_hint_st)
+                        v.text("s_hk_lnx3", "Fixed for now, and only on X11. On Wayland, capture from the tray menu.", key_hint_st)
+                    } else {
+                        v.text("s_hk_help", "Click a shortcut, then press the keys you want.", key_hint_st)
+                        draw_hotkey_row(mut v, s, "s_hk", "Area", HOTKEY_CAPTURE_AREA, lbl_area, set.custom_hotkey_area is .Some(_), s.hotkey_conflict)
+                        draw_hotkey_row(mut v, s, "s_hkf", "Full screen", HOTKEY_CAPTURE_FULLSCREEN, lbl_full, set.custom_hotkey_fullscreen is .Some(_), s.hotkey_full_conflict)
+                        draw_hotkey_row(mut v, s, "s_hkp", "Previous area", HOTKEY_CAPTURE_PREV, lbl_prev, set.custom_hotkey_prev_area is .Some(_), s.hotkey_prev_conflict)
+                        draw_hotkey_row(mut v, s, "s_hks", "Scrolling page", HOTKEY_CAPTURE_SCROLL, lbl_scrl, set.custom_hotkey_scrolling is .Some(_), s.hotkey_scroll_conflict)
+                        draw_hotkey_row(mut v, s, "s_hko", "Area, copy its text", HOTKEY_CAPTURE_OCR, lbl_ocr, set.custom_hotkey_ocr is .Some(_), s.hotkey_ocr_conflict)
+                        draw_hotkey_row(mut v, s, "s_hkc", "Area, copy image", HOTKEY_CAPTURE_COPY, lbl_copy, set.custom_hotkey_copy_redacted is .Some(_), s.hotkey_copy_conflict)
+                        draw_hotkey_row(mut v, s, "s_hkpin", "Area, pin on screen", HOTKEY_CAPTURE_PIN, lbl_pin, set.custom_hotkey_pin is .Some(_), s.hotkey_pin_conflict)
                     }
-                    if s.hotkey_conflict { v.text("s_hk_warn", "Area hotkey conflict - press Record or Preset", warn_st) }
-
-                    v.row("s_hkf_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hkf_lbl", "Fullscreen", val_st)
-                        v.space()
-                        v.row("s_hkf_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkf_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN { "Press keys..." } else { lbl_full }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hkf_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_FULLSCREEN))
-                        ui.kit.button(mut v, "s_hkf_btn", "Preset", action_btn_style(false, false), .Dark, .CycleFullHotkey)
-                        ui.kit.button(mut v, "s_hkf_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_FULLSCREEN && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_FULLSCREEN))
-                    }
-                    if s.hotkey_full_conflict { v.text("s_hkf_warn", "Fullscreen hotkey conflict", warn_st) }
-
-                    v.row("s_hkp_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hkp_lbl", "Prev Area", val_st)
-                        v.space()
-                        v.row("s_hkp_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkp_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV { "Press keys..." } else { lbl_prev }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hkp_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PREV), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_PREV))
-                        ui.kit.button(mut v, "s_hkp_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePrevHotkey)
-                        ui.kit.button(mut v, "s_hkp_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PREV && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PREV))
-                    }
-                    if s.hotkey_prev_conflict { v.text("s_hkp_warn", "Prev Area hotkey conflict", warn_st) }
-
-                    v.row("s_hks_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hks_lbl", "Scroll Cap", val_st)
-                        v.space()
-                        v.row("s_hks_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hks_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL { "Press keys..." } else { lbl_scrl }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hks_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_SCROLL))
-                        ui.kit.button(mut v, "s_hks_btn", "Preset", action_btn_style(false, false), .Dark, .CycleScrollHotkey)
-                        ui.kit.button(mut v, "s_hks_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_SCROLL && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_SCROLL))
-                    }
-                    if s.hotkey_scroll_conflict { v.text("s_hks_warn", "Scroll hotkey conflict", warn_st) }
-
-                    v.row("s_hko_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hko_lbl", "Capture OCR", val_st)
-                        v.space()
-                        v.row("s_hko_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hko_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR { "Press keys..." } else { lbl_ocr }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hko_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_OCR), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_OCR))
-                        ui.kit.button(mut v, "s_hko_btn", "Preset", action_btn_style(false, false), .Dark, .CycleOcrHotkey)
-                        ui.kit.button(mut v, "s_hko_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_OCR && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_OCR))
-                    }
-                    if s.hotkey_ocr_conflict { v.text("s_hko_warn", "OCR hotkey conflict", warn_st) }
-
-                    v.row("s_hkc_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hkc_lbl", "Capture Copy", val_st)
-                        v.space()
-                        v.row("s_hkc_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkc_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY { "Press keys..." } else { lbl_copy }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hkc_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_COPY), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_COPY))
-                        ui.kit.button(mut v, "s_hkc_btn", "Preset", action_btn_style(false, false), .Dark, .CycleCopyHotkey)
-                        ui.kit.button(mut v, "s_hkc_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_COPY && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_COPY))
-                    }
-                    if s.hotkey_copy_conflict { v.text("s_hkc_warn", "Copy hotkey conflict", warn_st) }
-
-                    v.row("s_hkpin_row", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
-                        v.text("s_hkpin_lbl", "Capture Pin", val_st)
-                        v.space()
-                        v.row("s_hkpin_pill", ui.Box { w: .Hug, h: .Hug, style: key_pill_st }) { mut v => v.text("s_hkpin_val", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN { "Press keys..." } else { lbl_pin }, key_txt_st) }
-                        ui.kit.button(mut v, "s_hkpin_rec", if s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN { "Listening" } else { "Record" }, tool_btn_style(s.custom_hk_recording && s.custom_hk_editing == HOTKEY_CAPTURE_PIN), .Dark, .ToggleRecordHotkey(HOTKEY_CAPTURE_PIN))
-                        ui.kit.button(mut v, "s_hkpin_btn", "Preset", action_btn_style(false, false), .Dark, .CyclePinHotkey)
-                        ui.kit.button(mut v, "s_hkpin_cst", "Type", action_btn_style(s.custom_hk_editing == HOTKEY_CAPTURE_PIN && !s.custom_hk_recording, false), .Dark, .BeginCustomHotkey(HOTKEY_CAPTURE_PIN))
-                    }
-                    if s.hotkey_pin_conflict { v.text("s_hkpin_warn", "Pin hotkey conflict", warn_st) }
 
                     if s.custom_hk_editing != 0u32 && !s.custom_hk_recording {
                         let hk_field_st = v.style(ui.Style {
@@ -369,44 +366,53 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                             v.on_key(ui.KeyIn.Enter, ui.Mods {}, .ApplyCustomHotkey)
                             v.on_key(ui.KeyIn.Escape, ui.Mods {}, .CancelCustomHotkey)
                             ui.kit.button(mut v, "s_hk_save", "Save", action_btn_style(true, false), .Dark, .ApplyCustomHotkey)
-                            ui.kit.button(mut v, "s_hk_clr", "Reset", action_btn_style(false, false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
-                            ui.kit.button(mut v, "s_hk_can", "Cancel", action_btn_style(false, false), .Dark, .CancelCustomHotkey)
+                            ui.kit.button(mut v, "s_hk_clr", "Reset", tool_btn_style(false), .Dark, .ClearCustomHotkey(s.custom_hk_editing))
+                            ui.kit.button(mut v, "s_hk_can", "Cancel", tool_btn_style(false), .Dark, .CancelCustomHotkey)
                         }
                         v.row("s_hk_quick_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                             v.text("s_hk_qlbl", "Quick:", sub_st)
                             if std.os.target() is .Windows {
-                                ui.kit.button(mut v, "s_hk_qpr", "PrintScreen", action_btn_style(false, false), .Dark, .CustomHotkeyInput("PrintScreen"))
+                                ui.kit.button(mut v, "s_hk_qpr", "PrintScreen", tool_btn_style(false), .Dark, .CustomHotkeyInput("PrintScreen"))
                             }
-                            ui.kit.button(mut v, "s_hk_qf8", "F8", action_btn_style(false, false), .Dark, .CustomHotkeyInput("F8"))
-                            ui.kit.button(mut v, "s_hk_qcs", "Ctrl+Shift+S", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+S"))
-                            ui.kit.button(mut v, "s_hk_qc4", "Ctrl+Shift+4", action_btn_style(false, false), .Dark, .CustomHotkeyInput("Ctrl+Shift+4"))
+                            ui.kit.button(mut v, "s_hk_qf8", "F8", tool_btn_style(false), .Dark, .CustomHotkeyInput("F8"))
+                            ui.kit.button(mut v, "s_hk_qcs", "Ctrl+Shift+S", tool_btn_style(false), .Dark, .CustomHotkeyInput("Ctrl+Shift+S"))
+                            ui.kit.button(mut v, "s_hk_qc4", "Ctrl+Shift+4", tool_btn_style(false), .Dark, .CustomHotkeyInput("Ctrl+Shift+4"))
                         }
-                        v.text("s_hk_fmt", "Click Record to capture key/combo, or type (F1-F12, PrintScreen, Ctrl/Alt/Shift+Key).", key_hint_st)
+                        v.text("s_hk_fmt", "Examples: F8, PrintScreen (Windows), Ctrl+Shift+S", key_hint_st)
                     }
                 }
 
                 v.col("card_ed_keys", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }) { mut v =>
-                    v.text("sec_ed_keys", "EDITOR & RADIAL KEYS", section_st)
+                    v.text("sec_ed_keys", "EDITOR & QUICK MENU KEYS", section_st)
                     v.text("s_ed_keys1", "V Select   B Redact   A Arrow   U Box   H Mark", key_hint_st)
                     v.text("s_ed_keys2", "X Text   N Step   S Spot   F Pen   C Crop   Esc Close", key_hint_st)
-                    v.text("s_ed_keys3", "Radial: C Copy   S Save   O OCR   E Edit   P Pin   Del Delete   Esc Dismiss", key_hint_st)
+                    v.text("s_ed_keys3", "Quick menu: C Copy   S Save   O OCR   E Edit   P Pin   Del Delete   Esc Close", key_hint_st)
                 }
 
                 v.col("card_qa", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                    v.text("sec_qa", "QUICK ACCESS & STARTUP", section_st)
-                    ui.kit.switch_compact(mut v, "sw_qa", "Quick Access After Capture", set.quick_access_enabled, .ToggleQuickAccessEnabled, .Dark)
+                    v.text("sec_qa", "QUICK MENU & STARTUP", section_st)
+                    draw_switch_row(mut v, "sw_qa", "Show Quick Menu After Capture", "", set.quick_access_enabled, .ToggleQuickAccessEnabled)
                     v.row("s_qast_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("s_qast_lbl", "Quick Access Style", sub_st)
+                        v.text("s_qast_lbl", "Quick menu style", sub_st)
                         v.space()
-                        ui.kit.button(mut v, "s_qast_btn", set.quick_access_style.label(), tool_btn_style(set.quick_access_style == .Radial), .Dark, .CycleQuickAccessStyle)
+                        ui.kit.button(mut v, "qast_rad", "Radial", tool_btn_style(set.quick_access_style == .Radial), .Dark, .SetQuickAccessStyle(.Radial))
+                        ui.kit.button(mut v, "qast_card", "Corner Card", tool_btn_style(set.quick_access_style == .CornerCard), .Dark, .SetQuickAccessStyle(.CornerCard))
                     }
-                    v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        let qa_lbl = if set.quick_access_timeout_s == 0u32 { "Sticky" } else { "${set.quick_access_timeout_s}s" }
-                        v.text("s_qa_lbl", "Auto-Dismiss", sub_st)
+                    v.text("s_qast_hint", if set.quick_access_style == .Radial {
+                        "Opens around the pointer. The keys above work right away."
+                    } else {
+                        "Opens in a corner. The keys above work once the pointer is on the card."
+                    }, key_hint_st)
+                    v.row("s_qa_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let t = set.quick_access_timeout_s
+                        v.text("s_qa_lbl", "Close it after", sub_st)
                         v.space()
-                        ui.kit.button(mut v, "s_qa_btn", qa_lbl, action_btn_style(false, false), .Dark, .CycleQuickAccessTimeout)
+                        ui.kit.button(mut v, "qa_t5", "5 s", tool_btn_style(t > 0u32 && t <= 5u32), .Dark, .SetQuickAccessTimeout(5u32))
+                        ui.kit.button(mut v, "qa_t10", "10 s", tool_btn_style(t > 5u32 && t <= 10u32), .Dark, .SetQuickAccessTimeout(10u32))
+                        ui.kit.button(mut v, "qa_t15", "15 s", tool_btn_style(t > 10u32), .Dark, .SetQuickAccessTimeout(15u32))
+                        ui.kit.button(mut v, "qa_t0", "Never", tool_btn_style(t == 0u32), .Dark, .SetQuickAccessTimeout(0u32))
                     }
-                    ui.kit.switch_compact(mut v, "sw_login", "Launch SpatterShot at Login", s.launch_at_login, .ToggleLaunchAtLogin, .Dark)
+                    draw_switch_row(mut v, "sw_login", "Launch SpatterShot at Login", "", s.launch_at_login, .ToggleLaunchAtLogin)
                 }
             } else if s.settings_tab == 1u32 {
                 // ---- Tab 1: Redaction & Privacy ----
@@ -429,15 +435,16 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                         v.space()
                         ui.kit.slider(mut v, "s_pix_sl", "Mosaic block", set.pixelate_block.to_f32(), ui.kit.SliderSpec { min: 16.0, max: 40.0, step: 2.0, width: 160.0 }, .Dark, |val| Msg.SetPixelateBlock((val + 0.5).to_u32()))
                     }
-                    ui.kit.switch_compact(mut v, "sw_auto_cap", "Auto-Redact on Capture", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_ocr_acc", "High-Accuracy OCR", set.ocr_accurate, .ToggleOcrAccurate, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_ocr_mask", "Mask Secrets When Copying OCR Text", set.ocr_mask_secrets, .ToggleOcrMaskSecrets, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_shield_def", "Privacy Shield Default", set.privacy_shield_default, .TogglePrivacyShieldDefault, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_trans_clip", "Exclude From Clipboard History", set.transient_clipboard, .ToggleTransientClipboard, .Dark)
+                    draw_switch_row(mut v, "sw_auto_cap", "Hide Secrets Right After Capture", "", set.auto_redact_on_capture, .ToggleAutoRedactOnCapture)
+                    draw_switch_row(mut v, "sw_ocr_acc", "Accurate Text Recognition", "Finds more secrets; turn off for speed.", set.ocr_accurate, .ToggleOcrAccurate)
+                    draw_switch_row(mut v, "sw_ocr_mask", "Hide Secrets in Copied Text", "", set.ocr_mask_secrets, .ToggleOcrMaskSecrets)
+                    draw_switch_row(mut v, "sw_shield_def", "Privacy Shield On by Default", if std.os.target() is .Linux { "Keeps SpatterShot windows out of its own captures only." } else { "Hides SpatterShot windows from screen sharing and recordings." }, set.privacy_shield_default, .TogglePrivacyShieldDefault)
+                    draw_switch_row(mut v, "sw_trans_clip", "Keep Copies Out of Clipboard History", "", set.transient_clipboard, .ToggleTransientClipboard)
                 }
 
                 v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                    v.text("sec_cats", "AUTO-DETECT CATEGORIES", section_st)
+                    v.text("sec_cats", "SECRETS TO FIND", section_st)
+                    v.text("s_cats_hint", "Red ones are hidden automatically. Click to turn them on or off.", key_hint_st)
                     v.row("cat_r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
                         ui.kit.button(mut v, "c_api", "API Keys", tool_btn_style(set.filter.api_keys), .Dark, .ToggleFilterApiKey)
                         ui.kit.button(mut v, "c_jwt", "JWTs", tool_btn_style(set.filter.jwts), .Dark, .ToggleFilterJwt)
@@ -464,12 +471,6 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                         v.space()
                         ui.kit.slider(mut v, "s_stroke_sl", "Stroke width", set.stroke_thickness.to_f32(), ui.kit.SliderSpec { min: 2.0, max: 10.0, step: 1.0, width: 160.0 }, .Dark, |val| Msg.SetStrokeWidth((val + 0.5).to_u32()))
                     }
-                    v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
-                        ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
-                        ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
-                        ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
-                    }
                     v.row("s_pad_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                         v.text("s_pad_lbl", "Padding: ${set.beautify_padding}px", sub_st)
                         v.space()
@@ -487,19 +488,29 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "sbm_blur", "Blurred", tool_btn_style(s.beautify_bg_mode == .BlurredImage), .Dark, .SetBeautifyBgMode(.BlurredImage))
                         ui.kit.button(mut v, "sbm_tran", "Transparent", tool_btn_style(s.beautify_bg_mode == .Transparent), .Dark, .SetBeautifyBgMode(.Transparent))
                     }
-                    ui.kit.switch_compact(mut v, "sw_shadow", "Frame Drop Shadow", set.beautify_shadow, .ToggleBeautifyShadow, .Dark)
+                    v.row("s_preset_row1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_preset_lbl", "Gradient colours", sub_st)
+                        v.space()
+                        ui.kit.button(mut v, "fp_mid", "Midnight", tool_btn_style(set.beautify_preset == .Midnight), .Dark, .SetBeautifyPreset(.Midnight))
+                        ui.kit.button(mut v, "fp_sun", "Sunset", tool_btn_style(set.beautify_preset == .Sunset), .Dark, .SetBeautifyPreset(.Sunset))
+                        ui.kit.button(mut v, "fp_oce", "Ocean", tool_btn_style(set.beautify_preset == .Ocean), .Dark, .SetBeautifyPreset(.Ocean))
+                        ui.kit.button(mut v, "fp_cri", "Crimson", tool_btn_style(set.beautify_preset == .Crimson), .Dark, .SetBeautifyPreset(.Crimson))
+                    }
+                    draw_switch_row(mut v, "sw_shadow", "Frame Drop Shadow", "", set.beautify_shadow, .ToggleBeautifyShadow)
                 }
             } else {
                 // ---- Tab 3: Display & Export ----
                 v.col("card_disp", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>
-                    v.text("sec_disp", "DISPLAY & EXPORT", section_st)
-                    v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("s_fmt_lbl", "Format", sub_st)
+                    v.text("sec_disp", "SAVING & COPYING", section_st)
+                    v.row("s_fmt_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.text("s_fmt_lbl", "Save as", sub_st)
                         v.space()
-                        ui.kit.button(mut v, "s_fmt_btn", set.export_format.label(), action_btn_style(false, false), .Dark, .CycleExportFormat)
+                        ui.kit.button(mut v, "sf_png", "PNG", tool_btn_style(set.export_format == .Png), .Dark, .SetExportFormat(.Png))
+                        ui.kit.button(mut v, "sf_jpg", "JPG", tool_btn_style(set.export_format == .Jpeg), .Dark, .SetExportFormat(.Jpeg))
                     }
+                    v.text("s_fmt_hint", set.export_format.hint(), key_hint_st)
                     v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        v.text("s_dir_lbl", "Save Folder", sub_st)
+                        v.text("s_dir_lbl", "Save to", sub_st)
                         v.space()
                         ui.kit.button(mut v, "sd_desk", "Desktop", tool_btn_style(set.save_dir == .Desktop), .Dark, .SetSaveDir(.Desktop))
                         ui.kit.button(mut v, "sd_down", "Downloads", tool_btn_style(set.save_dir == .Downloads), .Dark, .SetSaveDir(.Downloads))
@@ -531,18 +542,18 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                             |move next| Msg.SetCustomSaveDir(move next),
                         )
                         if !s.custom_save_dir.is_empty() {
-                            ui.kit.button(mut v, "s_cdir_clr", "Clear", action_btn_style(false, false), .Dark, .ClearCustomSaveDir)
+                            ui.kit.button(mut v, "s_cdir_clr", "Clear", tool_btn_style(false), .Dark, .ClearCustomSaveDir)
                         }
                     }
-                    ui.kit.switch_compact(mut v, "sw_1x", "Export @1x Size (50% Web)", set.export_1x, .ToggleExport1x, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_hq", "High-Quality Preview", set.high_quality_preview, .ToggleHighQualityPreview, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_hide_cp", "Hide Window After Copy", set.hide_after_copy, .ToggleHideAfterCopy, .Dark)
-                    ui.kit.switch_compact(mut v, "sw_auto_cp", "Also Copy PNG When Saving", set.auto_copy_on_save, .ToggleAutoCopyOnSave, .Dark)
+                    draw_switch_row(mut v, "sw_1x", "Half Size (@1x)", "Saves at the size you see on screen. Smaller files for web and chat.", set.export_1x, .ToggleExport1x)
+                    draw_switch_row(mut v, "sw_hq", "Sharp Preview", "Turn off if the editor feels slow. Saved files are not affected.", set.high_quality_preview, .ToggleHighQualityPreview)
+                    draw_switch_row(mut v, "sw_hide_cp", "Close Window After Copying", "", set.hide_after_copy, .ToggleHideAfterCopy)
+                    draw_switch_row(mut v, "sw_auto_cp", "Also Copy When Saving", "", set.auto_copy_on_save, .ToggleAutoCopyOnSave)
                 }
             }
 
             v.row("s_reset_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                ui.kit.button(mut v, "s_reset_btn", "Reset Defaults", action_btn_style(false, false), .Dark, .ResetSettings)
+                ui.kit.button(mut v, "s_reset_btn", "Reset All Settings", tool_btn_style(false), .Dark, .ResetSettings)
                 v.space()
                 ui.kit.button(mut v, "s_done_btn", "Done", action_btn_style(true, false), .Dark, .CloseSettings)
             }

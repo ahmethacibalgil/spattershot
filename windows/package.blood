@@ -1,5 +1,5 @@
 /// Thin Windows native bridge: full ABI parity with `spattershot.macos`.
-/// Targets Win32, DXGI/GDI screen capture, WIC image codec/resampling, DirectWrite UTF-8/Turkish
+/// Targets Win32, DXGI/GDI screen capture, WIC image decoding, DirectWrite UTF-8/Turkish
 /// text rendering, Windows OCR (WinRT Windows.Media.Ocr), Shell_NotifyIconW tray, Win32 Clipboard
 /// with privacy exclusion formats, IFileOpenDialog, Named Mutex single-instance lock, and
 /// topmost layered Quick Access / Pinned / Scroll HUD windows with WDA_EXCLUDEFROMCAPTURE.
@@ -24,13 +24,8 @@ Package {
             "spatter_decode_h",
             "spatter_decode_copy",
             "spatter_decode_free",
-            "spatter_resample_rgba",
             "spatter_measure_text_px",
             "spatter_draw_text_rgba",
-            "spatter_encode_jpeg_begin",
-            "spatter_encode_jpeg_len",
-            "spatter_encode_jpeg_copy",
-            "spatter_encode_jpeg_free",
             "spatter_check_screen_permission",
             "spatter_request_screen_permission",
             "spatter_open_screen_settings",

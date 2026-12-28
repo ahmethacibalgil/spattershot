@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Linux editor:** Builds now include the GPU renderer, and the canvas shows the image. The v1.0.0 Linux packages could not open the editor window at all. CI now opens the editor and checks the screen.
+- **Linux scrolling capture:** The HUD has its `Auto` / `+Snap` / `Done` / `Cancel` buttons and stays out of the captured frames. Automatic scrolling on X11 went up instead of down. It is now off on Wayland, where it never worked.
+- **Linux area capture without `grim` (e.g. GNOME Wayland):** Returned the whole desktop instead of the selected area.
+- **Linux window capture:** Picks a window on X11, Sway, and Hyprland instead of falling back to area selection.
+- **Linux Privacy Shield:** Shielded pins stay out of SpatterShot's own captures, and the app says that other apps can still see them.
+
+- **Windows and Linux shortcuts:** `Ctrl+C`, `Ctrl+S`, and `Ctrl+wheel` zoom did nothing in the editor. They work now.
+- **Windows Corner Card:** Letters typed in another app could trigger Copy, Save, or Delete. The card now reads keys only while the pointer is over it.
+- **Linux quick menu:** The radial menu takes the keyboard when it opens. The Corner Card has its buttons and opens in the corner instead of the middle of the screen.
+- **Linux OCR:** Two captures in quick succession could block text recognition until a restart.
+
+### Added
+- Smooth, animated zoom that follows the pointer, from fit up to 400%, with the wheel, buttons, or keyboard.
+- Explanations when you point at a toolbar, inspector, or status bar button.
+- The Corner Card has the same single-key shortcuts as the radial menu (`C/S/O/E/P/Del/Esc`) and shows them on its buttons.
+
+### Changed
+- Preferences show every choice as its own button (PNG or JPG, Radial or Corner Card, closing time), with short explanations. To change a shortcut, click it and press the new keys.
+- Linux Preferences list the fixed X11 shortcuts instead of offering ones that could not be set.
+- Half-size (`@1x`) export uses bicubic scaling, which is closer to how the screen looks at normal resolution.
+- Image scaling and JPEG export are written in Blood (`core/image_ops.blood`) and shared by all platforms, replacing three native versions. JPEGs keep full colour resolution (4:4:4). The native ABI shrinks from 85 to 80 symbols, and Linux no longer needs `libjpeg`.
+
 ## 1.0.0 - 2026-12-27
 
 Initial public release of SpatterShot (macOS 13+ Apple Silicon & Windows 10/11 x86-64, 0-Network).

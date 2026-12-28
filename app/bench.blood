@@ -80,7 +80,7 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     let t1 = std.perf.now_ns()
 
     let t_jpg0 = std.perf.now_ns()
-    let jpg_opt = spattershot.macos.encode_clean_jpeg(rendered.pixels.view_of(), rendered.w, rendered.h, 88u32)
+    let jpg_opt = spattershot.core.encode_clean_jpeg(rendered, 88u32)
     let t_jpg1 = std.perf.now_ns()
     let jpg_kb = match jpg_opt { .Some(j) => j.len() / 1024u64, .None => 0u64 }
 
@@ -185,6 +185,26 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     ui_state.toast_msg = "Copied clean EXIF-free PNG (142 KB)"
     refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
 
+    // Zoom from Fit to 200% and back at 60 Hz steps: resampling and upload time per frame
+    let zoom_frames: u64 = 0u64
+    let zoom_sum: u64 = 0u64
+    let zoom_max: u64 = 0u64
+    let zoom_clock: u64 = 0u64
+    for goal in [200.0f32, 0.0] {
+        ui_state.zoom_to(if goal > 1.0 { .Some(goal) } else { .None }, .Some((300.0, 200.0)), zoom_clock)
+        while ui_state.zoom_anim.active && zoom_frames < 200u64 {
+            zoom_clock += 16_000_000u64
+            let z0 = std.perf.now_ns()
+            let _ = ui_state.zoom_tick(zoom_clock)
+            refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
+            let took = std.perf.now_ns() - z0
+            zoom_frames += 1u64
+            zoom_sum += took
+            if took > zoom_max { zoom_max = took }
+        }
+    }
+    write_line("  zoom frame (${zoom_frames} frames): avg ${zoom_sum / zoom_frames / 1000u64} us, worst ${zoom_max / 1000u64} us")
+
     let scene = ui.Scene.open<Msg>(512, 1040.0, 720.0)
     scene.set_pixel_scale(2.0)
 
@@ -227,6 +247,29 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     let k3 = scene.step_host_with(ui_state, mut sh, draw_editor)
     let _ = sh.present(mut scene, k3, false)
     let ok3 = sh.screenshot("${out_dir}/spattershot_v1_3_settings.png")
+    ui_state.hotkey_conflict = false
+    for tab in 1u32..4u32 {
+        ui_state.settings_tab = tab
+        scene.invalidate()
+        let kt = scene.step_host_with(ui_state, mut sh, draw_editor)
+        let _ = sh.present(mut scene, kt, false)
+        ok3 = sh.screenshot("${out_dir}/spattershot_v1_3_settings_${tab}.png") && ok3
+    }
+    ui_state.settings_tab = 0u32
+
+    // Shot 3b: a tooltip next to its toolbar button
+    ui_state.settings_open = false
+    let tip_id = ui.key("root").child("main").child("toolbar").child("copy_btn")
+    scene.invalidate()
+    let _ = scene.step_host_with(ui_state, mut sh, draw_editor)
+    if scene.rect_of(tip_id) is .Some(r) {
+        ui_state.tip = TipState { hovered: tip_id, since_ns: 0u64, visible: true, rect: r }
+    }
+    scene.invalidate()
+    let kb = scene.step_host_with(ui_state, mut sh, draw_editor)
+    let _ = sh.present(mut scene, kb, false)
+    ok3 = sh.screenshot("${out_dir}/spattershot_v1_3_tooltip.png") && ok3
+    ui_state.tip = TipState {}
 
     // Shot 4: First-launch welcome / empty state (no image loaded yet, Screen Recording banner visible)
     ui_state.has_image = false

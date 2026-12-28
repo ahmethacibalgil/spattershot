@@ -25,6 +25,9 @@
 #define SPATTER_OV_QA_DISMISS        16u
 #define SPATTER_OV_QA_HOVER_ENTER    17u
 #define SPATTER_OV_QA_HOVER_EXIT     18u
+// A key pressed in the quick menu: SPATTER_OV_QA_KEY | key, where key is a lowercase ASCII
+// letter, 13 (Enter), 27 (Escape) or 127 (Delete). core/quick_keys.blood gives it a meaning.
+#define SPATTER_OV_QA_KEY            0x100u
 
 #define SPATTER_OV_SCROLL_FINISH     20u
 #define SPATTER_OV_SCROLL_CANCEL     21u
@@ -54,22 +57,6 @@ uint64_t spatter_decode_h(void);
 uint64_t spatter_decode_copy(uint8_t *out_ptr, uint64_t out_len);
 void spatter_decode_free(void);
 
-// High-quality sRGB subrect resampler (bilinear/bicubic downscale + zoom crop).
-uint64_t spatter_resample_rgba(
-    const uint8_t *src_ptr,
-    uint64_t src_len,
-    uint64_t src_w,
-    uint64_t src_h,
-    uint64_t crop_x,
-    uint64_t crop_y,
-    uint64_t crop_w,
-    uint64_t crop_h,
-    uint8_t *dst_ptr,
-    uint64_t dst_len,
-    uint64_t dst_w,
-    uint64_t dst_h
-);
-
 // Native DirectWrite/GDI+ UTF-8/Turkish text measurement & anti-aliased RGBA8 compositing.
 // `spatter_measure_text_px` returns packed `(w << 32) | h`.
 uint64_t spatter_measure_text_px(const uint8_t *text_ptr, uint64_t text_len, uint32_t font_px, uint32_t with_bg);
@@ -88,12 +75,6 @@ uint64_t spatter_draw_text_rgba(
     uint32_t b,
     uint32_t with_bg
 );
-
-// Clean metadata-free JPEG encoder via WIC (0 EXIF/GPS/software chunks).
-uint64_t spatter_encode_jpeg_begin(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t quality_pct);
-uint64_t spatter_encode_jpeg_len(void);
-uint64_t spatter_encode_jpeg_copy(uint8_t *out_ptr, uint64_t out_len);
-void spatter_encode_jpeg_free(void);
 
 // Windows screen capture permission & UX helpers (local only).
 uint32_t spatter_check_screen_permission(void);

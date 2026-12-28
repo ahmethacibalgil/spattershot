@@ -696,37 +696,16 @@ pub fn handle_editor_action(
             }
         }
         .ZoomIn => {
-            if ui_state.has_image {
-                ui_state.zoom = ui_state.zoom.zoom_in()
-                ui_state.status_msg = "Zoom: ${ui_state.zoom.label()}"
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-            }
+            ui_state.zoom_to(.Some(zoom_step(ui_state.zoom_goal_pct(), true)), .None, std.perf.now_ns())
         }
         .ZoomOut => {
-            if ui_state.has_image {
-                ui_state.zoom = ui_state.zoom.zoom_out()
-                if ui_state.zoom is .Fit { ui_state.pan_x = 0; ui_state.pan_y = 0 }
-                ui_state.status_msg = "Zoom: ${ui_state.zoom.label()}"
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-            }
+            ui_state.zoom_to(.Some(zoom_step(ui_state.zoom_goal_pct(), false)), .None, std.perf.now_ns())
         }
         .ZoomFit => {
-            if ui_state.has_image {
-                ui_state.zoom = .Fit
-                ui_state.pan_x = 0
-                ui_state.pan_y = 0
-                ui_state.status_msg = "Zoom: Fit"
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-            }
+            ui_state.zoom_to(.None, .None, std.perf.now_ns())
         }
         .Zoom100 => {
-            if ui_state.has_image {
-                ui_state.zoom = .Pct { pct: 100u32 }
-                ui_state.pan_x = 0
-                ui_state.pan_y = 0
-                ui_state.status_msg = "Zoom: 100% (1:1)"
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-            }
+            ui_state.zoom_to(.Some(100.0), .None, std.perf.now_ns())
         }
         .CopyPng => {
             if ui_state.has_image {
@@ -831,7 +810,14 @@ pub fn handle_editor_action(
             let _ = sh.set_screen_share_private(ui_state.privacy_shield)
             spattershot.macos.pins_set_privacy(ui_state.privacy_shield)
             spattershot.macos.qa_set_privacy(ui_state.privacy_shield)
-            let m = if ui_state.privacy_shield { "Screen-share Privacy Shield ON" } else { "Screen-share Privacy Shield OFF" }
+            // Linux has no per-window exclusion, so there the shield only covers our own captures.
+            let m = if !ui_state.privacy_shield {
+                "Screen-share Privacy Shield OFF"
+            } else if std.os.target() is .Linux {
+                "Shield ON: pins stay out of SpatterShot captures; other apps can still see them"
+            } else {
+                "Screen-share Privacy Shield ON"
+            }
             ui_state.status_msg = m.clone()
             ui_state.show_toast(m, std.perf.now_ns())
         }
@@ -907,8 +893,8 @@ pub fn handle_editor_action(
             ui_state.settings = spattershot.core.AppSettings { export_1x: !ui_state.settings.export_1x, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
         }
-        .CycleExportFormat => {
-            ui_state.settings = spattershot.core.AppSettings { export_format: ui_state.settings.export_format.next(), ..ui_state.settings }
+        .SetExportFormat(fmt) => {
+            ui_state.settings = spattershot.core.AppSettings { export_format: fmt, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
         }
         .ToggleTransientClipboard => {
@@ -919,92 +905,18 @@ pub fn handle_editor_action(
             ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !ui_state.settings.quick_access_enabled, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
         }
-        .CycleQuickAccessStyle => {
-            let next_st = ui_state.settings.quick_access_style.next()
+        .SetQuickAccessStyle(next_st) => {
             ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..ui_state.settings }
             spattershot.macos.qa_set_style_radial(next_st == .Radial)
             persist_settings_or_toast(mut ui_state)
-            ui_state.show_toast("Quick Access: ${next_st.label()}", std.perf.now_ns())
         }
         .ToggleOcrMaskSecrets => {
             ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !ui_state.settings.ocr_mask_secrets, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
         }
-        .CycleQuickAccessTimeout => {
-            let cur = ui_state.settings.quick_access_timeout_s
-            let next_t = if cur == 0u32 { 5u32 } else if cur <= 5u32 { 10u32 } else if cur <= 10u32 { 15u32 } else { 0u32 }
+        .SetQuickAccessTimeout(next_t) => {
             ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..ui_state.settings }
             persist_settings_or_toast(mut ui_state)
-        }
-        .CycleHotkeyPreset => {
-            let next_hk = ui_state.settings.hotkey_preset.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_preset: next_hk, custom_hotkey_area: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_AREA, ui_state.settings)
-            ui_state.hotkey_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_AREA, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Area hotkey: ${lbl}" } else { "Area hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CycleFullHotkey => {
-            let next_hk = ui_state.settings.hotkey_fullscreen.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_fullscreen: next_hk, custom_hotkey_fullscreen: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_full_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_FULLSCREEN, ui_state.settings)
-            ui_state.hotkey_full_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_FULLSCREEN, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Fullscreen hotkey: ${lbl}" } else { "Fullscreen hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CyclePrevHotkey => {
-            let next_hk = ui_state.settings.hotkey_prev_area.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_prev_area: next_hk, custom_hotkey_prev_area: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_prev_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_PREV, ui_state.settings)
-            ui_state.hotkey_prev_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_PREV, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Prev Area hotkey: ${lbl}" } else { "Prev Area hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CycleScrollHotkey => {
-            let next_hk = ui_state.settings.hotkey_scrolling.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_scrolling: next_hk, custom_hotkey_scrolling: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_scroll_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_SCROLL, ui_state.settings)
-            ui_state.hotkey_scroll_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_SCROLL, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Scroll hotkey: ${lbl}" } else { "Scroll hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CycleOcrHotkey => {
-            let next_hk = ui_state.settings.hotkey_ocr.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_ocr: next_hk, custom_hotkey_ocr: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_ocr_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_OCR, ui_state.settings)
-            ui_state.hotkey_ocr_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_OCR, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "OCR hotkey: ${lbl}" } else { "OCR hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CycleCopyHotkey => {
-            let next_hk = ui_state.settings.hotkey_copy_redacted.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_copy_redacted: next_hk, custom_hotkey_copy_redacted: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_copy_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_COPY, ui_state.settings)
-            ui_state.hotkey_copy_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_COPY, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Copy hotkey: ${lbl}" } else { "Copy hotkey conflict: ${lbl}" }, std.perf.now_ns())
-        }
-        .CyclePinHotkey => {
-            let next_hk = ui_state.settings.hotkey_pin.next()
-            ui_state.settings = spattershot.core.AppSettings { hotkey_pin: next_hk, custom_hotkey_pin: .None, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_pin_hotkey_preset(mut sh, next_hk)
-            let dup = slot_has_conflict(HOTKEY_CAPTURE_PIN, ui_state.settings)
-            ui_state.hotkey_pin_conflict = !ok || dup
-            let lbl = effective_hotkey_label(HOTKEY_CAPTURE_PIN, ui_state.settings)
-            ui_state.show_toast(if ok && !dup { "Pin hotkey: ${lbl}" } else { "Pin hotkey conflict: ${lbl}" }, std.perf.now_ns())
         }
         .BeginCustomHotkey(slot_id) => {
             if ui_state.custom_hk_editing == slot_id && !ui_state.custom_hk_recording {
@@ -1282,13 +1194,13 @@ pub fn handle_editor_action(
             spattershot.macos.pins_set_privacy(def.privacy_shield_default)
             spattershot.macos.qa_set_privacy(def.privacy_shield_default)
             spattershot.macos.qa_set_style_radial(def.quick_access_style == .Radial)
-            ui_state.hotkey_conflict = !apply_hotkey_preset(mut sh, def.hotkey_preset)
-            ui_state.hotkey_full_conflict = !apply_full_hotkey_preset(mut sh, def.hotkey_fullscreen)
-            ui_state.hotkey_prev_conflict = !apply_prev_hotkey_preset(mut sh, def.hotkey_prev_area)
-            ui_state.hotkey_scroll_conflict = !apply_scroll_hotkey_preset(mut sh, def.hotkey_scrolling)
-            ui_state.hotkey_ocr_conflict = !apply_ocr_hotkey_preset(mut sh, def.hotkey_ocr)
-            ui_state.hotkey_copy_conflict = !apply_copy_hotkey_preset(mut sh, def.hotkey_copy_redacted)
-            ui_state.hotkey_pin_conflict = !apply_pin_hotkey_preset(mut sh, def.hotkey_pin)
+            ui_state.hotkey_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, def)
+            ui_state.hotkey_full_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, def)
+            ui_state.hotkey_prev_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PREV, def)
+            ui_state.hotkey_scroll_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_SCROLL, def)
+            ui_state.hotkey_ocr_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_OCR, def)
+            ui_state.hotkey_copy_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_COPY, def)
+            ui_state.hotkey_pin_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PIN, def)
             apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
             ui_state.show_toast("Settings reset to defaults", std.perf.now_ns())
         }
@@ -1330,11 +1242,7 @@ pub fn handle_editor_action(
                 ui_state.sync_selection_overlay(doc)
                 ui_state.status_msg = "Selection cleared"
             } else if !(ui_state.zoom is .Fit) {
-                ui_state.zoom = .Fit
-                ui_state.pan_x = 0
-                ui_state.pan_y = 0
-                ui_state.status_msg = "Zoom: Fit"
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
+                ui_state.zoom_to(.None, .None, std.perf.now_ns())
             } else if tray_mode {
                 sh.set_visible(false)
                 ui_state.window_visible = false

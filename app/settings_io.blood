@@ -222,6 +222,12 @@ priv fn exec_screencapture_to_temp(
 /// Runs native screen capture (Win32/BitBlt on Windows; Wayland portal/grim/slurp or X11 GTK on Linux; screencapture CLI on macOS).
 pub fn run_screencapture(window_mode: bool) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
     if !(std.os.target() is .MacOs) {
+        if window_mode && std.os.target() is .Linux && pick_wayland_window() is .Some(choice) {
+            return match choice {
+                .Some(r) => run_screencapture_rect(r)
+                .None => .None
+            }
+        }
         let picked = if window_mode {
             spattershot.macos.select_window_rect()
         } else {
@@ -275,7 +281,7 @@ pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> nee
     exec_screencapture_to_temp(mut argv, tmp_path)
 }
 
-/// Applies optional `@1x` (50% Retina downscale) to a rendered export image using CoreGraphics Lanczos.
+/// Applies optional `@1x` (50% Retina downscale) to a rendered export image.
 pub fn maybe_downscale_1x(
     move img: image.Image,
     export_1x: bool,
@@ -283,13 +289,7 @@ pub fn maybe_downscale_1x(
     if !export_1x || img.w < 400u32 || img.h < 200u32 {
         return move img
     }
-    let nw = img.w / 2u32
-    let nh = img.h / 2u32
-    if spattershot.macos.resample_rgba_subrect(
-        img.pixels.view_of(), img.w, img.h, 0u32, 0u32, img.w, img.h, nw, nh
-    ) is .Some(scaled) {
-        return image.Image { w: nw, h: nh, pixels: scaled }
-    }
+    if spattershot.core.downscale_half(img) is .Some(scaled) { return move scaled }
     move img
 }
 
@@ -333,9 +333,7 @@ pub fn export_configured_file_bytes(
             }
         }
         .Jpeg => {
-            if spattershot.macos.encode_clean_jpeg(
-                final_img.pixels.view_of(), final_img.w, final_img.h, settings.jpeg_quality
-            ) is .Some(jpg) {
+            if spattershot.core.encode_clean_jpeg(final_img, settings.jpeg_quality) is .Some(jpg) {
                 return .Some((move jpg, "jpg"))
             }
             .None
@@ -742,7 +740,19 @@ pub fn register_custom_hotkey(
     sh.register_hotkey(hotkey_id, code, mods)
 }
 
+/// Linux has no hotkey support in Blood yet; `linux_bridge_tray.c` grabs these fixed X11 keys.
+priv fn linux_hotkey_label(slot: u32) -> str {
+    match slot {
+        HOTKEY_CAPTURE_AREA => "Ctrl+Shift+4 or PrintScreen"
+        HOTKEY_CAPTURE_FULLSCREEN => "Ctrl+Shift+3"
+        HOTKEY_CAPTURE_PREV => "Ctrl+Shift+R"
+        HOTKEY_CAPTURE_SCROLL => "Ctrl+Shift+L"
+        _ => "Disabled"
+    }
+}
+
 pub fn effective_hotkey_label(slot: u32, set: spattershot.core.AppSettings) -> str {
+    if std.os.target() is .Linux { return linux_hotkey_label(slot) }
     let win = is_windows_env()
     match slot {
         HOTKEY_CAPTURE_AREA => match set.custom_hotkey_area {
@@ -782,6 +792,7 @@ pub fn apply_slot_hotkey(
     slot: u32,
     set: spattershot.core.AppSettings,
 ) -> bool needs { ui.WindowHost, std.sys.Env } {
+    if std.os.target() is .Linux { return true }
     match slot {
         HOTKEY_CAPTURE_AREA => match set.custom_hotkey_area {
             .Some(hk) => register_custom_hotkey(mut sh, slot, hk)

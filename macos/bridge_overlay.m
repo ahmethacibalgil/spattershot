@@ -245,6 +245,26 @@ static uint64_t g_qa_next_id = 0ULL;
 }
 @end
 
+/// Reports a quick menu key to Blood. Returns NO for keys that cannot be a shortcut.
+static BOOL qa_emit_key(NSEvent *event) {
+    if (g_qa_id == 0ULL) return NO;
+    if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
+    uint32_t key = 0u;
+    switch (event.keyCode) {
+        case 53: key = 27u; break;            // Escape
+        case 51: case 117: key = 127u; break; // Backspace, forward Delete
+        case 36: case 76: key = 13u; break;   // Return, keypad Enter
+        default: {
+            NSString *ch = [event.charactersIgnoringModifiers lowercaseString];
+            unichar c = ch.length == 1 ? [ch characterAtIndex:0] : 0;
+            if (c < 'a' || c > 'z') return NO;
+            key = (uint32_t)c;
+        }
+    }
+    if (!event.isARepeat) spatter_overlay_emit(SPATTER_OV_QA_KEY | key, g_qa_id);
+    return YES;
+}
+
 @interface SpatterRadialQaPanel : NSPanel
 @end
 
@@ -446,23 +466,7 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
 }
 
 - (void)keyDown:(NSEvent *)event {
-    if (g_qa_id == 0ULL) return;
-    unsigned short keyCode = event.keyCode;
-    if (keyCode == 53u) { // Esc
-        spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_id);
-        return;
-    }
-    if (keyCode == 51u || keyCode == 117u) { // Backspace / Forward Delete
-        spatter_overlay_emit(SPATTER_OV_QA_DELETE, g_qa_id);
-        return;
-    }
-    NSString *ch = [event.charactersIgnoringModifiers lowercaseString];
-    if ([ch isEqualToString:@"c"]) spatter_overlay_emit(SPATTER_OV_QA_COPY, g_qa_id);
-    else if ([ch isEqualToString:@"s"]) spatter_overlay_emit(SPATTER_OV_QA_SAVE, g_qa_id);
-    else if ([ch isEqualToString:@"o"]) spatter_overlay_emit(SPATTER_OV_QA_OCR, g_qa_id);
-    else if ([ch isEqualToString:@"e"]) spatter_overlay_emit(SPATTER_OV_QA_EDIT, g_qa_id);
-    else if ([ch isEqualToString:@"p"]) spatter_overlay_emit(SPATTER_OV_QA_PIN, g_qa_id);
-    else [super keyDown:event];
+    if (!qa_emit_key(event)) [super keyDown:event];
 }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -522,6 +526,7 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
 @end
 
 @interface SpatterQaCardView : NSView
+@property (nonatomic, assign) BOOL pointerInside;
 @property (nonatomic, strong) SpatterQaThumbView *thumbView;
 @property (nonatomic, strong) NSTextField *badgeLabel;
 @property (nonatomic, strong) NSView *badgePill;
@@ -537,6 +542,12 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
 @end
 
 @implementation SpatterQaCardView
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)keyDown:(NSEvent *)event {
+    if (!self.pointerInside || !qa_emit_key(event)) [super keyDown:event];
+}
+
 - (instancetype)initWithFrame:(NSRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
@@ -582,7 +593,9 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
         [self addSubview:self.thumbView];
 
         // 6 compact action buttons: Copy, Save, Edit, Pin, Text, Del
-        NSArray<NSString *> *titles = @[@"Copy", @"Save", @"Edit", @"Pin", @"Text", @"Del"];
+        NSArray<NSString *> *titles = @[@"Copy", @"Save", @"Edit", @"Pin", @"OCR", @"Del"];
+        NSArray<NSString *> *keys = @[@"C", @"S", @"E", @"P", @"O", @"⌫"];
+        NSArray<NSString *> *tips = @[@"Copy the image", @"Save to a file", @"Open in the editor", @"Pin on screen", @"Copy the text in the image", @"Delete this capture"];
         SEL actions[6] = {
             @selector(onQaCopy:),
             @selector(onQaSave:),
@@ -600,7 +613,14 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
                 : (i == 5
                     ? [NSColor colorWithSRGBRed:0.55 green:0.16 blue:0.18 alpha:0.85]
                     : [NSColor colorWithSRGBRed:0.19 green:0.21 blue:0.27 alpha:0.95]);
-            NSButton *b = spatter_make_hud_button(titles[i], NSMakeRect(x, 12.0, bw, 26.0), self, actions[i], bg, [NSColor whiteColor], 11.5);
+            NSButton *b = spatter_make_hud_button(titles[i], NSMakeRect(x, 12.0, bw, 26.0), self, actions[i], bg, [NSColor whiteColor], 11.0);
+            NSMutableAttributedString *t = [b.attributedTitle mutableCopy];
+            [t appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:keys[i]] attributes:@{
+                NSFontAttributeName: [NSFont systemFontOfSize:9.0 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName: [NSColor colorWithSRGBRed:0.78 green:0.86 blue:0.98 alpha:0.75],
+            }]];
+            b.attributedTitle = t;
+            b.toolTip = tips[i];
             [self addSubview:b];
             x += bw + gap;
         }
@@ -640,11 +660,21 @@ static NSBezierPath *radial_wedge_path(CGPoint center, CGFloat rInner, CGFloat r
 
 - (void)mouseEntered:(NSEvent *)event {
     (void)event;
+    // The card waits in a corner while the user keeps working, so it takes keys only under the pointer.
+    self.pointerInside = YES;
+    [self.window makeKeyWindow];
+    [self.window makeFirstResponder:self];
     if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_HOVER_ENTER, g_qa_id);
 }
 
 - (void)mouseExited:(NSEvent *)event {
     (void)event;
+    self.pointerInside = NO;
+    if (self.window.isKeyWindow) {
+        // Reordering hands the keyboard back to the window that had it before.
+        [self.window orderOut:nil];
+        [self.window orderFrontRegardless];
+    }
     if (g_qa_id > 0ULL) spatter_overlay_emit(SPATTER_OV_QA_HOVER_EXIT, g_qa_id);
 }
 
@@ -732,12 +762,13 @@ uint64_t spatter_qa_show(
             NSRect frame = NSMakeRect(vis.origin.x + 20.0, vis.origin.y + 20.0, 320.0, 244.0);
 
             if (!g_qa_panel) {
-                g_qa_panel = [[NSPanel alloc]
+                g_qa_panel = [[SpatterRadialQaPanel alloc]
                     initWithContentRect:frame
                               styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
                                 backing:NSBackingStoreBuffered
                                   defer:NO];
                 g_qa_panel.level = NSFloatingWindowLevel;
+                g_qa_panel.animationBehavior = NSWindowAnimationBehaviorNone;
                 g_qa_panel.collectionBehavior = (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary);
                 g_qa_panel.opaque = NO;
                 g_qa_panel.backgroundColor = [NSColor clearColor];
@@ -752,6 +783,7 @@ uint64_t spatter_qa_show(
             g_qa_panel.sharingType = sharing;
             SpatterQaCardView *card = (SpatterQaCardView *)g_qa_panel.contentView;
             card.thumbView.image = img;
+            card.pointerInside = NO;
             [card applyBadgeText:badgeStr];
             [g_qa_panel orderFrontRegardless];
         }

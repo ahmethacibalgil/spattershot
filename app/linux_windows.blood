@@ -1,0 +1,32 @@
+/// Window picking on Wayland compositors that publish their window list (Sway, Hyprland).
+namespace spattershot.app
+
+priv fn tool_output(move argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(argv)
+    cmd.stdout = .Capture // argv_command drops stdout by default
+    try {
+        .Some(std.sys.Process.run(cmd)?.stdout)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.sys.Nonzero { .. } => .None
+    }
+}
+
+/// Outer `None`: this session has no readable window list, so the caller should use another picker.
+/// Inner `None`: the user cancelled or clicked where there is no window.
+pub fn pick_wayland_window() -> Option<Option<spattershot.core.ScreenRect>> needs { std.sys.Process, std.sys.Env } {
+    let windows: Vec<spattershot.core.ScreenRect> = if std.sys.Env.var("SWAYSOCK") is .Some(_) {
+        let .Some(tree) = tool_output(["swaymsg", "-t", "get_tree", "-r"]) else { return .None }
+        spattershot.core.parse_sway_windows(tree)
+    } else if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") is .Some(_) {
+        let .Some(clients) = tool_output(["hyprctl", "clients", "-j"]) else { return .None }
+        let .Some(monitors) = tool_output(["hyprctl", "monitors", "-j"]) else { return .None }
+        spattershot.core.parse_hyprland_windows(clients, monitors)
+    } else {
+        return .None
+    }
+    if windows.len() == 0u64 { return .None }
+    let .Some(point) = tool_output(["slurp", "-p", "-f", "%x %y"]) else { return .Some(.None) }
+    let .Some((x, y)) = spattershot.core.parse_point(point) else { return .Some(.None) }
+    .Some(spattershot.core.window_at_point(windows, x, y))
+}

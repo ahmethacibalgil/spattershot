@@ -97,6 +97,9 @@ sudo pacman -U ./spattershot-1.0.0-1-*.pkg.tar.zst
 ```
 
 - Works on both **Wayland** (`xdg-desktop-portal` / `grim`+`slurp`, `wl-clipboard`, optional `gtk-layer-shell`) and **X11** (GTK3 overlay picker, `xclip`, `xdotool`).
+- The editor needs a Vulkan driver (`mesa-vulkan-drivers` on Debian / Ubuntu also covers machines without a GPU).
+- **The v1.0.0 Linux packages were built without the GPU renderer and cannot open the editor.** Until the next release, [build from source](#linux).
+- Window capture lists windows on X11, Sway, and Hyprland; other Wayland desktops fall back to area selection. Automatic scrolling needs X11 and `xdotool`; on Wayland, scroll yourself and use `+Snap` / `Done`.
 - Local OCR uses `tesseract-ocr` (`eng` + `tur` recommended; dark-mode auto-inversion and contrast stretching enabled).
 
 ---
@@ -109,7 +112,7 @@ sudo pacman -U ./spattershot-1.0.0-1-*.pkg.tar.zst
 - **10 GPU Annotation Tools:** `Select`, `Redact`, `Arrow`, `Box`, `Mark` (highlighter), `Text` (UTF-8 & Turkish support), `Step` badges, `Spotlight` focus mask, `Freehand`, and `Crop`.
 - **Beautify Framing:** `Gradient`, `Custom Image`, `Blurred`, and `Transparent` backgrounds with aspect presets (`Auto`, `16:9`, `4:3`, `1:1`), corner radius, padding, and shadow.
 - **Every Capture Mode You Need:** Area, Window, Fullscreen, Previous Area, Countdown Timer (`3s` / `5s`), and **Scrolling Capture** with vertical stitching and sticky header/footer detection.
-- **Floating Pinned Windows:** Pin up to 8 concurrent always-on-top screenshots with scroll-wheel opacity control and Privacy Shield (`NSWindowSharingNone` / `WDA_EXCLUDEFROMCAPTURE`).
+- **Floating Pinned Windows:** Pin up to 8 concurrent always-on-top screenshots with scroll-wheel opacity control and Privacy Shield (`NSWindowSharingNone` / `WDA_EXCLUDEFROMCAPTURE`). Linux has no equivalent: there the shield only keeps pins out of SpatterShot's own captures.
 - **Tabbed Preferences & Live Hotkey Recorder:** 4 clean tabs (`Shortcuts`, `Redaction`, `Frame`, `Export`), 7 global capture shortcut slots (`Area`, `Fullscreen`, `Prev Area`, `Scroll`, `Capture OCR`, `Capture Copy`, `Capture Pin`), live key-combo recording, and conflict detection.
 - **Background-Ready Workflow:** Closing the window hides SpatterShot to your Menu Bar / System Tray; 40-step full Undo/Redo, 5-capture in-memory history, wall-clock EXIF-free `PNG`/`JPEG` exports (`spattershot-YYYY-MM-DD_HH-MM-SS`), `@1x` web sizing, and clipboard privacy flags.
 
@@ -121,10 +124,10 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 | Layer | Language | Share | Responsibility |
 |---|---|---:|---|
-| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~57%** (~15.9k LOC) | GPU editor UI, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
-| `macos/bridge_*.m` | Objective-C (ARC) | **~13%** (~3.6k LOC) | Apple Vision OCR, ImageIO/CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
-| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~18%** (~5.0k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
-| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~12%** (~3.5k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
+| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~58%** (~16.0k LOC) | GPU editor UI, image scaling, JPEG/PNG export, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
+| `macos/bridge_*.m` | Objective-C (ARC) | **~12%** (~3.4k LOC) | Apple Vision OCR, ImageIO decode, CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
+| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~17%** (~4.7k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
+| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~13%** (~3.6k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
 
 ### Platform Status
 
@@ -132,7 +135,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 |---|---|---|---|
 | **macOS 13+ (`arm64`)** | Ready (v1.0.0) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
 | **Windows 10/11 (`x86_64`)** | Ready (v1.0.0) | Native GPU + WinRT `SpatterShotOcr.dll` | Portable `.zip`, Inno Setup `.exe`, Scoop |
-| **Linux (Wayland & X11)** | Ready (v1.0.0) | Native GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
+| **Linux (Wayland & X11)** | Source build (v1.0.0 packages are broken, see above) | Vulkan GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
 
 ---
 
@@ -171,15 +174,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1 -RequireO
 
 ### Linux
 
-Requires Blood `v0.0.23` (`blood-0.0.23-linux-x86_64.tar.gz` or `-linux-arm64`), `clang`, `python3`, and the GTK3/Wayland development packages. On Debian / Ubuntu:
+Requires Blood `v0.0.23` (`blood-0.0.23-linux-x86_64.tar.gz` or `-linux-arm64`), `clang` 19 or newer, `python3`, and the GTK3/Wayland development packages. On Debian / Ubuntu:
 
 ```bash
-sudo apt install clang lld libc6-dev pkg-config make python3 binutils dpkg-dev rpm \
+sudo apt install clang-19 lld-19 libc6-dev pkg-config make python3 binutils dpkg-dev rpm \
   libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
   libfreetype6-dev libharfbuzz-dev libfontconfig1-dev libdbus-1-dev \
   libgtk-3-dev libgtk-layer-shell-dev libgdk-pixbuf-2.0-dev libcairo2-dev libpango1.0-dev \
-  libpng-dev libjpeg-dev tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur \
-  xclip wl-clipboard grim slurp
+  libpng-dev tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur \
+  xclip wl-clipboard grim slurp mesa-vulkan-drivers
+sudo ./scripts/install_wgpu_linux.sh   # pinned, checksum-verified GPU renderer -> /usr/local
 ./scripts/build_linux.sh      # tests, release build, 0-Network ELF audit -> dist/linux/spattershot
 ./scripts/package_deb.sh      # or package_rpm.sh / package_arch.sh
 ```

@@ -210,3 +210,24 @@ pub fn execute_qa_action(
     }
 }
 
+/// Only the platform's main shortcut key is held. Blood reports Ctrl on Windows and Linux as `cmd`,
+/// so one check covers Cmd on macOS and Ctrl elsewhere.
+pub fn is_primary_only(m: ui.Mods) -> bool {
+    m.cmd && !m.ctrl && !m.opt && !m.shift
+}
+
+/// Turns a quick menu key press into the event of the matching button. Other events pass through,
+/// and keys without a meaning become `OV_QA_KEY`, which nothing handles.
+pub fn resolve_overlay_kind(kind: u32) -> u32 {
+    if (kind & spattershot.macos.OV_QA_KEY) == 0u32 { return kind }
+    let .Some(key) = spattershot.core.QuickKey.from_code(kind & 0xFFu32) else { return spattershot.macos.OV_QA_KEY }
+    match key {
+        .Copy => spattershot.macos.OV_QA_COPY
+        .Save => spattershot.macos.OV_QA_SAVE
+        .Ocr => spattershot.macos.OV_QA_OCR
+        .Edit => spattershot.macos.OV_QA_EDIT
+        .Pin => spattershot.macos.OV_QA_PIN
+        .Delete => spattershot.macos.OV_QA_DELETE
+        .Dismiss => spattershot.macos.OV_QA_DISMISS
+    }
+}

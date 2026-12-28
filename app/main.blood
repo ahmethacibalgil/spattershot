@@ -198,7 +198,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let ptr_x: f32 = 0.0
         let ptr_y: f32 = 0.0
         while running {
-            let wait_ms = if ui_state.drag.active || ui_state.edit_drag.active || ui_state.pan_drag.active || timer.active || scroll.active || scene.wants_frame() { 4u64 } else { 16u64 }
+            let wait_ms = if ui_state.drag.active || ui_state.edit_drag.active || ui_state.pan_drag.active || ui_state.zoom_anim.active || timer.active || scroll.active || scene.wants_frame() { 4u64 } else { 16u64 }
             let n = {
                 let dst: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 64u64)
                 sh.poll(wait_ms, mut dst)
@@ -284,16 +284,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     dirty = true
                 }
                 if ev.kind == ui.engine.EV_SCROLL && ui_state.has_image && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.capture_menu_open && !ui_state.frame_menu_open {
-                    let smods = ui.engine.mac_mods(ev.mods)
-                    let zoom_mod = if std.os.target() is .MacOs { smods.cmd } else { smods.ctrl }
-                    if zoom_mod {
+                    if ui.engine.mac_mods(ev.mods).cmd { // Cmd on macOS, Ctrl on Windows and Linux
                         let dy = ev.b.to_f32() / 16.0
-                        if dy > 1.0 {
-                            handle_editor_action(.ZoomIn, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                            dirty = true
-                        } else if dy < -1.0 {
-                            handle_editor_action(.ZoomOut, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                            dirty = true
+                        if dy != 0.0 {
+                            let goal = zoom_wheel_goal(ui_state.zoom_goal_pct(), dy)
+                            let focus: Option<(f32, f32)> = match scene.rect_of(stage_key()) {
+                                .Some(r) => .Some((ptr_x - r.x - STAGE_PAD_PT, ptr_y - r.y - STAGE_PAD_PT))
+                                .None => .None
+                            }
+                            ui_state.zoom_to(.Some(goal), focus, std.perf.now_ns())
                         }
                         continue
                     }
@@ -307,6 +306,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                         dirty = true
                         continue
                     }
+                }
+                if ev.kind == ui.engine.EV_DOWN && ui_state.tip.visible {
+                    ui_state.tip_dismiss(std.perf.now_ns())
+                    dirty = true
                 }
                 if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
                     ptr_x = ev.a.to_f32() / 16.0
@@ -416,12 +419,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     }
                     if !ui_state.text_ed.open && !ui_state.custom_hk_recording && ui_state.custom_hk_editing == 0u32 && ui_state.has_image {
                         if inp is ui.Input.Key { key, mods } {
-                            let is_primary = if std.os.target() is .MacOs {
-                                mods.cmd && !mods.ctrl && !mods.opt && !mods.shift
-                            } else {
-                                mods.ctrl && !mods.cmd && !mods.opt && !mods.shift
-                            }
-                            if is_primary {
+                            if is_primary_only(mods) {
                                 if key is ui.KeyIn.Char { ch } {
                                     if ch == 99u32 || ch == 67u32 { // Ctrl+C / Cmd+C
                                         handle_editor_action(.CopyPng, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
@@ -500,7 +498,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
 
             // Poll native overlay events (Quick Access, Timer Cancel, Scroll HUD, Pinned Screenshots)
             while running {
-                let (ov_kind, ov_id) = spattershot.macos.overlay_poll_event()
+                let (raw_kind, ov_id) = spattershot.macos.overlay_poll_event()
+                let ov_kind = resolve_overlay_kind(raw_kind)
                 if ov_kind == spattershot.macos.OV_NONE { break }
                 if ov_kind == spattershot.macos.OV_QA_COPY {
                     if ui_state.ocr_scanning {
@@ -605,7 +604,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                             spattershot.macos.scroll_hud_update(
                                 scroll.stitch.frames_stitched,
                                 scroll.stitch.total_h + scroll.stitch.footer_h,
-                                "Accessibility needed for auto-scroll; scroll manually",
+                                if std.os.target() is .Linux { "Auto-scroll needs X11 and xdotool; scroll manually" } else { "Accessibility needed for auto-scroll; scroll manually" },
                                 false,
                             )
                         } else {
@@ -688,9 +687,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                             ui_state.has_image = true
                             ui_state.history_count = history.len()
                             ui_state.history_idx = history.active_idx
-                            ui_state.zoom = .Fit
-                            ui_state.pan_x = 0
-                            ui_state.pan_y = 0
+                            ui_state.reset_zoom()
                             ui_state.selected = .None
                             ui_state.sel_freehand_pts = []
                             refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
@@ -874,6 +871,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     }
                 })
             }
+
+            if ui_state.zoom_anim.active {
+                let _ = ui_state.zoom_tick(std.perf.now_ns())
+                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
+                dirty = true
+            }
+            if ui_state.tip_tick(scene, std.perf.now_ns()) { dirty = true }
 
             if running {
                 if dirty {

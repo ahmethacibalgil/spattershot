@@ -1,0 +1,118 @@
+/// Finds the window under a point from the window lists that Wayland compositors print as JSON.
+/// Pure: the app runs `swaymsg` / `hyprctl` / `slurp` and passes their output here.
+namespace spattershot.core
+
+@derive(std.Json)
+priv struct SwayRect { x: i32, y: i32, width: i32, height: i32 }
+
+@derive(std.Json)
+priv struct SwayNode {
+    rect: SwayRect
+    // Only windows carry `visible` and `pid`; workspaces and split containers do not.
+    @std.Json(default: true) visible: Option<bool>
+    @std.Json(default: true) pid: Option<i64>
+    @std.Json(default: true) nodes: Option<Vec<SwayNode>>
+    @std.Json(default: true) floating_nodes: Option<Vec<SwayNode>>
+}
+
+@derive(std.Json)
+priv struct HyprWorkspace { id: i64 }
+
+@derive(std.Json)
+priv struct HyprMonitor { activeWorkspace: HyprWorkspace }
+
+@derive(std.Json)
+priv struct HyprClient {
+    mapped: bool
+    hidden: bool
+    at: Vec<i32>
+    size: Vec<i32>
+    workspace: HyprWorkspace
+    floating: bool
+    focusHistoryID: i64
+}
+
+priv fn window_rect(x: i32, y: i32, w: i32, h: i32) -> Option<ScreenRect> {
+    if w < 8 || h < 8 { return .None }
+    .Some(ScreenRect { x, y, w: w.to_u32(), h: h.to_u32() })
+}
+
+priv fn collect_sway(node: view SwayNode, in_floating: bool, mut floating: Vec<ScreenRect>, mut tiled: Vec<ScreenRect>) {
+    if node.pid is .Some(_) && (node.visible ?? false) {
+        if window_rect(node.rect.x, node.rect.y, node.rect.width, node.rect.height) is .Some(r) {
+            if in_floating { floating.push(r) } else { tiled.push(r) }
+        }
+    }
+    if node.nodes is .Some(kids) {
+        for i in 0u64..kids.len() { collect_sway(kids[i], in_floating, mut floating, mut tiled) }
+    }
+    if node.floating_nodes is .Some(kids) {
+        for i in 0u64..kids.len() { collect_sway(kids[i], true, mut floating, mut tiled) }
+    }
+}
+
+/// Visible windows from `swaymsg -t get_tree -r`, topmost first.
+pub fn parse_sway_windows(json: str) -> Vec<ScreenRect> {
+    let floating: Vec<ScreenRect> = []
+    let tiled: Vec<ScreenRect> = []
+    let root = try { std.json.decode<SwayNode>(json)? } catch { _ => return [] }
+    collect_sway(root, false, mut floating, mut tiled)
+    // Sway lists floating windows bottom to top.
+    let out: Vec<ScreenRect> = []
+    let i = floating.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(floating[i])
+    }
+    for t in 0u64..tiled.len() { out.push(tiled[t]) }
+    out
+}
+
+/// Visible windows from `hyprctl clients -j` and `hyprctl monitors -j`, topmost first.
+pub fn parse_hyprland_windows(clients_json: str, monitors_json: str) -> Vec<ScreenRect> {
+    let clients = try { std.json.decode<Vec<HyprClient>>(clients_json)? } catch { _ => return [] }
+    let monitors = try { std.json.decode<Vec<HyprMonitor>>(monitors_json)? } catch { _ => return [] }
+    let ranked: Vec<(i64, ScreenRect)> = []
+    for i in 0u64..clients.len() {
+        let c = clients[i]
+        if !c.mapped || c.hidden || c.at.len() < 2u64 || c.size.len() < 2u64 { continue }
+        let shown = false
+        for m in 0u64..monitors.len() {
+            if monitors[m].activeWorkspace.id == c.workspace.id { shown = true }
+        }
+        if !shown { continue }
+        let .Some(r) = window_rect(c.at[0], c.at[1], c.size[0], c.size[1]) else { continue }
+        // Floating windows sit above tiled ones; within a group the most recently focused is on top.
+        let rank = if c.floating { c.focusHistoryID } else { c.focusHistoryID + 1_000_000i64 }
+        let at = ranked.len()
+        ranked.push((rank, r))
+        while at > 0u64 && ranked[at - 1u64].0 > rank {
+            ranked[at] = ranked[at - 1u64]
+            at -= 1u64
+        }
+        ranked[at] = (rank, r)
+    }
+    let out: Vec<ScreenRect> = []
+    for i in 0u64..ranked.len() { out.push(ranked[i].1) }
+    out
+}
+
+/// Parses the `x y` point printed by `slurp -p -f "%x %y"`.
+pub fn parse_point(text: str) -> Option<(i32, i32)> {
+    let parts: Vec<str> = text.trim().split(" ")
+    if parts.len() != 2u64 { return .None }
+    try {
+        .Some((std.num.parse_i32(parts[0])?, std.num.parse_i32(parts[1])?))
+    } catch {
+        _ => .None
+    }
+}
+
+/// The first (topmost) window containing the point.
+pub fn window_at_point(windows: view Vec<ScreenRect>, x: i32, y: i32) -> Option<ScreenRect> {
+    for i in 0u64..windows.len() {
+        let r = windows[i]
+        if x >= r.x && y >= r.y && x < r.x + r.w.to_i32() && y < r.y + r.h.to_i32() { return .Some(r) }
+    }
+    .None
+}

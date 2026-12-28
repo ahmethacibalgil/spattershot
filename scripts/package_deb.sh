@@ -41,7 +41,7 @@ Section: graphics
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: Ahmet Faruk Hacibalgil <ahmethacibalgil@users.noreply.github.com>
-Depends: libgtk-3-0t64 | libgtk-3-0, libgdk-pixbuf-2.0-0, libpango-1.0-0, libpangocairo-1.0-0, libcairo2, libdbus-1-3, libpng16-16t64 | libpng16-16, libjpeg-turbo8 | libjpeg62-turbo
+Depends: libgtk-3-0t64 | libgtk-3-0, libgdk-pixbuf-2.0-0, libpango-1.0-0, libpangocairo-1.0-0, libcairo2, libdbus-1-3, libpng16-16t64 | libpng16-16, libxcb-randr0, libvulkan1
 Recommends: tesseract-ocr, tesseract-ocr-eng, tesseract-ocr-tur, wl-clipboard, xclip, grim, slurp, xdg-desktop-portal, libgtk-layer-shell0, xdotool
 Homepage: https://github.com/ahmethacibalgil/spattershot
 Description: 0-Network GPU auto-redact screenshot studio

@@ -13,9 +13,11 @@ depends=(
   'cairo'
   'dbus'
   'libpng'
-  'libjpeg-turbo'
+  'libxcb'
+  'vulkan-icd-loader'
 )
 optdepends=(
+  'vulkan-driver: GPU driver for the editor (vulkan-swrast works without a GPU)'
   'tesseract: local OCR auto-redaction'
   'tesseract-data-eng: English OCR language pack'
   'tesseract-data-tur: Turkish OCR language pack'

@@ -38,10 +38,10 @@ pub enum ExportFormat {
     Jpeg
 }
 
-pub fn ExportFormat.label(f: ExportFormat) -> str {
+pub fn ExportFormat.hint(f: ExportFormat) -> str {
     match f {
-        .Png => "PNG (Lossless)"
-        .Jpeg => "JPEG (Compact)"
+        .Png => "Perfect quality. Best for text and drawings."
+        .Jpeg => "Smaller files, almost the same quality. JPG and JPEG are the same format."
     }
 }
 
@@ -49,13 +49,6 @@ pub fn ExportFormat.ext(f: ExportFormat) -> str {
     match f {
         .Png => "png"
         .Jpeg => "jpg"
-    }
-}
-
-pub fn ExportFormat.next(f: ExportFormat) -> ExportFormat {
-    match f {
-        .Png => .Jpeg
-        .Jpeg => .Png
     }
 }
 
@@ -161,20 +154,6 @@ pub fn ScrollHotkeyPreset.next(h: ScrollHotkeyPreset) -> ScrollHotkeyPreset {
 pub enum QuickAccessStyle {
     Radial
     CornerCard
-}
-
-pub fn QuickAccessStyle.label(st: QuickAccessStyle) -> str {
-    match st {
-        .Radial => "Radial"
-        .CornerCard => "Corner Card"
-    }
-}
-
-pub fn QuickAccessStyle.next(st: QuickAccessStyle) -> QuickAccessStyle {
-    match st {
-        .Radial => .CornerCard
-        .CornerCard => .Radial
-    }
 }
 
 @derive(Copy, Eq, Show, std.Json)

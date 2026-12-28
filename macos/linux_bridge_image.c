@@ -1,7 +1,6 @@
 #include "linux_bridge_internal.h"
 #include <cairo/cairo.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
-#include <jpeglib.h>
 #include <math.h>
 #include <pango/pangocairo.h>
 #include <png.h>
@@ -101,7 +100,7 @@ void spatter_decode_free(void) {
     g_dec_len = 0;
 }
 
-// ---- Straight-alpha high-quality subrect resampler (box/area downscale + bilinear upscale) ----
+// ---- Pango + Cairo UTF-8 / Turkish text measurement & rendering ----
 
 static uint8_t clamp_u8_double(double v) {
     long iv = llround(v);
@@ -109,134 +108,6 @@ static uint8_t clamp_u8_double(double v) {
     if (iv > 255) return 255u;
     return (uint8_t)iv;
 }
-
-uint64_t spatter_resample_rgba(
-    const uint8_t *src_ptr,
-    uint64_t src_len,
-    uint64_t src_w,
-    uint64_t src_h,
-    uint64_t crop_x,
-    uint64_t crop_y,
-    uint64_t crop_w,
-    uint64_t crop_h,
-    uint8_t *dst_ptr,
-    uint64_t dst_len,
-    uint64_t dst_w,
-    uint64_t dst_h
-) {
-    if (!src_ptr || !dst_ptr || src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0) return 0u;
-    if (crop_w == 0 || crop_h == 0) return 0u;
-    if (crop_x + crop_w > src_w || crop_y + crop_h > src_h) return 0u;
-    uint64_t need_src = src_w * src_h * 4ULL;
-    uint64_t need_dst = dst_w * dst_h * 4ULL;
-    if (src_len < need_src || dst_len < need_dst) return 0u;
-
-    // Use premultiplied accumulation so semi-transparent colors never bleed RGB halos.
-    bool down_x = (crop_w > dst_w);
-    bool down_y = (crop_h > dst_h);
-
-    if (down_x || down_y) {
-        double scale_x = (double)crop_w / (double)dst_w;
-        double scale_y = (double)crop_h / (double)dst_h;
-        for (uint64_t dy = 0; dy < dst_h; ++dy) {
-            double sy0 = (double)crop_y + (double)dy * scale_y;
-            double sy1 = (double)crop_y + (double)(dy + 1u) * scale_y;
-            uint64_t iy0 = (uint64_t)floor(sy0);
-            uint64_t iy1 = (uint64_t)ceil(sy1);
-            if (iy1 > src_h) iy1 = src_h;
-            for (uint64_t dx = 0; dx < dst_w; ++dx) {
-                double sx0 = (double)crop_x + (double)dx * scale_x;
-                double sx1 = (double)crop_x + (double)(dx + 1u) * scale_x;
-                uint64_t ix0 = (uint64_t)floor(sx0);
-                uint64_t ix1 = (uint64_t)ceil(sx1);
-                if (ix1 > src_w) ix1 = src_w;
-
-                double ar = 0.0, ag = 0.0, ab = 0.0, aa = 0.0, wsum = 0.0;
-                for (uint64_t sy = iy0; sy < iy1; ++sy) {
-                    double wy = 1.0;
-                    if ((double)sy < sy0) wy -= (sy0 - (double)sy);
-                    if ((double)(sy + 1u) > sy1) wy -= ((double)(sy + 1u) - sy1);
-                    if (wy <= 0.0) continue;
-                    const uint8_t *row = src_ptr + (sy * src_w) * 4ULL;
-                    for (uint64_t sx = ix0; sx < ix1; ++sx) {
-                        double wx = 1.0;
-                        if ((double)sx < sx0) wx -= (sx0 - (double)sx);
-                        if ((double)(sx + 1u) > sx1) wx -= ((double)(sx + 1u) - sx1);
-                        if (wx <= 0.0) continue;
-                        double wt = wx * wy;
-                        const uint8_t *p = row + sx * 4ULL;
-                        double a = (double)p[3] / 255.0;
-                        ar += (double)p[0] * a * wt;
-                        ag += (double)p[1] * a * wt;
-                        ab += (double)p[2] * a * wt;
-                        aa += a * wt;
-                        wsum += wt;
-                    }
-                }
-                uint8_t *out = dst_ptr + (dy * dst_w + dx) * 4ULL;
-                if (wsum > 0.0 && aa > 1e-6) {
-                    out[0] = clamp_u8_double(ar / aa);
-                    out[1] = clamp_u8_double(ag / aa);
-                    out[2] = clamp_u8_double(ab / aa);
-                    out[3] = clamp_u8_double((aa / wsum) * 255.0);
-                } else {
-                    out[0] = out[1] = out[2] = out[3] = 0u;
-                }
-            }
-        }
-    } else {
-        double scale_x = (double)crop_w / (double)dst_w;
-        double scale_y = (double)crop_h / (double)dst_h;
-        for (uint64_t dy = 0; dy < dst_h; ++dy) {
-            double sy = (double)crop_y + ((double)dy + 0.5) * scale_y - 0.5;
-            if (sy < (double)crop_y) sy = (double)crop_y;
-            if (sy > (double)(crop_y + crop_h - 1u)) sy = (double)(crop_y + crop_h - 1u);
-            uint64_t y0 = (uint64_t)floor(sy);
-            uint64_t y1 = y0 + 1u < crop_y + crop_h ? y0 + 1u : crop_y + crop_h - 1u;
-            double fy = sy - (double)y0;
-            for (uint64_t dx = 0; dx < dst_w; ++dx) {
-                double sx = (double)crop_x + ((double)dx + 0.5) * scale_x - 0.5;
-                if (sx < (double)crop_x) sx = (double)crop_x;
-                if (sx > (double)(crop_x + crop_w - 1u)) sx = (double)(crop_x + crop_w - 1u);
-                uint64_t x0 = (uint64_t)floor(sx);
-                uint64_t x1 = x0 + 1u < crop_x + crop_w ? x0 + 1u : crop_x + crop_w - 1u;
-                double fx = sx - (double)x0;
-
-                const uint8_t *p00 = src_ptr + (y0 * src_w + x0) * 4ULL;
-                const uint8_t *p10 = src_ptr + (y0 * src_w + x1) * 4ULL;
-                const uint8_t *p01 = src_ptr + (y1 * src_w + x0) * 4ULL;
-                const uint8_t *p11 = src_ptr + (y1 * src_w + x1) * 4ULL;
-
-                double w00 = (1.0 - fx) * (1.0 - fy);
-                double w10 = fx * (1.0 - fy);
-                double w01 = (1.0 - fx) * fy;
-                double w11 = fx * fy;
-
-                double a00 = (double)p00[3] / 255.0;
-                double a10 = (double)p10[3] / 255.0;
-                double a01 = (double)p01[3] / 255.0;
-                double a11 = (double)p11[3] / 255.0;
-
-                double aa = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
-                uint8_t *out = dst_ptr + (dy * dst_w + dx) * 4ULL;
-                if (aa > 1e-6) {
-                    double ar = p00[0] * a00 * w00 + p10[0] * a10 * w10 + p01[0] * a01 * w01 + p11[0] * a11 * w11;
-                    double ag = p00[1] * a00 * w00 + p10[1] * a10 * w10 + p01[1] * a01 * w01 + p11[1] * a11 * w11;
-                    double ab = p00[2] * a00 * w00 + p10[2] * a10 * w10 + p01[2] * a01 * w01 + p11[2] * a11 * w11;
-                    out[0] = clamp_u8_double(ar / aa);
-                    out[1] = clamp_u8_double(ag / aa);
-                    out[2] = clamp_u8_double(ab / aa);
-                    out[3] = clamp_u8_double(aa * 255.0);
-                } else {
-                    out[0] = out[1] = out[2] = out[3] = 0u;
-                }
-            }
-        }
-    }
-    return need_dst;
-}
-
-// ---- Pango + Cairo UTF-8 / Turkish text measurement & rendering ----
 
 static void make_pango_font_desc(PangoLayout *layout, uint32_t font_px) {
     if (font_px < 6u) font_px = 6u;
@@ -390,94 +261,6 @@ uint64_t spatter_draw_text_rgba(
     cairo_destroy(cr);
     cairo_surface_destroy(surf);
     return 1u;
-}
-
-// ---- Clean metadata-free JPEG encoder via libjpeg (0 EXIF/GPS/COM/APP1 chunks) ----
-
-static uint8_t *g_jpg_buf = NULL;
-static uint64_t g_jpg_len = 0;
-
-uint64_t spatter_encode_jpeg_begin(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t quality_pct) {
-    spatter_encode_jpeg_free();
-    if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) return 0u;
-    if (rgba_len < w * h * 4ULL) return 0u;
-
-    int q = (int)quality_pct;
-    if (q < 10) q = 10;
-    if (q > 100) q = 100;
-
-    struct jpeg_compress_struct cinfo;
-    struct jpeg_error_mgr jerr;
-    cinfo.err = jpeg_std_error(&jerr);
-    jpeg_create_compress(&cinfo);
-
-    unsigned char *out_mem = NULL;
-    unsigned long out_size = 0;
-    jpeg_mem_dest(&cinfo, &out_mem, &out_size);
-
-    cinfo.image_width = (JDIMENSION)w;
-    cinfo.image_height = (JDIMENSION)h;
-    cinfo.input_components = 3;
-    cinfo.in_color_space = JCS_RGB;
-    jpeg_set_defaults(&cinfo);
-    // Keep JPEG completely clean of extra metadata markers.
-    cinfo.write_JFIF_header = TRUE;
-    cinfo.write_Adobe_marker = FALSE;
-    jpeg_set_quality(&cinfo, q, TRUE);
-    jpeg_start_compress(&cinfo, TRUE);
-
-    uint8_t *row_rgb = (uint8_t *)malloc((size_t)w * 3u);
-    if (!row_rgb) {
-        jpeg_destroy_compress(&cinfo);
-        free(out_mem);
-        return 0u;
-    }
-
-    while (cinfo.next_scanline < cinfo.image_height) {
-        const uint8_t *src = rgba_ptr + (uint64_t)cinfo.next_scanline * w * 4ULL;
-        for (uint64_t x = 0; x < w; ++x) {
-            uint32_t r = src[x * 4u + 0];
-            uint32_t g = src[x * 4u + 1];
-            uint32_t b = src[x * 4u + 2];
-            uint32_t a = src[x * 4u + 3];
-            if (a < 255u) {
-                r = (r * a + 255u * (255u - a) + 127u) / 255u;
-                g = (g * a + 255u * (255u - a) + 127u) / 255u;
-                b = (b * a + 255u * (255u - a) + 127u) / 255u;
-            }
-            row_rgb[x * 3u + 0] = (uint8_t)r;
-            row_rgb[x * 3u + 1] = (uint8_t)g;
-            row_rgb[x * 3u + 2] = (uint8_t)b;
-        }
-        JSAMPROW row_ptr[1] = { row_rgb };
-        jpeg_write_scanlines(&cinfo, row_ptr, 1);
-    }
-
-    free(row_rgb);
-    jpeg_finish_compress(&cinfo);
-    jpeg_destroy_compress(&cinfo);
-
-    if (!out_mem || out_size == 0) {
-        free(out_mem);
-        return 0u;
-    }
-    g_jpg_buf = (uint8_t *)out_mem;
-    g_jpg_len = (uint64_t)out_size;
-    return g_jpg_len;
-}
-
-uint64_t spatter_encode_jpeg_len(void) { return g_jpg_len; }
-
-uint64_t spatter_encode_jpeg_copy(uint8_t *out_ptr, uint64_t out_len) {
-    if (!g_jpg_buf || !out_ptr || out_len < g_jpg_len) return 0u;
-    memcpy(out_ptr, g_jpg_buf, (size_t)g_jpg_len);
-    return g_jpg_len;
-}
-
-void spatter_encode_jpeg_free(void) {
-    free(g_jpg_buf);
-    g_jpg_buf = NULL;
-    g_jpg_len = 0;
 }
 
 // ---- Internal helper: straight RGBA8 -> PNG bytes (used for clipboard & pins) ----

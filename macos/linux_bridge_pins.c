@@ -16,11 +16,45 @@ typedef struct {
     int win_w;
     int win_h;
     int bar_w;
+    int x;
+    int y;
     GtkWidget *win;
 } PinEntry;
 
 static PinEntry g_pins[MAX_PINS];
 static uint64_t g_pin_next_id = 1;
+static int g_conceal_depth = 0;
+
+static bool sync_pin_visibility(void) {
+    bool hid = false;
+    for (int i = 0; i < MAX_PINS; ++i) {
+        PinEntry *p = &g_pins[i];
+        if (!p->active || !p->win) continue;
+        bool want = !(g_conceal_depth > 0 && p->privacy);
+        if (want == (gtk_widget_get_visible(p->win) == TRUE)) continue;
+        if (want) {
+            // Some window managers re-place a remapped window, so put it back where it was.
+            gtk_window_move(GTK_WINDOW(p->win), p->x, p->y);
+            gtk_widget_show(p->win);
+        } else {
+            gtk_window_get_position(GTK_WINDOW(p->win), &p->x, &p->y);
+            gtk_widget_hide(p->win);
+            hid = true;
+        }
+    }
+    spatter_lnx_gtk_pump();
+    return hid;
+}
+
+bool spatter_lnx_pins_conceal(void) {
+    g_conceal_depth++;
+    return sync_pin_visibility();
+}
+
+void spatter_lnx_pins_reveal(void) {
+    if (g_conceal_depth > 0) g_conceal_depth--;
+    (void)sync_pin_visibility();
+}
 
 static gboolean on_pin_scroll(GtkWidget *w, GdkEventScroll *ev, gpointer data) {
     (void)w;
@@ -56,6 +90,11 @@ static void on_pin_btn_close(GtkButton *b, gpointer data) {
     (void)b;
     uint64_t id = (uint64_t)(uintptr_t)data;
     spatter_lnx_overlay_emit(SPATTER_OV_PIN_CLOSE, id);
+}
+
+static void free_pixels(guchar *pixels, gpointer data) {
+    (void)data;
+    free(pixels);
 }
 
 uint64_t spatter_pin_create(
@@ -121,7 +160,7 @@ uint64_t spatter_pin_create(
         memcpy(copy, rgba_ptr, (size_t)(w * h * 4ULL));
         GdkPixbuf *pb = gdk_pixbuf_new_from_data(
             copy, GDK_COLORSPACE_RGB, TRUE, 8, (int)w, (int)h, (int)(w * 4ULL),
-            (GdkPixbufDestroyNotify)free, NULL
+            free_pixels, NULL
         );
         if (pb) {
             GdkPixbuf *scaled = gdk_pixbuf_scale_simple(pb, win_w, win_h, GDK_INTERP_BILINEAR);
@@ -182,6 +221,7 @@ void spatter_pins_set_privacy(uint32_t privacy_shield) {
     for (int i = 0; i < MAX_PINS; ++i) {
         if (g_pins[i].active) g_pins[i].privacy = privacy_shield;
     }
+    (void)sync_pin_visibility();
 }
 
 uint32_t spatter_pin_action_bar_fits(uint64_t pin_id) {
