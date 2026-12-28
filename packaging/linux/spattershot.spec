@@ -1,5 +1,5 @@
 Name:           spattershot
-Version:        %{?_spatter_version}%{!?_spatter_version:1.0.1}
+Version:        %{?_spatter_version}%{!?_spatter_version:1.1.0}
 Release:        1%{?dist}
 Summary:        0-Network GPU auto-redact screenshot studio
 License:        MIT
@@ -51,6 +51,9 @@ install -m 0644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/%{name}/LI
 /usr/share/icons/hicolor/512x512/apps/spattershot.png
 
 %changelog
+* Mon Dec 28 2026 Ahmet Faruk Hacibalgil - 1.1.0-1
+- Shared Blood panels, color picker, ruler, QR reading, Recent Captures
+
 * Mon Dec 28 2026 Ahmet Faruk Hacibalgil - 1.0.1-1
 - Working Linux editor, smooth zoom, clearer settings, quick menu fixes
 

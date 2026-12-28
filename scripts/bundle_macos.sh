@@ -9,7 +9,7 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
-VERSION="1.0.1"
+VERSION="1.1.0"
 
 if [[ ! -x "$BLOOD_BIN" ]]; then
   echo "error: blood compiler not found at $BLOOD_BIN (set BLOOD_BIN)" >&2
