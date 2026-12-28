@@ -1,7 +1,7 @@
 /// Core types shared across secret detection, OCR matching, settings, annotation state, and rasterization.
 namespace spattershot.core
 
-pub const VERSION: str = "1.1.1"
+pub const VERSION: str = "1.1.2"
 
 /// Pixel-space rectangle (top-left origin, clamped to image dimensions).
 @derive(Copy, Eq, Show, std.Json)

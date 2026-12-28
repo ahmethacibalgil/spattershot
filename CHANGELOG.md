@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.2 - 2026-12-28
 
 ### Added
 - `spattershot --accuracy` measures how many made-up secrets end up covered on your computer. Results and limits are in `docs/accuracy.md`.

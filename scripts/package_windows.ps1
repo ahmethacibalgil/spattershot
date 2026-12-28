@@ -7,11 +7,11 @@
       - dist\SpatterShot-<version>-windows-x86_64-setup.exe (+ .sha256) (requires Inno Setup ISCC.exe)
 .EXAMPLE
     .\scripts\package_windows.ps1
-    .\scripts\package_windows.ps1 -Version "1.1.1" -ExePath ".\target\windows\SpatterShot.exe"
+    .\scripts\package_windows.ps1 -Version "1.1.2" -ExePath ".\target\windows\SpatterShot.exe"
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.1.1",
+    [string]$Version = "1.1.2",
     [string]$ExePath = "",
     [string]$OcrDllPath = "",
     [switch]$SkipInstaller,
