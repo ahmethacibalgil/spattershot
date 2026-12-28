@@ -58,6 +58,11 @@ jobs:
         shell: pwsh
         run: .\scripts\build_windows.ps1 -RequireOcrDll
 
+      - name: Read text from an image with the Windows text recognition
+        shell: pwsh
+        timeout-minutes: 2
+        run: .\scripts\check_windows_ocr.ps1
+
       - name: Test the quick menu and the editor with real input
         shell: pwsh
         timeout-minutes: 5
