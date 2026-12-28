@@ -266,15 +266,13 @@ static int run_app(const char *exe) {
         // The default shortcut, an area selection, and the quick menu that follows.
         SetCursorPos(200, 200);
         key(VK_CONTROL, false);
-        key(VK_MENU, false);
         key(VK_SHIFT, false);
         press('4');
         key(VK_SHIFT, true);
-        key(VK_MENU, true);
         key(VK_CONTROL, true);
         bool picker = false;
         for (int i = 0; i < 50 && !picker; ++i) { Sleep(100); picker = FindWindowW(L"SpatterShotRegionPicker", NULL) != NULL; }
-        check("Ctrl+Alt+Shift+4 starts an area capture", picker);
+        check("Ctrl+Shift+4 starts an area capture", picker);
         if (picker) {
             Sleep(500);
             INPUT in;

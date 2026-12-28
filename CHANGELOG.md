@@ -10,7 +10,7 @@
 - **Linux Privacy Shield:** Shielded pins stay out of SpatterShot's own captures, and the app says that other apps can still see them.
 
 - **Windows and Linux shortcuts:** `Ctrl+C`, `Ctrl+S`, and `Ctrl+wheel` zoom did nothing in the editor. They work now.
-- **Windows capture shortcuts:** Global shortcuts shown as `Ctrl+...` were registered with the Windows key, so the default `Ctrl+Alt+Shift+4` reported a conflict. They use `Ctrl` now.
+- **Windows capture shortcuts:** Global shortcuts shown as `Ctrl+...` were registered with the Windows key, so the default `Ctrl+Shift+4` reported a conflict. They use `Ctrl` now.
 - **Windows quick menu:** Its keys also reached the app behind it, so `Del` could delete a file in Explorer as well, and typing in another app could trigger Copy, Save, or Delete. The menu now takes keys only while the pointer is over it, and keeps them to itself.
 - **Windows window capture:** Hidden store apps and windows on other virtual desktops are no longer picked.
 - **Linux quick menu:** The radial menu takes the keyboard when it opens. The Corner Card has its buttons and opens in the corner instead of the middle of the screen.
