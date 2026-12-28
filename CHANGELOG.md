@@ -4,6 +4,7 @@
 
 ### Fixed
 - Windows, Linux: the editor's Ctrl shortcuts work again, such as undo, redo, duplicate, open, pin, zoom, and timed capture. Only `Ctrl+C` and `Ctrl+S` worked in 1.0.1.
+- Linux: the quick menu shows up on Wayland. It opened as an invisible window before.
 
 ## 1.0.1 - 2026-12-28
 

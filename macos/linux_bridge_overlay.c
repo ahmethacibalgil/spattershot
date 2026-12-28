@@ -476,6 +476,8 @@ uint64_t spatter_qa_show(
     place_qa(GTK_WINDOW(g_qa_win), win_w, win_h);
 
     g_qa_area = gtk_drawing_area_new();
+    // A layer-shell window takes its size from its content and never draws an area without one.
+    gtk_widget_set_size_request(g_qa_area, win_w, win_h);
     gtk_widget_add_events(g_qa_area, GDK_POINTER_MOTION_MASK | GDK_BUTTON_PRESS_MASK | GDK_KEY_PRESS_MASK
         | GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
     gtk_window_set_focus_on_map(GTK_WINDOW(g_qa_win), g_qa_style == 1u);
