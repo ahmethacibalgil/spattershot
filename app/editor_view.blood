@@ -72,9 +72,10 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
     let hint_warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(245u8, 196u8, 105u8, 0.92)) })
 
     let vt = s.view_tx
-    let primary_mod = if is_mac { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
-    let primary_shift = if is_mac { ui.Mods { cmd: true, shift: true } } else { ui.Mods { ctrl: true, shift: true } }
-    let primary_opt = if is_mac { ui.Mods { cmd: true, opt: true } } else { ui.Mods { ctrl: true, opt: true } }
+    // Blood reports Cmd on macOS and Ctrl on Windows and Linux as `cmd`.
+    let primary_mod = ui.Mods { cmd: true }
+    let primary_shift = ui.Mods { cmd: true, shift: true }
+    let primary_opt = ui.Mods { cmd: true, opt: true }
 
     v.stack("root", ui.Box.fill()) { mut v =>
         v.col("main", ui.Box { w: .Fill, h: .Fill, style: root_bg }) { mut v =>
@@ -116,7 +117,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 122u32 }, primary_mod, .Undo)
             v.key(ui.KeyIn.Char { ch: 122u32 }, primary_shift, .Redo)
             if !is_mac {
-                v.key(ui.KeyIn.Char { ch: 121u32 }, ui.Mods { ctrl: true }, .Redo)         // Ctrl+Y (Windows/Linux)
+                v.key(ui.KeyIn.Char { ch: 121u32 }, primary_mod, .Redo)         // Ctrl+Y (Windows/Linux)
             }
             v.key(ui.KeyIn.Char { ch: 99u32 }, primary_mod, .CopyPng)
             v.key(ui.KeyIn.Char { ch: 99u32 }, primary_shift, .CopyOcrText)

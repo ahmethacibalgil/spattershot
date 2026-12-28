@@ -713,3 +713,20 @@ test "global hotkeys labelled Ctrl use the Ctrl key on Windows, not the Windows 
     assert ui.engine.mac_mod_bits(host_hotkey_mods(label, true)) == 7u32
     assert ui.engine.mac_mod_bits(host_hotkey_mods(label, false)) == 14u32
 }
+
+test "editor shortcuts answer to the primary key on every platform" {
+    let s = UiState.new(default_settings_for_os())
+    let scene = ui.Scene.open<Msg>(512, 1040.0, 720.0)
+    let sh = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: 1u64 }, draw_editor, handle_msg)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText { advance: 7.0 }, draw_editor)
+    // Blood sends Ctrl on Windows and Linux, and Cmd on macOS, as `cmd`.
+    let opts = [ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true }, ui.Mods { cmd: true, opt: true }]
+    let keys: [(u32, u64); 9] = [(122u32, 0u64), (100u32, 0u64), (111u32, 0u64), (112u32, 0u64), (45u32, 0u64), (122u32, 1u64), (114u32, 1u64), (51u32, 2u64), (53u32, 2u64)]
+    for i in 0..9u64 {
+        let (ch, m) = keys[i]
+        s.pending_msgs = []
+        scene.input_with(mut s, .Key { key: ui.KeyIn.Char { ch }, mods: opts[m] }, draw_editor, handle_msg)
+        assert s.pending_msgs.len() == 1u64
+    }
+}

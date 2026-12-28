@@ -262,6 +262,13 @@ static int run_app(const char *exe) {
         printf("marker %d px -> %d px\n", before, after);
         check("Ctrl+wheel zooms in", after > before * 3 / 2);
         save_screen("smoke-zoom.ppm");
+        key(VK_CONTROL, false);
+        press('0');
+        key(VK_CONTROL, true);
+        Sleep(1000);
+        int fit = marker_width();
+        printf("marker %d px after Ctrl+0\n", fit);
+        check("Ctrl+0 fits the image again", fit > 10 && fit < before * 5 / 4);
 
         // The default shortcut, an area selection, and the quick menu that follows.
         SetCursorPos(200, 200);
