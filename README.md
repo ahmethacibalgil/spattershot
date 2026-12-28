@@ -12,7 +12,7 @@
   <a href="https://github.com/ahmethacibalgil/spattershot/releases/latest"><img src="assets/badges/release.svg" alt="Release v1.0.0" /></a>
   <a href="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml"><img src="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="assets/badges/network.svg" alt="0-Network" />
-  <img src="assets/badges/blood.svg" alt="Written in Blood (63%)" />
+  <img src="assets/badges/blood.svg" alt="Written in Blood (57%)" />
   <img src="assets/badges/platforms.svg" alt="macOS | Windows | Linux" />
   <a href="LICENSE"><img src="assets/badges/license.svg" alt="MIT License" /></a>
 </p>
@@ -121,10 +121,10 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 | Layer | Language | Share | Responsibility |
 |---|---|---:|---|
-| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~63%** (~14.9k LOC) | GPU editor UI, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
-| `macos/bridge_*.m` | Objective-C (ARC) | **~15%** (~3.6k LOC) | Apple Vision OCR, ImageIO/CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
-| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~21%** (~5.0k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
-| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~5%** | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
+| `core/` + `app/` + FFI wrappers | **Blood** (`caps: []` in core) | **~57%** (~15.9k LOC) | GPU editor UI, SDF vector/blur/pixelate/spotlight/beautify rasterizer, secret/PII engine, vertical stitcher, settings, 40-step undo, test suite |
+| `macos/bridge_*.m` | Objective-C (ARC) | **~13%** (~3.6k LOC) | Apple Vision OCR, ImageIO/CoreText, NSStatusItem tray, Radial/Pin panels, TCC Screen Recording |
+| `windows/bridge_*.c` + `winrt_ocr.cpp` | C17 + C++/WinRT | **~18%** (~5.0k LOC) | Standalone `SpatterShotOcr.dll`, WIC/GDI capture & clipboard, tray, Radial/Pin overlays, PerMonitorV2 DPI |
+| `macos/linux_bridge_*.c` | C17 + GTK3/Cairo/Pango/DBus | **~12%** (~3.5k LOC) | Wayland portal/`grim`/`slurp` + X11 capture, Tesseract async OCR, clipboard, overlay/pins |
 
 ### Platform Status
 
@@ -167,6 +167,21 @@ Requires Blood `v0.0.23` (`blood-0.0.23-windows-x86_64.zip`), MSVC (`cl.exe`) or
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1 -RequireOcrDll
 powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1 -RequireOcrDll
+```
+
+### Linux
+
+Requires Blood `v0.0.23` (`blood-0.0.23-linux-x86_64.tar.gz` or `-linux-arm64`), `clang`, `python3`, and the GTK3/Wayland development packages. On Debian / Ubuntu:
+
+```bash
+sudo apt install clang lld libc6-dev pkg-config make python3 binutils dpkg-dev rpm \
+  libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+  libfreetype6-dev libharfbuzz-dev libfontconfig1-dev libdbus-1-dev \
+  libgtk-3-dev libgtk-layer-shell-dev libgdk-pixbuf-2.0-dev libcairo2-dev libpango1.0-dev \
+  libpng-dev libjpeg-dev tesseract-ocr tesseract-ocr-eng tesseract-ocr-tur \
+  xclip wl-clipboard grim slurp
+./scripts/build_linux.sh      # tests, release build, 0-Network ELF audit -> dist/linux/spattershot
+./scripts/package_deb.sh      # or package_rpm.sh / package_arch.sh
 ```
 
 ---
