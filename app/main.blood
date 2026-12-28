@@ -220,16 +220,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     let m = "Screen Recording enabled - ready to capture!"
                     ui_state.status_msg = m.clone()
                     ui_state.show_toast(m.clone(), now)
-                    spattershot.macos.hud_toast_show(m, 2600u32)
+                    ui_state.hud_toast.show(m, .Success, "", 2600u32)
                     if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
                     dirty = true
                 }
             }
 
-            // Mirror newly triggered toasts to the native floating HUD pill whenever the editor window is hidden.
+            // Mirror newly triggered toasts to the desktop whenever the editor window is hidden.
             if !ui_state.toast_msg.is_empty() && !ui_state.window_visible && ui_state.toast_msg != ui_state.last_hud_toast_msg {
                 ui_state.last_hud_toast_msg = ui_state.toast_msg.clone()
-                spattershot.macos.hud_toast_show(ui_state.toast_msg, 2400u32)
+                let mirrored = ui_state.toast_msg.clone()
+                ui_state.hud_toast.show(mirrored, .Info, "", 2400u32)
             }
 
             // Auto-expire floating toast notification cleanly
@@ -628,12 +629,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if overlay_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
+            if running { ui_state.hud_toast.tick(sh) }
+
             // Non-blocking Countdown Timer tick
             if running && timer.active {
                 let t_now = std.perf.now_ns()
                 if t_now >= timer.fire_at_ns {
                     timer.active = false
                     timer.close_panel()
+                    ui_state.hud_toast.close()
                     spattershot.macos.sleep_ms(60u32)
                     let cap_img: Option<image.Image> = match timer.target {
                         .Area | .PreviousArea => match timer.rect {
@@ -771,6 +775,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         spattershot.macos.set_cursor_hidden(false)
         spattershot.macos.qa_close()
         timer.close_panel()
+        ui_state.hud_toast.close()
         scroll.close()
         spattershot.macos.pin_close_all()
         unregister_all_hotkeys(mut sh)

@@ -409,6 +409,7 @@ pub fn prepare_for_capture(
     mut scroll: ScrollSession,
     mut sh: ui.Window,
 ) needs { ui.WindowHost, spattershot.macos.Sys } {
+    ui_state.hud_toast.close()
     scroll.close()
     let (had_timer, _) = cancel_active_timer_and_scroll(mut timer, mut scroll)
     if had_timer { timer.close_panel() }

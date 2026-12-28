@@ -80,7 +80,6 @@ void spatter_open_screen_settings(void);
 uint32_t spatter_prompt_screen_permission_alert(void);
 void spatter_relaunch_self(void);
 // Non-activating click-through floating HUD toast pill (visible even when editor window is hidden).
-void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms);
 
 // NSStatusItem menu bar
 int32_t spatter_tray_init(void);

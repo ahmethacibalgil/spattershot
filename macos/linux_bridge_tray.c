@@ -1,5 +1,4 @@
 #include "linux_bridge_internal.h"
-#include <dbus/dbus.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -278,55 +277,6 @@ void spatter_relaunch_self(void) {
         _exit(127);
     }
     if (pid > 0) _exit(0);
-}
-
-void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms) {
-    if (!utf8_ptr || utf8_len == 0) return;
-    char *msg = spatter_lnx_strndup((const char *)utf8_ptr, (size_t)utf8_len);
-    if (!msg) return;
-
-    DBusError err;
-    dbus_error_init(&err);
-    DBusConnection *conn = dbus_bus_get(DBUS_BUS_SESSION, &err);
-    if (conn && !dbus_error_is_set(&err)) {
-        DBusMessage *m = dbus_message_new_method_call(
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "org.freedesktop.Notifications",
-            "Notify"
-        );
-        if (m) {
-            const char *app_name = "SpatterShot";
-            dbus_uint32_t replaces_id = 0;
-            const char *icon = "spattershot";
-            const char *summary = "SpatterShot";
-            const char *body = msg;
-            dbus_int32_t timeout = (duration_ms > 0 ? (dbus_int32_t)duration_ms : 2200);
-            DBusMessageIter iter, arr, dict;
-            dbus_message_iter_init_append(m, &iter);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &app_name);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_UINT32, &replaces_id);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &icon);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &summary);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &body);
-            dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "s", &arr);
-            dbus_message_iter_close_container(&iter, &arr);
-            dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}", &dict);
-            dbus_message_iter_close_container(&iter, &dict);
-            dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32, &timeout);
-            dbus_connection_send(conn, m, NULL);
-            dbus_connection_flush(conn);
-            dbus_message_unref(m);
-        }
-        dbus_connection_unref(conn);
-    } else if (spatter_lnx_has_cmd("notify-send")) {
-        char tbuf[16];
-        snprintf(tbuf, sizeof(tbuf), "%u", duration_ms > 0 ? duration_ms : 2200u);
-        char *argv[] = { "notify-send", "-a", "SpatterShot", "-t", tbuf, "SpatterShot", msg, NULL };
-        spatter_lnx_run_argv(argv, NULL, 0, NULL, NULL);
-    }
-    if (dbus_error_is_set(&err)) dbus_error_free(&err);
-    free(msg);
 }
 
 // ---- System Tray (GTK3 StatusIcon menu + optional dlopen X11 global hotkeys) ----

@@ -782,3 +782,28 @@ test "countdown cancel button reports the cancel once pressed" {
     scene.input_with(mut s, .Up { x: 96.0, y: 28.0 }, draw_countdown, on_countdown)
     assert s.cancelled
 }
+
+test "toast fits its text and a click is reported" {
+    assert toast_width(10.0) == 180.0
+    assert toast_width(300.0) == 356.0
+    assert toast_width(2000.0) == 540.0
+    let s = ToastState { text: "Saved to Desktop", kind: .Success, folder: "/home/a/Desktop" }
+    assert s.height() == 54.0
+    assert (ToastState { text: "Copied" }).height() == 38.0
+    let scene = ui.Scene.open<ToastMsg>(32, 240.0, 54.0)
+    let sh = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: 1u64 }, draw_toast, on_toast)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_toast)
+    scene.input_with(mut s, .Down { x: 120.0, y: 27.0 }, draw_toast, on_toast)
+    scene.input_with(mut s, .Up { x: 120.0, y: 27.0 }, draw_toast, on_toast)
+    assert s.clicked
+}
+
+test "the saved folder opens with the command of each platform" {
+    assert parent_dir("/home/a/Desktop/x.png") == "/home/a/Desktop"
+    assert parent_dir("C:\\Users\\a/Desktop/x.png") == "C:\\Users\\a/Desktop"
+    assert parent_dir("x.png") == ""
+    assert folder_command(.MacOs, "/a b") == ["open", "/a b"]
+    assert folder_command(.Windows, "C:\\Users\\a/Desktop") == ["explorer.exe", "C:\\Users\\a\\Desktop"]
+    assert folder_command(.Linux, "/a b")[4] == "/a b"
+}

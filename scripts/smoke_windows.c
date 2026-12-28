@@ -337,6 +337,22 @@ static int run_app(const char *exe) {
             check("Esc closes that quick menu", wait_window(L"SpatterShotQuickAccess", NULL, 3000, true) == NULL);
         }
 
+        // A save shows a message that goes away by itself.
+        SetForegroundWindow(found.hwnd);
+        Sleep(500);
+        key(VK_CONTROL, false);
+        press('S');
+        key(VK_CONTROL, true);
+        HWND toast = wait_window(NULL, L"SpatterShot Notification", 5000, false);
+        check("Ctrl+S shows a message", toast != NULL);
+        if (toast) {
+            RECT r;
+            GetWindowRect(toast, &r);
+            printf("message at %ld,%ld size %ldx%ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
+            check("the message does not take the keyboard", GetForegroundWindow() != toast);
+            check("the message goes away", wait_window(NULL, L"SpatterShot Notification", 5000, true) == NULL);
+        }
+
         // Scrolling capture: its controls sit next to the area; Cancel brings the editor back.
         SetForegroundWindow(found.hwnd);
         Sleep(500);
@@ -358,7 +374,12 @@ static int run_app(const char *exe) {
             check("the scrolling controls sit below the area", r.top >= 400);
             check("the scrolling controls do not take the keyboard", GetForegroundWindow() != hud);
             SetCursorPos(r.left + (r.right - r.left) * 316 / 368, r.top + (r.bottom - r.top) * 54 / 82);
-            Sleep(200);
+            POINT put, now;
+            GetCursorPos(&put);
+            Sleep(900); // several automatic scroll steps
+            GetCursorPos(&now);
+            printf("pointer %ld,%ld -> %ld,%ld\n", put.x, put.y, now.x, now.y);
+            check("automatic scrolling leaves the pointer where it was", put.x == now.x && put.y == now.y);
             click();
             check("Cancel closes the scrolling controls", wait_window(NULL, L"SpatterShot Scrolling Capture", 2000, true) == NULL);
             Sleep(800);

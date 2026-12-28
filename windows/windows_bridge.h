@@ -77,7 +77,6 @@ uint32_t spatter_request_screen_permission(void);
 void spatter_open_screen_settings(void);
 uint32_t spatter_prompt_screen_permission_alert(void);
 void spatter_relaunch_self(void);
-void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t duration_ms);
 
 // Shell_NotifyIconW system tray
 int32_t spatter_tray_init(void);

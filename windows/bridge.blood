@@ -90,7 +90,6 @@ pub shareable extern service Sys {
     priv fn open_screen_settings() = "spatter_open_screen_settings";
     priv fn prompt_screen_permission_alert() -> u32 = "spatter_prompt_screen_permission_alert";
     priv fn relaunch_self() = "spatter_relaunch_self";
-    priv fn hud_toast_show(utf8: [u8], duration_ms: u32) = "spatter_hud_toast_show";
     priv fn tray_init() -> i32 = "spatter_tray_init";
     priv fn tray_poll_fd() -> i32 = "spatter_tray_poll_fd";
     priv fn tray_destroy() = "spatter_tray_destroy";
@@ -283,11 +282,6 @@ pub fn prompt_screen_permission_alert() -> u32 needs { Sys } {
 
 pub fn relaunch_self() needs { Sys } {
     Sys.relaunch_self()
-}
-
-pub fn hud_toast_show(msg: str, duration_ms: u32) needs { Sys } {
-    let bytes = str_to_u8_vec(msg)
-    Sys.hud_toast_show(bytes.view_of(), duration_ms)
 }
 
 pub fn tray_init() -> i32 needs { Sys } { Sys.tray_init() }

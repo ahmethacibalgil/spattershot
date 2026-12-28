@@ -657,6 +657,7 @@ pub struct UiState {
     pub toast_msg: str = ""
     pub toast_until_ns: u64 = 0u64
     pub last_hud_toast_msg: str = ""
+    pub hud_toast: HudToast = HudToast {}
     pub next_perm_poll_ns: u64 = 0u64
     pub window_visible: bool = false
     pub pending_capture_window: bool = false

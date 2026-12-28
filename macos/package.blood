@@ -30,7 +30,6 @@ Package {
             "spatter_open_screen_settings",
             "spatter_prompt_screen_permission_alert",
             "spatter_relaunch_self",
-            "spatter_hud_toast_show",
             "spatter_tray_init",
             "spatter_tray_poll_fd",
             "spatter_tray_destroy",

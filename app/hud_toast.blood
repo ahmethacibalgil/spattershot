@@ -1,0 +1,131 @@
+/// Short message shown on the desktop while the editor window is hidden, and after every save.
+namespace spattershot.app
+
+@derive(Copy, Eq, Show)
+pub enum ToastKind { Info, Success, Error }
+
+@derive(Copy, Eq, Show)
+pub enum ToastMsg { Click }
+
+pub struct ToastState {
+    pub text: str = ""
+    pub kind: ToastKind = .Info
+    /// Folder that a click opens; empty for a message without one.
+    pub folder: str = ""
+    pub clicked: bool = false
+}
+
+/// `show` only notes the message, so it can be called from anywhere; `tick` draws it.
+pub struct HudToast {
+    pub request: Option<ToastState> = .None
+    pub request_ms: u32 = 0u32
+    pub hide_at_ns: u64 = 0u64
+    pub panel: Option<HudPanel<ToastState, ToastMsg>> = .None
+}
+
+pub fn ToastState.height(s: ToastState) -> f32 { if s.folder.is_empty() { 38.0 } else { 54.0 } }
+
+/// Panel width for a message whose text is `text_w` wide.
+pub fn toast_width(text_w: f32) -> f32 {
+    let w = text_w + 56.0
+    if w < 180.0 { 180.0 } else if w > 540.0 { 540.0 } else { w }
+}
+
+pub fn draw_toast(s: ToastState, mut v: ui.View<ToastMsg>) {
+    let card = v.style(hud_card_style(ui.Insets { left: 16.0, right: 16.0, top: 0.0, bottom: 0.0 }))
+    let accent = match s.kind {
+        .Info => ui.Color.srgb(59u8, 130u8, 246u8, 1.0)
+        .Success => ui.Color.srgb(34u8, 197u8, 94u8, 1.0)
+        .Error => ui.Color.srgb(239u8, 68u8, 68u8, 1.0)
+    }
+    let dot = v.style(ui.Style { radius: 4.0, bg: .Some(accent) })
+    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(242u8, 247u8, 255u8, 1.0)) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(148u8, 163u8, 184u8, 1.0)) })
+    v.row("toast", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 10.0, style: card }) { mut v =>
+        v.row("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot }) { _ => }
+        v.col("lines", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("text", s.text, text)
+            if !s.folder.is_empty() { v.text("hint", "Click to open the folder", hint) }
+        }
+    }
+    v.on_click(.Click)
+}
+
+pub fn on_toast(mut s: ToastState, move msg: ToastMsg, move cmds: ui.Cmds<ToastMsg>) -> ui.Cmds<ToastMsg> {
+    match msg { .Click => s.clicked = true }
+    move cmds
+}
+
+pub fn HudToast.show(mut t: HudToast, text: str, kind: ToastKind, folder: str, ms: u32) {
+    t.request = .Some(ToastState { text: text.clone(), kind, folder: folder.clone() })
+    t.request_ms = ms
+}
+
+pub fn HudToast.close(mut t: HudToast) needs { ui.WindowHost } {
+    let held = std.mem.replace(mut t.panel, Option<HudPanel<ToastState, ToastMsg>>.None)
+    match move held {
+        .Some(p) => { let q = move p; q.close() }
+        .None => {}
+    }
+}
+
+/// Shows a new message, and handles the click and the end of the current one.
+pub fn HudToast.tick(mut t: HudToast, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process } {
+    let request = std.mem.replace(mut t.request, Option<ToastState>.None)
+    match move request {
+        .Some(state) => {
+            t.close()
+            let screen = hud_screen(sh)
+            let w = toast_width(sh.measure_text(state.text, 13.0, ui.FACE_SEMIBOLD, ""))
+            let h = state.height()
+            let at = (screen.usable.x + (screen.usable.w - w) / 2.0, screen.usable.y + 26.0)
+            t.hide_at_ns = std.perf.now_ns() + t.request_ms.to_u64() * 1_000_000u64
+            t.panel = .Some(HudPanel.open("SpatterShot Notification", (w, h), at, screen, move state, draw_toast, on_toast))
+        }
+        .None => {}
+    }
+    let held = std.mem.replace(mut t.panel, Option<HudPanel<ToastState, ToastMsg>>.None)
+    match move held {
+        .Some(p) => {
+            let q = move p
+            q.pump(draw_toast, on_toast)
+            if q.state.clicked || std.perf.now_ns() >= t.hide_at_ns {
+                if q.state.clicked && !q.state.folder.is_empty() { open_folder(q.state.folder) }
+                q.close()
+            } else {
+                t.panel = .Some(move q)
+            }
+        }
+        .None => {}
+    }
+}
+
+/// Command that shows `dir` in the file manager.
+pub fn folder_command(os: std.os.Os, dir: str) -> Vec<str> {
+    match os {
+        .MacOs => ["open", dir.clone()]
+        // Explorer does not accept forward slashes.
+        .Windows => ["explorer.exe", dir.replace("/", "\\")]
+        // Some file managers stay in the foreground, so do not wait for them.
+        _ => ["sh", "-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", dir.clone()]
+    }
+}
+
+pub fn open_folder(dir: str) needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(folder_command(std.os.target(), dir))
+    try {
+        let _ = std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.sys.Nonzero { .. } => {} // Explorer reports 1 even when it worked
+    }
+}
+
+/// Folder part of a saved file's path.
+pub fn parent_dir(path: str) -> str {
+    let slash: Option<u64> = try path.rfind("/")
+    match slash {
+        .Some(i) => path[0..i].clone()
+        .None => ""
+    }
+}
