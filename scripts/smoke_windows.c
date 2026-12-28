@@ -262,6 +262,38 @@ static int run_app(const char *exe) {
         printf("marker %d px -> %d px\n", before, after);
         check("Ctrl+wheel zooms in", after > before * 3 / 2);
         save_screen("smoke-zoom.ppm");
+
+        // The default shortcut, an area selection, and the quick menu that follows.
+        SetCursorPos(200, 200);
+        key(VK_CONTROL, false);
+        key(VK_MENU, false);
+        key(VK_SHIFT, false);
+        press('4');
+        key(VK_SHIFT, true);
+        key(VK_MENU, true);
+        key(VK_CONTROL, true);
+        bool picker = false;
+        for (int i = 0; i < 50 && !picker; ++i) { Sleep(100); picker = FindWindowW(L"SpatterShotRegionPicker", NULL) != NULL; }
+        check("Ctrl+Alt+Shift+4 starts an area capture", picker);
+        if (picker) {
+            Sleep(500);
+            INPUT in;
+            ZeroMemory(&in, sizeof(in));
+            in.type = INPUT_MOUSE;
+            in.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            SendInput(1, &in, sizeof(in));
+            for (int i = 0; i <= 10; ++i) { SetCursorPos(200 + i * 30, 200 + i * 20); Sleep(30); }
+            in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(1, &in, sizeof(in));
+            HWND menu = NULL;
+            for (int i = 0; i < 80 && !menu; ++i) { Sleep(100); menu = FindWindowW(L"SpatterShotQuickAccess", NULL); }
+            check("the quick menu opens after the capture", menu != NULL);
+            Sleep(700);
+            save_screen("smoke-capture.ppm");
+            press(VK_ESCAPE);
+            for (int i = 0; i < 30 && menu; ++i) { Sleep(100); menu = FindWindowW(L"SpatterShotQuickAccess", NULL); }
+            check("Esc closes the quick menu", menu == NULL);
+        }
     }
     TerminateProcess(pi.hProcess, 0);
     return g_fails;

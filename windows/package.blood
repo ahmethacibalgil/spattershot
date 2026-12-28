@@ -6,7 +6,7 @@
 /// Zero network libraries linked.
 Package {
     name: "spattershot.windows"
-    version: "1.0.0"
+    version: "1.0.1"
     src: "."
     caps: []
     test_caps: [.Stdio]

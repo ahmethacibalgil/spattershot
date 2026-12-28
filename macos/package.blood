@@ -5,7 +5,7 @@
 /// Zero network frameworks linked.
 Package {
     name: "spattershot.macos"
-    version: "1.0.0"
+    version: "1.0.1"
     src: "."
     caps: []
     test_caps: [.Stdio]

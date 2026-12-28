@@ -399,6 +399,16 @@ pub fn save_clean_export_to_dir(
     }
 }
 
+/// Blood's Windows host reads `cmd` as the Ctrl key and `ctrl` as the Windows key.
+pub fn host_hotkey_mods(m: ui.Mods, win: bool) -> ui.Mods {
+    if win { ui.Mods { cmd: m.cmd || m.ctrl, opt: m.opt, shift: m.shift } } else { m }
+}
+
+/// The only place that registers global hotkeys. Write `mods` as the shortcut's label reads.
+priv fn register_global(mut sh: ui.Window, id: u32, code: u32, mods: ui.Mods) -> bool needs { ui.WindowHost, std.sys.Env } {
+    sh.register_hotkey(id, code, host_hotkey_mods(mods, is_windows_env()))
+}
+
 /// Registers (or unregisters) the configured global capture hotkey; returns `true` if active or disabled cleanly.
 pub fn apply_hotkey_preset(
     mut sh: ui.Window,
@@ -410,19 +420,19 @@ pub fn apply_hotkey_preset(
         .Disabled => true
         .CmdOptShift4 => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_AREA, WIN_VK_4, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_AREA, WIN_VK_4, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_AREA, MAC_KEYCODE_4, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
         .CmdShift2 => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_AREA, WIN_VK_2, ui.Mods { ctrl: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_AREA, WIN_VK_2, ui.Mods { ctrl: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_AREA, MAC_KEYCODE_2, ui.Mods { cmd: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_AREA, MAC_KEYCODE_2, ui.Mods { cmd: true, shift: true })
             }
         }
-        .CtrlShift4 => sh.register_hotkey(HOTKEY_CAPTURE_AREA, hk_code(MAC_KEYCODE_4, WIN_VK_4), ui.Mods { ctrl: true, shift: true })
+        .CtrlShift4 => register_global(mut sh, HOTKEY_CAPTURE_AREA, hk_code(MAC_KEYCODE_4, WIN_VK_4), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -436,19 +446,19 @@ pub fn apply_full_hotkey_preset(
         .Disabled => true
         .CmdOptShift3 => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_3, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_3, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_3, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
         .CmdShiftF => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_F, ui.Mods { ctrl: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_FULLSCREEN, WIN_VK_F, ui.Mods { ctrl: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_F, ui.Mods { cmd: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_FULLSCREEN, MAC_KEYCODE_F, ui.Mods { cmd: true, shift: true })
             }
         }
-        .CtrlShift3 => sh.register_hotkey(HOTKEY_CAPTURE_FULLSCREEN, hk_code(MAC_KEYCODE_3, WIN_VK_3), ui.Mods { ctrl: true, shift: true })
+        .CtrlShift3 => register_global(mut sh, HOTKEY_CAPTURE_FULLSCREEN, hk_code(MAC_KEYCODE_3, WIN_VK_3), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -462,12 +472,12 @@ pub fn apply_prev_hotkey_preset(
         .Disabled => true
         .CmdOptShiftR => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_PREV, WIN_VK_R, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_PREV, WIN_VK_R, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_PREV, MAC_KEYCODE_R, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
-        .CtrlShiftR => sh.register_hotkey(HOTKEY_CAPTURE_PREV, hk_code(MAC_KEYCODE_R, WIN_VK_R), ui.Mods { ctrl: true, shift: true })
+        .CtrlShiftR => register_global(mut sh, HOTKEY_CAPTURE_PREV, hk_code(MAC_KEYCODE_R, WIN_VK_R), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -481,12 +491,12 @@ pub fn apply_scroll_hotkey_preset(
         .Disabled => true
         .CmdOptShiftL => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, WIN_VK_L, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_SCROLL, WIN_VK_L, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_SCROLL, MAC_KEYCODE_L, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
-        .CtrlShiftL => sh.register_hotkey(HOTKEY_CAPTURE_SCROLL, hk_code(MAC_KEYCODE_L, WIN_VK_L), ui.Mods { ctrl: true, shift: true })
+        .CtrlShiftL => register_global(mut sh, HOTKEY_CAPTURE_SCROLL, hk_code(MAC_KEYCODE_L, WIN_VK_L), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -500,17 +510,17 @@ pub fn apply_ocr_hotkey_preset(
         .Disabled => true
         .CmdOptShiftO => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
-        .CtrlShiftO => sh.register_hotkey(HOTKEY_CAPTURE_OCR, hk_code(MAC_KEYCODE_O, WIN_VK_O), ui.Mods { ctrl: true, shift: true })
+        .CtrlShiftO => register_global(mut sh, HOTKEY_CAPTURE_OCR, hk_code(MAC_KEYCODE_O, WIN_VK_O), ui.Mods { ctrl: true, shift: true })
         .CmdShiftO => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_OCR, WIN_VK_O, ui.Mods { ctrl: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_OCR, MAC_KEYCODE_O, ui.Mods { cmd: true, shift: true })
             }
         }
     }
@@ -526,12 +536,12 @@ pub fn apply_copy_hotkey_preset(
         .Disabled => true
         .CmdOptShiftC => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_COPY, WIN_VK_C, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_COPY, WIN_VK_C, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_COPY, MAC_KEYCODE_C, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
-        .CtrlShiftC => sh.register_hotkey(HOTKEY_CAPTURE_COPY, hk_code(MAC_KEYCODE_C, WIN_VK_C), ui.Mods { ctrl: true, shift: true })
+        .CtrlShiftC => register_global(mut sh, HOTKEY_CAPTURE_COPY, hk_code(MAC_KEYCODE_C, WIN_VK_C), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -545,12 +555,12 @@ pub fn apply_pin_hotkey_preset(
         .Disabled => true
         .CmdOptShiftP => {
             if win {
-                sh.register_hotkey(HOTKEY_CAPTURE_PIN, WIN_VK_P, ui.Mods { ctrl: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_PIN, WIN_VK_P, ui.Mods { ctrl: true, opt: true, shift: true })
             } else {
-                sh.register_hotkey(HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { cmd: true, opt: true, shift: true })
+                register_global(mut sh, HOTKEY_CAPTURE_PIN, MAC_KEYCODE_P, ui.Mods { cmd: true, opt: true, shift: true })
             }
         }
-        .CtrlShiftP => sh.register_hotkey(HOTKEY_CAPTURE_PIN, hk_code(MAC_KEYCODE_P, WIN_VK_P), ui.Mods { ctrl: true, shift: true })
+        .CtrlShiftP => register_global(mut sh, HOTKEY_CAPTURE_PIN, hk_code(MAC_KEYCODE_P, WIN_VK_P), ui.Mods { ctrl: true, shift: true })
     }
 }
 
@@ -726,7 +736,7 @@ pub fn register_custom_hotkey(
     mut sh: ui.Window,
     hotkey_id: u32,
     hk: spattershot.core.CustomHotkey,
-) -> bool needs { ui.WindowHost } {
+) -> bool needs { ui.WindowHost, std.sys.Env } {
     let _ = sh.unregister_hotkey(hotkey_id)
     if !hk.enabled { return true }
     let win = is_windows_env()
@@ -737,7 +747,7 @@ pub fn register_custom_hotkey(
     } else {
         ui.Mods { cmd: hk.meta, ctrl: hk.ctrl, opt: hk.alt, shift: hk.shift }
     }
-    sh.register_hotkey(hotkey_id, code, mods)
+    register_global(mut sh, hotkey_id, code, mods)
 }
 
 /// Linux has no hotkey support in Blood yet; `linux_bridge_tray.c` grabs these fixed X11 keys.
