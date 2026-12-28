@@ -609,7 +609,8 @@ uint32_t spatter_can_post_scroll(void) {
     return (!spatter_lnx_is_wayland() && spatter_lnx_has_x11() && spatter_lnx_has_cmd("xdotool")) ? 1u : 0u;
 }
 
-// Negative delta scrolls the page down, as on macOS and Windows.
+// Negative delta scrolls the page down, as on macOS and Windows. The pointer goes back where it was,
+// so that the user can still reach the controls while the page scrolls.
 uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t delta_px) {
     if (delta_px == 0 || !spatter_can_post_scroll()) return 0u;
     char xs[16], ys[16], reps[16];
@@ -621,7 +622,8 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     snprintf(reps, sizeof(reps), "%d", notches);
     char *argv[] = {
         "xdotool", "mousemove", xs, ys,
-        "click", "--repeat", reps, "--delay", "10", delta_px < 0 ? "5" : "4", NULL
+        "click", "--repeat", reps, "--delay", "10", delta_px < 0 ? "5" : "4",
+        "mousemove", "restore", NULL
     };
     return spatter_lnx_run_argv(argv, NULL, 0, NULL, NULL) == 0 ? 1u : 0u;
 }

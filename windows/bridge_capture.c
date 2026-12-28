@@ -295,8 +295,12 @@ uint32_t spatter_can_post_scroll(void) {
     return 1u;
 }
 
+// One coordinate for MOUSEEVENTF_ABSOLUTE, rounded up so that Windows maps it back to the same pixel.
+static LONG absolute_coord(int v, int origin, int size) {
+    return size > 0 ? (LONG)(((int64_t)(v - origin) * 65536 + size - 1) / size) : 0;
+}
+
 uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t delta_px) {
-    SetCursorPos(screen_x, screen_y);
     // Win32 MOUSEEVENTF_WHEEL expects multiples of WHEEL_DELTA (120 per notch).
     int64_t scaled = (int64_t)delta_px * 120 / 100;
     if (delta_px != 0 && scaled == 0) {
@@ -305,12 +309,23 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     if (scaled > 2400) scaled = 2400;
     if (scaled < -2400) scaled = -2400;
 
-    INPUT inp;
-    ZeroMemory(&inp, sizeof(inp));
-    inp.type = INPUT_MOUSE;
-    inp.mi.dwFlags = MOUSEEVENTF_WHEEL;
-    inp.mi.mouseData = (DWORD)(int32_t)scaled;
-    return SendInput(1, &inp, sizeof(inp)) == 1 ? 1u : 0u;
+    // The wheel goes to the window under the pointer. Move there, turn it, and move back in one
+    // batch, so that the user can still reach the controls while the page scrolls.
+    POINT back;
+    if (!GetCursorPos(&back)) { back.x = screen_x; back.y = screen_y; }
+    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    int vy = GetSystemMetrics(SM_YVIRTUALSCREEN), vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    INPUT in[3];
+    ZeroMemory(in, sizeof(in));
+    in[0].type = in[1].type = in[2].type = INPUT_MOUSE;
+    in[0].mi.dwFlags = in[2].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    in[0].mi.dx = absolute_coord(screen_x, vx, vw);
+    in[0].mi.dy = absolute_coord(screen_y, vy, vh);
+    in[1].mi.dwFlags = MOUSEEVENTF_WHEEL;
+    in[1].mi.mouseData = (DWORD)(int32_t)scaled;
+    in[2].mi.dx = absolute_coord(back.x, vx, vw);
+    in[2].mi.dy = absolute_coord(back.y, vy, vh);
+    return SendInput(3, in, sizeof(INPUT)) == 3 ? 1u : 0u;
 }
 
 // Only Linux has work to do here: it keeps shielded pins hidden while it takes frames.
