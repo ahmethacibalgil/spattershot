@@ -982,3 +982,32 @@ test "downscale_half halves both sides, keeps opaque colours exact and transluce
     assert t.w == 200u32 && t.h == 100u32
     for i in 0u64..t.pixels.len() { assert t.pixels[i] >= 127u8 && t.pixels[i] <= 129u8 }
 }
+
+test "words that only look like secrets stay visible" {
+    for w in ["std::vec::Vec", "14:30:22", "00:1a:2b:3c:4d:5e", "::1", "2001:db8::7", "2026-12-28", "git@github.com:org/repo.git"] {
+        assert classify_token(w) is .None
+    }
+    assert !looks_like_secret_value("required") && !looks_like_secret_value("4096") && !looks_like_secret_value("getpass()")
+    assert !names_a_secret("Password", true) && names_a_secret("Password:", true) && names_a_secret("client_secret", false)
+}
+
+test "addresses, phones, and named values are found" {
+    assert classify_token("2a02:4780:41:5d3b::1f") == .Some(.IpAddress)
+    assert classify_token("root@81.214.33.107") == .Some(.IpAddress)
+    assert classify_token("Email:jane@example.com") == .Some(.Email)
+    assert classify_token("password:Tr0ub4dor") == .Some(.AuthToken)
+    assert is_phone("(415) 555-0132") && is_phone("415-555-0132") && !is_phone("1234567890")
+}
+
+test "secrets survive the reading errors of Tesseract" {
+    assert classify_token("PASSWORD—kX9mPq27vLw") == .Some(.AuthToken)
+    let lines: Vec<OcrLine> = [
+        OcrLine { text: "", x: 0.0, y: 0.5, w: 1.0, h: 0.1, tokens: [word_at("clone", 0.0), word_at("ghp", 0.1), word_at("ehGAkWvj7FAc9QeWJKY40uvS", 0.2), word_at("now", 0.3)] },
+        OcrLine { text: "", x: 0.0, y: 0.3, w: 1.0, h: 0.1, tokens: [word_at("\"api", 0.0), word_at("key\":", 0.1), word_at("\"26c48bbf33feff92\",", 0.2)] },
+    ]
+    let hits = detect_redactions_from_lines_filtered(lines, 1000u32, 100u32, SecretFilter {})
+    assert hits.len() == 2u64
+    assert hits[0].rect.contains(120u32, 45u32) && hits[0].rect.contains(270u32, 45u32) && !hits[0].rect.contains(310u32, 45u32)
+}
+
+fn word_at(text: str, x: f64) -> OcrToken { OcrToken { text: text.clone(), x, y: 0.5, w: 0.08, h: 0.1 } }

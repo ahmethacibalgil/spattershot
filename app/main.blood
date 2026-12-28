@@ -28,6 +28,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     return 2u8
                 }
                 return run_retina_bench_and_headless_verify()
+            } else if a == "--accuracy" {
+                return run_accuracy(args.contains("--all"))
             } else if a == "--version" || a == "-V" {
                 write_line("spattershot ${spattershot.core.VERSION}")
                 return 0u8

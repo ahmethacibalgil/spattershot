@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `spattershot --accuracy` measures how many made-up secrets end up covered on your computer. Results and limits are in `docs/accuracy.md`.
+
+### Fixed
+- The search for secrets finds many more of them: values after a name (`password: ...`, `client_secret = ...`, `"api_key": "..."`, `Şifre: ...`), phone numbers of several words and in the US format, IPv6 addresses, SendGrid keys, and addresses attached to a word (`root@10.0.0.7`, `Email:...`).
+- Linux: keys are also found when Tesseract reads `_` as a space or `=` as a dash, or cuts a long key in two.
+
 ## 1.1.1 - 2026-12-28
 
 ### Added

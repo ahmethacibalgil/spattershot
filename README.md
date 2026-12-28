@@ -116,7 +116,7 @@ Settings stay in `~/.config/spattershot` on macOS and Linux. If you turned on Re
 
 ## Key Features
 
-- **Local Auto-Redact (Zero Cloud):** Automatically detects API keys, JWTs, auth tokens, emails, IPv4 addresses (ignoring RFC 5737 doc ranges), credit cards (Luhn), URL credentials, phone numbers, TR/EU IBANs (Mod-97), cross-line wrapped secrets, and opt-in home paths (`/Users/`, `/home/`, `C:\Users\`). Supports `Solid` (irreversible default), `Pixelate`, and `Blur`.
+- **Local Auto-Redact (Zero Cloud):** Automatically detects API keys, JWTs, auth tokens, emails, IPv4 addresses (ignoring RFC 5737 doc ranges), credit cards (Luhn), URL credentials, phone numbers, TR/EU IBANs (Mod-97), cross-line wrapped secrets, and opt-in home paths (`/Users/`, `/home/`, `C:\Users\`). Supports `Solid` (irreversible default), `Pixelate`, and `Blur`. [Measured, with its limits](docs/accuracy.md).
 - **OCR Secret Masking:** Copying OCR text automatically replaces detected secrets with `[REDACTED:<kind>]` by default (configurable in Preferences).
 - **Interactive Radial Quick Access (Default) + Corner Card:** Captures open a 6-slice donut radial menu at the cursor (`Copy`, `Save`, `OCR`, `Edit`, `Pin`, `Delete`) with live hover pop-out and instant single-key shortcuts (`C / S / O / E / P / Del / Esc`). Switchable to Corner Card anytime.
 - **10 GPU Annotation Tools:** `Select`, `Redact`, `Arrow`, `Box`, `Mark` (highlighter), `Text` (UTF-8 & Turkish support), `Step` badges, `Spotlight` focus mask, `Freehand`, and `Crop`.

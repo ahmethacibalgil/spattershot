@@ -1,0 +1,149 @@
+/// Made-up secrets and ordinary lines for `--accuracy`. Nothing here is a real key, number, or person.
+/// A `~` is left out when a line is drawn: it keeps secret scanners from reporting this file.
+namespace spattershot.app
+
+pub struct SecretCase {
+    /// Never look at these while changing the rules; they only measure the result.
+    pub held_out: bool
+    pub kind: str
+    pub before: str
+    pub secret: str
+    pub after: str
+}
+
+fn a_case(held_out: bool, kind: str, before: str, secret: str, after: str) -> SecretCase {
+    SecretCase { held_out, kind: kind.clone(), before: plain(before), secret: plain(secret), after: plain(after) }
+}
+
+fn plain(s: str) -> str { s.replace("~", "") }
+
+pub fn secret_cases() -> Vec<SecretCase> {
+    [
+        a_case(false, "ApiKey", "OPENAI_API_KEY=", "sk-~proj-u8jzPde0IgxLd6GncfBAepfJBd0Kh8oO", ""),
+        a_case(false, "ApiKey", "aws_access_key_id = ", "AK~IADZDOCIS2JHTLGMXG", ""),
+        a_case(false, "ApiKey", "git clone with ", "gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f8rE", ""),
+        a_case(false, "ApiKey", "stripe: ", "sk_~live_SQedUStPKR0CsTy4Qwb8DwkN", ""),
+        a_case(false, "ApiKey", "SENDGRID=", "S~G.hFdnXsiVpzz63FfkCzJr4i.0B3JrTAwR4y9ojfljoQoaF1LlqsajAIxNKu8iS2G8NP", ""),
+        a_case(false, "AuthToken", "aws_secret_access_key = ", "RVdD53X83RZJzzzzgEOzdmenCkhvMdgaKjIg8xNb", ""),
+        a_case(false, "AuthToken", "password: ", "Tr0ub4dor-3x", ""),
+        a_case(false, "AuthToken", "DB_PASSWORD=", "kX9mPq27vLw", ""),
+        a_case(false, "AuthToken", "\"api_key\": \"", "26c48bbf33feff9243a8f506b40928b5", "\","),
+        a_case(false, "AuthToken", "Authorization: Bearer ", "wXoIIXGvOoNZYW2mZp0zVZomHFwUbbYrEqmSM9wC", ""),
+        a_case(false, "AuthToken", "client_secret: ", "Z7Uw9xfogoEmvnEN5N1aE6PwZPf1Qh6y", ""),
+        a_case(false, "AuthToken", "Password: ", "Sunny#Day2026", ""),
+        a_case(false, "AuthToken", "Şifre: ", "Kedi1234Ev", ""),
+        a_case(false, "Jwt", "cookie session=", "ey~JV7iB3m03nbqnsGpWL.ey~JuqIA1id6Vw5DQL05HA064GiI.dpmrcXgGCJbW56eCuNGMGmSrCGIZEG8p", ""),
+        a_case(false, "Jwt", "token ", "ey~JSH4487q7J58m1CiAh.ey~JzCueQpBenQtYh5Xj8TPQxjq4.i9DoV8gz4FkQ1okTBGzvAmwufUxbvJDC", ""),
+        a_case(false, "Email", "Contact ", "jane.roe@example.com", " today"),
+        a_case(false, "Email", "From: Jane Roe <", "jane.roe@example.org", ">"),
+        a_case(false, "Email", "Email:", "mehmet.kaya@example.com", ""),
+        a_case(false, "Email", "user=", "ops-team@example.net", " logged in"),
+        a_case(false, "IpAddress", "ssh root@", "81.214.33.107", ""),
+        a_case(false, "IpAddress", "Server ", "10.24.8.31", " is up"),
+        a_case(false, "IpAddress", "listen ", "172.16.4.9:8443", ""),
+        a_case(false, "IpAddress", "inet6 ", "2a02:4780:41:5d3b::1f", " global"),
+        a_case(false, "CreditCard", "Card ", "4065 8948 1131 1448", " paid"),
+        a_case(false, "CreditCard", "Card number: ", "5024264628897517", ""),
+        a_case(false, "CreditCard", "Amex ", "3740 261401 41931", " on file"),
+        a_case(false, "CreditCard", "PAN ", "4141-7058-6492-0836", ""),
+        a_case(false, "UrlSecret", "DATABASE_URL=", "postgres://admin:gQ0PBQFI14zG@db.internal:5432/app", ""),
+        a_case(false, "UrlSecret", "remote ", "https://deploy:tSnovm14TUOizwd1@git.example.com/app.git", ""),
+        a_case(false, "Phone", "Call ", "+90 532 555 01 42", " after noon"),
+        a_case(false, "Phone", "Tel: ", "0532 555 01 42", ""),
+        a_case(false, "Phone", "Phone ", "+44 7700 900 123", " for the driver"),
+        a_case(false, "Phone", "Call ", "+1 415 555 0132", " before you leave"),
+        a_case(false, "Phone", "Call us at ", "(415) 555-0132", ""),
+        a_case(false, "Phone", "Mobile ", "+14155550132", ""),
+        a_case(false, "Iban", "IBAN ", "TR45 0006 2002 0146 2016 8493 40", ""),
+        a_case(false, "Iban", "Pay to ", "DE91 7224 7045 5853 0435 20", " by Friday"),
+        a_case(false, "Iban", "IBAN: ", "GB27NWBK56174833801412", ""),
+        a_case(true, "ApiKey", "GITHUB_TOKEN=", "gh~s_zLczbttOofL9H2WjQ5TY4MyWuUFjsUNPjc01", ""),
+        a_case(true, "ApiKey", "key ", "sk-~ant-api03-T5GOBUSZGi6HWGK10Zb0RLZ5TR9SPofbciOx9gy1", ""),
+        a_case(true, "ApiKey", "slack ", "xo~xb-780083740718-5IfQHeVVEqZe2qpUWnoVPDF2", ""),
+        a_case(true, "ApiKey", "maps key: ", "AI~zaSyRFsTHsDDDXh5Jmtf7EbsDe0G9Cryn687n", ""),
+        a_case(true, "ApiKey", "export NPM=", "np~m_eLfjVHq8xiM0OGr4hTxoF54Fzbka8FRCztUj", ""),
+        a_case(true, "AuthToken", "secret_key: ", "Awyuh1vauWv1zh87mTa5Vsqxezy3Lex7", ""),
+        a_case(true, "AuthToken", "passwd = ", "qW8eRty77zz", ""),
+        a_case(true, "AuthToken", "\"access_token\": \"", "BWr2drgd1QsO7jprBGumXxY9B4bZWOz648JJnUfd", "\""),
+        a_case(true, "AuthToken", "X-Api-Key: ", "de49f145fda9988c79fc35526f7eaed4", ""),
+        a_case(true, "AuthToken", "PRIVATE_KEY=", "JmpflvJfupxqZKm4bV3AyAVHnyrvWdFrK9xiRGHOY32n", ""),
+        a_case(true, "AuthToken", "Parola: ", "Deniz2026Mavi", ""),
+        a_case(true, "AuthToken", "Your password is ", "Blue7Horse9", ""),
+        a_case(true, "Jwt", "id_token: ", "ey~Jfr5pyzPCB9t2039bi.ey~JcBTW5ZE9LFaez7770H2DCpYg.ojjHRg80USP2W5DfJXcaYioK6cPTt9iO", ""),
+        a_case(true, "Jwt", "\"jwt\": \"", "ey~JYMaaItDr9uP14pEHp.ey~JJpb9ATPtdbmF4RPAfqoQB7xo.FcSvTAxRzmaZsV2GenFmtX0moDoqW4sg", "\""),
+        a_case(true, "Email", "Reply to ", "ayse.demir+work@example.com.tr", ""),
+        a_case(true, "Email", "(", "sales@example.co.uk", ")"),
+        a_case(true, "Email", "mailto:", "john_smith99@example.io", ""),
+        a_case(true, "IpAddress", "Host: ", "95.70.128.14", ""),
+        a_case(true, "IpAddress", "ping ", "192.168.1.44", " ok"),
+        a_case(true, "IpAddress", "Client [", "88.241.7.19", "] connected"),
+        a_case(true, "CreditCard", "Visa ", "4979237609260309", " exp 09/28"),
+        a_case(true, "CreditCard", "Pay with ", "5926 0026 7511 2532", " now please"),
+        a_case(true, "CreditCard", "Kart No: ", "4287 0465 5721 0142", ""),
+        a_case(true, "UrlSecret", "cache ", "redis://default:fwA94hJ9WnywX0@cache.internal:6379", ""),
+        a_case(true, "UrlSecret", "MONGO=", "mongodb+srv://root:mVe5Mvxrv99N@cluster0.example.net", ""),
+        a_case(true, "Phone", "WhatsApp ", "+49 151 5550 1234", " any time"),
+        a_case(true, "Phone", "GSM ", "0544 555 77 01", " (Ali)"),
+        a_case(true, "Phone", "Cell: ", "415-555-0187", ""),
+        a_case(true, "Phone", "Office ", "+1 (212) 555-0199", ""),
+        a_case(true, "Iban", "Hesap ", "TR84 0013 4000 4544 0910 3177 64", " TL"),
+        a_case(true, "Iban", "Konto ", "DE43672720429355759183", ""),
+        a_case(true, "Iban", "IBAN ", "NL58 ABNA 6236 1078 85", ""),
+    ]
+}
+
+/// Lines without a secret, and whether they are held out.
+pub fn ordinary_lines() -> Vec<(bool, str)> {
+    [
+        (false, "Build finished in 4 minutes 32 seconds".clone()),
+        (false, "commit 9f8c2e71ab34d05c6e7f8091a2b3c4d5e6f70812".clone()),
+        (false, "Order 2026-1228-0457 shipped on Monday".clone()),
+        (false, "Version 1.24.3 released on 2026-12-28".clone()),
+        (false, "Total: 1,249.90 USD including tax".clone()),
+        (false, "Password must have at least 8 characters".clone()),
+        (false, "Forgot password? Reset it here".clone()),
+        (false, "The token limit is 4096 tokens per request".clone()),
+        (false, "password: required".clone()),
+        (false, "Meeting at 14:30 in room 205".clone()),
+        (false, "ISBN 978-0-306-40615-7".clone()),
+        (false, "request id 6fa459ea-ee8a-3ca4-894e-db77e160355e".clone()),
+        (false, "GET /api/v2/users?page=3 200 OK".clone()),
+        (false, "Listening on http://localhost:8080".clone()),
+        (false, "import { useState } from \"react\"".clone()),
+        (false, "for i in 0..256 { sum += i }".clone()),
+        (false, "Copyright 2026 Example Company".clone()),
+        (false, "Secret santa party on Friday".clone()),
+        (false, "max-width: 1280px; margin: 0 auto;".clone()),
+        (false, "10 of 1024 files changed".clone()),
+        (false, "Bus 415 leaves at 555 Main Street".clone()),
+        (false, "token: string".clone()),
+        (false, "password = getpass()".clone()),
+        (false, "2026-12-28 16:42:01.337 INFO started".clone()),
+        (false, "Invoice number 20261228001".clone()),
+        (false, "Toplam 12.450,00 TL ödendi".clone()),
+        (false, "git push origin main".clone()),
+        (false, "Author: Jane Roe".clone()),
+        (false, "Basic information about the project".clone()),
+        (false, "Token expired, please log in again".clone()),
+        (true, "Size 1920 x 1080 at 60 Hz".clone()),
+        (true, "Password changed successfully".clone()),
+        (true, "secret: null".clone()),
+        (true, "api_key: String".clone()),
+        (true, "Error 0x80070057 at line 1187".clone()),
+        (true, "sha256 matches the published file".clone()),
+        (true, "Room 12, 3rd floor, building 7".clone()),
+        (true, "ETA 09:15, distance 128.4 km".clone()),
+        (true, "Tracking 1Z999AA10123456784".clone()),
+        (true, "let token = parser.next_token()".clone()),
+        (true, "Password: ********".clone()),
+        (true, "Access token was refreshed".clone()),
+        (true, "npm install --save-dev typescript".clone()),
+        (true, "Şifre en az 8 karakter olmalı".clone()),
+        (true, "Bearer of good news arrived".clone()),
+        (true, "color: #1f2937 and #f9fafb".clone()),
+        (true, "IP rating 68, 5000 mAh battery".clone()),
+        (true, "March 4 2027 at 10 30 45 60".clone()),
+        (true, "Score 4532 to 1488".clone()),
+        (true, "Ticket ABC-10492 is closed".clone()),
+    ]
+}
