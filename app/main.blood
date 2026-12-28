@@ -218,8 +218,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     clear_resume_session()
                     let m = "Screen Recording enabled - ready to capture!"
                     ui_state.status_msg = m.clone()
-                    ui_state.show_toast(m.clone(), now)
-                    ui_state.hud_toast.show(m, .Success, "", 2600u32)
+                    ui_state.show_everywhere(m, .Success, "", 2600u32)
                     if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
                     dirty = true
                 }

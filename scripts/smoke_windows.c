@@ -386,6 +386,7 @@ static int run_app(const char *exe) {
             RECT r;
             GetWindowRect(toast, &r);
             printf("message at %ld,%ld size %ldx%ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
+            check("the message after a save offers its folder", r.bottom - r.top > 45);
             check("the message does not take the keyboard", GetForegroundWindow() != toast);
             check("the message goes away", wait_window(NULL, L"SpatterShot Notification", 5000, true) == NULL);
         }

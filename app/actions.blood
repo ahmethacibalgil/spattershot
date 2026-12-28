@@ -718,21 +718,17 @@ pub fn handle_editor_action(
                             }
                             ui_state.status_msg = "Saved & copied: ${saved}"
                             let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
-                            ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
-                            ui_state.hud_toast.show(tmsg, .Success, parent_dir(saved), 3000u32)
+                            ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
                         } else {
                             ui_state.status_msg = "Saved: ${saved}"
                             let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB)"
-                            ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
-                            ui_state.hud_toast.show(tmsg, .Success, parent_dir(saved), 3000u32)
+                            ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
                         }
                     }
                     .None => {
                         ui_state.status_msg = "Failed to save image"
                         let err_msg = "Save failed - check folder permissions"
-                        ui_state.show_toast(err_msg.clone(), std.perf.now_ns())
-                        ui_state.last_hud_toast_msg = err_msg.clone()
-                        ui_state.hud_toast.show(err_msg, .Error, "", 3500u32)
+                        ui_state.show_everywhere(err_msg, .Error, "", 3500u32)
                     }
                 }
             }

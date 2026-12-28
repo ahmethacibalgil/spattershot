@@ -182,15 +182,11 @@ pub fn run_quick_action(
                 } else {
                     "Saved to ${folder_lbl} (.${ext}, ${kb} KB)"
                 }
-                ui_state.show_toast(tmsg.clone(), std.perf.now_ns())
-                ui_state.last_hud_toast_msg = tmsg.clone()
-                ui_state.hud_toast.show(tmsg, .Success, parent_dir(saved), 3500u32)
+                ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3500u32)
             } else {
                 let err_msg = "Save failed - check folder permissions"
                 ui_state.status_msg = err_msg.clone()
-                ui_state.show_toast(err_msg.clone(), std.perf.now_ns())
-                ui_state.last_hud_toast_msg = err_msg.clone()
-                ui_state.hud_toast.show(err_msg, .Error, "", 3500u32)
+                ui_state.show_everywhere(err_msg, .Error, "", 3500u32)
             }
             ui_state.quick_menu.close()
         }

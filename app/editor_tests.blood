@@ -851,3 +851,10 @@ test "the saved folder opens with the command of each platform" {
     assert folder_command(.Windows, "C:\\Users\\a/Desktop") == ["explorer.exe", "C:\\Users\\a\\Desktop"]
     assert folder_command(.Linux, "/a b")[4] == "/a b"
 }
+
+test "a message for the desktop keeps its folder and is not repeated without it" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.show_everywhere("Saved to Desktop", .Success, "/home/a/Desktop", 3000u32)
+    assert s.toast_msg == "Saved to Desktop" && s.last_hud_toast_msg == s.toast_msg
+    assert s.hud_toast.request is .Some(_) && s.hud_toast.request_ms == 3000u32
+}

@@ -669,6 +669,14 @@ pub fn UiState.show_toast(mut s: UiState, msg: str, now_ns: u64) {
     s.toast_until_ns = now_ns + 2_400_000_000u64
 }
 
+/// Shows a message in the editor and on the desktop. A click on it opens `folder`.
+pub fn UiState.show_everywhere(mut s: UiState, msg: str, kind: ToastKind, folder: str, ms: u32) {
+    s.show_toast(msg.clone(), std.perf.now_ns())
+    // The main loop repeats editor messages on the desktop while the editor is hidden; not this one.
+    s.last_hud_toast_msg = msg.clone()
+    s.hud_toast.show(msg, kind, folder, ms)
+}
+
 /// Padding of the `stage` container around the image.
 pub const STAGE_PAD_PT: f32 = 16.0
 
