@@ -849,7 +849,7 @@ test "the saved folder opens with the command of each platform" {
     assert parent_dir("x.png") == ""
     assert folder_command(.MacOs, "/a b") == ["open", "/a b"]
     assert folder_command(.Windows, "C:\\Users\\a/Desktop") == ["explorer.exe", "C:\\Users\\a\\Desktop"]
-    assert folder_command(.Linux, "/a b")[4] == "/a b"
+    assert folder_command(.Linux, "/a b") == ["setsid", "-f", "xdg-open", "/a b"]
 }
 
 test "a message for the desktop keeps its folder and is not repeated without it" {

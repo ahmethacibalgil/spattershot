@@ -106,13 +106,14 @@ pub fn folder_command(os: std.os.Os, dir: str) -> Vec<str> {
         .MacOs => ["open", dir.clone()]
         // Explorer does not accept forward slashes.
         .Windows => ["explorer.exe", dir.replace("/", "\\")]
-        // Some file managers stay in the foreground, so do not wait for them.
-        _ => ["sh", "-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", dir.clone()]
+        // Some file managers stay in the foreground, so setsid starts them on their own.
+        _ => ["setsid", "-f", "xdg-open", dir.clone()]
     }
 }
 
 pub fn open_folder(dir: str) needs { std.sys.Process } {
     let cmd = std.sys.argv_command(folder_command(std.os.target(), dir))
+    cmd.stderr = .Null // an open pipe would make us wait for the file manager
     try {
         let _ = std.sys.Process.run(cmd)?
     } catch {

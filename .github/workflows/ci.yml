@@ -9,7 +9,7 @@ jobs:
   verify-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Blood v0.0.26 (macOS arm64)
         run: |
@@ -40,7 +40,7 @@ jobs:
   verify-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Download Blood v0.0.26 (Windows x86-64, experimental)
         shell: pwsh
@@ -70,7 +70,7 @@ jobs:
 
       - name: Upload smoke test screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-windows
           path: target/smoke/*.ppm
@@ -85,7 +85,7 @@ jobs:
         run: .\scripts\package_windows.ps1 -RequireOcrDll
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spattershot-windows-packages
           path: |
@@ -97,7 +97,7 @@ jobs:
   verify-linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Linux build, runtime, OCR, and packaging dependencies
         run: |
@@ -159,7 +159,7 @@ jobs:
           '
 
       - name: Upload Linux packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spattershot-linux-packages
           path: |
