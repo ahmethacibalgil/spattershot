@@ -72,14 +72,37 @@ int32_t spatter_overlay_init_fd(void) {
 static void qa_render_layered(void);
 static int radial_hit_sector(int x, int y, int w, int h);
 static int card_hit_button(int x, int y);
-static bool g_qa_prev_keys[8];
 static bool g_qa_inside = false;
+static bool g_qa_listening = false;
+static POINT g_qa_open_pt; // pointer position when the menu opened
 
-static void qa_poll_hover_and_keys(void) {
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
+
+#define QA_KEY_COUNT 9
+static const UINT kQaKeys[QA_KEY_COUNT] = { VK_ESCAPE, VK_DELETE, VK_BACK, VK_RETURN, 'C', 'S', 'O', 'E', 'P' };
+static const uint32_t kQaCodes[QA_KEY_COUNT] = { 27u, 127u, 127u, 13u, 'c', 's', 'o', 'e', 'p' };
+
+// The menu never takes the focus, so its keys are registered as hotkeys while it listens. Windows
+// then keeps them from the focused app: Delete must not also delete a file in Explorer. Only the
+// bare keys match; Ctrl+C and the like still reach that app.
+static void qa_set_listening(bool on) {
+    if (!g_qa_hwnd || on == g_qa_listening) return;
+    g_qa_listening = on;
+    for (int i = 0; i < QA_KEY_COUNT; ++i) {
+        if (on) RegisterHotKey(g_qa_hwnd, i + 1, MOD_NOREPEAT, kQaKeys[i]);
+        else UnregisterHotKey(g_qa_hwnd, i + 1);
+    }
+}
+
+static void qa_poll_hover(void) {
     if (!g_qa_hwnd || !IsWindowVisible(g_qa_hwnd)) return;
     // Live cursor hover tracking (works reliably even on WS_EX_NOACTIVATE layered windows)
     POINT pt;
     if (GetCursorPos(&pt)) {
+        // The radial menu opens at the pointer and listens until the pointer leaves it.
+        bool unmoved = g_qa_style == 1u && pt.x == g_qa_open_pt.x && pt.y == g_qa_open_pt.y;
         ScreenToClient(g_qa_hwnd, &pt);
         RECT rc;
         GetClientRect(g_qa_hwnd, &rc);
@@ -98,16 +121,8 @@ static void qa_poll_hover_and_keys(void) {
             g_qa_hovered = idx;
             qa_render_layered();
         }
-    }
-    // The window never takes the focus, so keys are read globally. The card stays open while the
-    // user works elsewhere: it only listens under the pointer, or typing would trigger it.
-    bool listen = g_qa_style == 1u || g_qa_inside;
-    static const int kKeys[8] = { VK_ESCAPE, VK_DELETE, VK_BACK, 'C', 'S', 'O', 'E', 'P' };
-    static const uint32_t kCodes[8] = { 27u, 127u, 127u, 'c', 's', 'o', 'e', 'p' };
-    for (int i = 0; i < 8; ++i) {
-        bool down = (GetAsyncKeyState(kKeys[i]) & 0x8000) != 0;
-        if (listen && down && !g_qa_prev_keys[i]) spatter_overlay_emit(SPATTER_OV_QA_KEY | kCodes[i], g_qa_active_id);
-        g_qa_prev_keys[i] = down;
+        // The menu can stay open while the user works elsewhere; it must not take keys then.
+        qa_set_listening(inside || unmoved);
     }
 }
 
@@ -118,7 +133,7 @@ uint32_t spatter_overlay_poll_next(void) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        qa_poll_hover_and_keys();
+        qa_poll_hover();
     }
     spatter_win_pump_capture_windows();
     spatter_win_pump_pin_windows();
@@ -650,6 +665,11 @@ static LRESULT CALLBACK qa_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_HOTKEY:
+            if (g_qa_listening && wp >= 1 && wp <= QA_KEY_COUNT) {
+                spatter_overlay_emit(SPATTER_OV_QA_KEY | kQaCodes[wp - 1], g_qa_active_id);
+            }
+            return 0;
         case WM_RBUTTONUP:
             spatter_overlay_emit(SPATTER_OV_QA_DISMISS, g_qa_active_id);
             return 0;
@@ -715,13 +735,14 @@ uint64_t spatter_qa_show(
 
     g_qa_privacy = privacy_shield;
     g_qa_hovered = -1;
-    for (int i = 0; i < 8; ++i) g_qa_prev_keys[i] = false;
+    qa_set_listening(false);
     g_qa_inside = false;
     qa_set_bitmap(rgba_ptr, rgba_len, w, h);
     qa_set_badge(badge_ptr, badge_len);
 
     POINT cursor;
     GetCursorPos(&cursor);
+    g_qa_open_pt = cursor;
     g_qa_scale = spatter_win_dpi_scale_for_point(cursor);
 
     int lw = (g_qa_style == 1u) ? QA_RADIAL_SIZE : QA_CARD_W;
@@ -788,6 +809,7 @@ uint64_t spatter_qa_update(
 
 void spatter_qa_close(void) {
     if (g_qa_hwnd) {
+        qa_set_listening(false);
         DestroyWindow(g_qa_hwnd);
         g_qa_hwnd = NULL;
     }

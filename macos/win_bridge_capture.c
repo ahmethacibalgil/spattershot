@@ -712,6 +712,9 @@ uint64_t spatter_capture_copy(uint8_t *out_ptr, uint64_t out_len) {
 #ifndef DWMWA_EXTENDED_FRAME_BOUNDS
 #define DWMWA_EXTENDED_FRAME_BOUNDS 9
 #endif
+#ifndef DWMWA_CLOAKED
+#define DWMWA_CLOAKED 14
+#endif
 
 // Interactive window-under-cursor bounds helper (used by Windows Capture Window mode).
 // Uses DwmGetWindowAttribute directly (dwmapi.lib is linked) and skips SpatterShot's own PID.
@@ -729,6 +732,9 @@ uint32_t spatter_select_window_rect(void) {
         if (wpid == self_pid) continue;
         LONG_PTR ex = GetWindowLongPtrW(cur, GWL_EXSTYLE);
         if (ex & WS_EX_TOOLWINDOW) continue;
+        // Suspended store apps and windows on other virtual desktops count as visible but are not drawn.
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(cur, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
         RECT rc;
         ZeroMemory(&rc, sizeof(rc));
         HRESULT hr = DwmGetWindowAttribute(cur, DWMWA_EXTENDED_FRAME_BOUNDS, &rc, sizeof(rc));
