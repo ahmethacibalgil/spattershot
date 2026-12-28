@@ -163,23 +163,6 @@ pub enum Msg {
 }
 
 @derive(Copy, Eq, Show)
-pub enum QaPendingAction {
-    None
-    Copy
-    Save
-    Pin
-    CopyOcr
-}
-
-@derive(Copy, Eq, Show)
-pub struct QuickAccessState {
-    pub active: bool = false
-    pub hovered: bool = false
-    pub pending_action: QaPendingAction = .None
-    pub auto_dismiss_at_ns: u64 = 0u64
-}
-
-@derive(Copy, Eq, Show)
 pub enum TimerTarget {
     Area
     Fullscreen
@@ -641,7 +624,7 @@ pub struct UiState {
     pub capture_menu_open: bool = false
     pub frame_menu_open: bool = false
     pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
-    pub quick_access: QuickAccessState = QuickAccessState {}
+    pub quick_menu: QuickMenu = QuickMenu {}
     pub pin_count: u32 = 0u32
     pub text_ed: TextEditorState = TextEditorState {}
     pub selected: Option<spattershot.core.Selection> = .None

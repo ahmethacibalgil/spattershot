@@ -104,16 +104,11 @@ pub fn render_doc_native(
 }
 
 /// Renders a crisp Retina-sized thumbnail (`<= 592x312` px) for the Quick Access overlay card.
-pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> (Vec<u8>, u32, u32) needs { spattershot.macos.Sys } {
+pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> image.Image needs { spattershot.macos.Sys } {
     let rendered = render_doc_native(doc, .None)
     let max_w: u32 = 592u32
     let max_h: u32 = 312u32
-    if rendered.w == 0u32 || rendered.h == 0u32 {
-        return (rendered.pixels, 1u32, 1u32)
-    }
-    if rendered.w <= max_w && rendered.h <= max_h {
-        return (rendered.pixels, rendered.w, rendered.h)
-    }
+    if rendered.w <= max_w && rendered.h <= max_h { return rendered }
     let sx = max_w.to_f32() / rendered.w.to_f32()
     let sy = max_h.to_f32() / rendered.h.to_f32()
     let sc = if sx < sy { sx } else { sy }
@@ -122,10 +117,8 @@ pub fn render_qa_thumbnail(doc: spattershot.core.Document) -> (Vec<u8>, u32, u32
     let tw = if tw_raw < 1u32 { 1u32 } else { tw_raw }
     let th = if th_raw < 1u32 { 1u32 } else { th_raw }
     let whole = spattershot.core.PxRect.new(0u32, 0u32, rendered.w, rendered.h)
-    if spattershot.core.resample_subrect(rendered, whole, tw, th) is .Some(thumb) {
-        return (thumb.pixels, tw, th)
-    }
-    (rendered.pixels, rendered.w, rendered.h)
+    if spattershot.core.resample_subrect(rendered, whole, tw, th) is .Some(thumb) { return thumb }
+    rendered
 }
 
 /// Full-resolution rendered pixel cache synchronized via `Document.render_gen`, annotation count, and skip mask.
@@ -453,7 +446,7 @@ pub fn needs_texture_refresh(ui_state: UiState, cache: RenderCache) -> bool {
     ui_state.has_image && !cache.has_pixels
 }
 
-/// Clears stale rendered pixels and UI image references when the final capture is deleted (e.g. `OV_QA_DELETE`).
+/// Clears stale rendered pixels and UI image references when the final capture is deleted (e.g. `the quick menu's Del`).
 pub fn clear_deleted_cache_and_ui(mut cache: RenderCache, mut ui_state: UiState) {
     cache = RenderCache {}
     ui_state.has_image = false

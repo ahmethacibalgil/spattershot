@@ -333,6 +333,14 @@ void spatter_scroll_session(uint32_t active) { (void)active; }
 
 float spatter_primary_screen_height(void) { return 0.0f; }
 
+uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
+    POINT pt;
+    if (!xy_out || cap < 2u || !GetCursorPos(&pt)) return 0u;
+    xy_out[0] = (float)pt.x;
+    xy_out[1] = (float)pt.y;
+    return 1u;
+}
+
 // Windows native screen capture helper (replaces macOS /usr/sbin/screencapture).
 // Captures an arbitrary virtual-screen rectangle into caller-allocated straight RGBA8 buffer.
 uint64_t spatter_win_capture_rect_rgba(

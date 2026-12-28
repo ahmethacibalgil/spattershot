@@ -4,10 +4,7 @@ namespace spattershot.app
 pub fn cancel_ocr_and_qa_pending(mut active_ocr_job: u64, mut ui_state: UiState) {
     active_ocr_job = 0u64
     ui_state.ocr_scanning = false
-    ui_state.quick_access = QuickAccessState {
-        pending_action: .None,
-        ..ui_state.quick_access
-    }
+    ui_state.quick_menu.pending = .None
 }
 
 pub fn clone_doc_for_pin(doc: spattershot.core.Document) -> spattershot.core.Document {
@@ -149,15 +146,17 @@ pub fn perform_copy_ocr_text(
     }
 }
 
-pub fn execute_qa_action(
-    act: QaPendingAction,
+/// Copies, saves, pins, or reads the text of the current capture and closes the quick menu.
+/// Other actions belong to `handle_quick_key`.
+pub fn run_quick_action(
+    act: spattershot.core.QuickKey,
     mut doc: spattershot.core.Document,
     mut cache: RenderCache,
     mut ui_state: UiState,
     mut pins: Vec<PinEntry>,
-) needs { spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
     match act {
-        .None => {}
+        .Edit | .Delete | .Dismiss => {}
         .Copy => {
             if export_clean_png_native(doc, cache, ui_state.settings.export_1x) is .Some(png) {
                 let ok = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
@@ -167,8 +166,7 @@ pub fn execute_qa_action(
                     ui_state.show_toast(ui_state.status_msg.clone(), std.perf.now_ns())
                 }
             }
-            spattershot.macos.qa_close()
-            ui_state.quick_access = QuickAccessState {}
+            ui_state.quick_menu.close()
         }
         .Save => {
             if save_clean_export_to_dir(doc, cache, ui_state.settings) is .Some((saved, kb, ext)) {
@@ -194,17 +192,14 @@ pub fn execute_qa_action(
                 ui_state.last_hud_toast_msg = err_msg.clone()
                 ui_state.hud_toast.show(err_msg, .Error, "", 3500u32)
             }
-            spattershot.macos.qa_close()
-            ui_state.quick_access = QuickAccessState {}
+            ui_state.quick_menu.close()
         }
         .Pin => {
-            spattershot.macos.qa_close()
-            ui_state.quick_access = QuickAccessState {}
+            ui_state.quick_menu.close()
             create_pin_from_doc(doc, mut pins, mut ui_state)
         }
-        .CopyOcr => {
-            spattershot.macos.qa_close()
-            ui_state.quick_access = QuickAccessState {}
+        .Ocr => {
+            ui_state.quick_menu.close()
             perform_copy_ocr_text(mut doc, mut ui_state)
         }
     }
@@ -216,18 +211,70 @@ pub fn is_primary_only(m: ui.Mods) -> bool {
     m.cmd && !m.ctrl && !m.opt && !m.shift
 }
 
-/// Turns a quick menu key press into the event of the matching button. Other events pass through,
-/// and keys without a meaning become `OV_QA_KEY`, which nothing handles.
-pub fn resolve_overlay_kind(kind: u32) -> u32 {
-    if (kind & spattershot.macos.OV_QA_KEY) == 0u32 { return kind }
-    let .Some(key) = spattershot.core.QuickKey.from_code(kind & 0xFFu32) else { return spattershot.macos.OV_QA_KEY }
-    match key {
-        .Copy => spattershot.macos.OV_QA_COPY
-        .Save => spattershot.macos.OV_QA_SAVE
-        .Ocr => spattershot.macos.OV_QA_OCR
-        .Edit => spattershot.macos.OV_QA_EDIT
-        .Pin => spattershot.macos.OV_QA_PIN
-        .Delete => spattershot.macos.OV_QA_DELETE
-        .Dismiss => spattershot.macos.OV_QA_DISMISS
+/// Does what the user picked in the quick menu. Anything that shares the image waits for the scan.
+pub fn handle_quick_key(
+    act: spattershot.core.QuickKey,
+    mut doc: spattershot.core.Document,
+    mut history: CaptureHistory,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut sh: ui.Window,
+    slot: ui.ExternalSlot,
+    mut active_ocr_job: u64,
+    mut pins: Vec<PinEntry>,
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    match act {
+        .Copy | .Save | .Pin | .Ocr => {
+            if ui_state.ocr_scanning {
+                ui_state.quick_menu.pending = .Some(act)
+            } else {
+                run_quick_action(act, mut doc, mut cache, mut ui_state, mut pins)
+            }
+        }
+        .Edit => {
+            ui_state.quick_menu.close()
+            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+        }
+        .Delete => {
+            cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
+            ui_state.quick_menu.close()
+            let (restored, has_prev) = history.discard_current()
+            doc = move restored
+            cache.has_pixels = false
+            ui_state.history_count = history.len()
+            ui_state.history_idx = history.active_idx
+            ui_state.selected = .None
+            ui_state.sel_overlay = SelectedOverlay {}
+            ui_state.sel_freehand_pts = []
+            if has_prev {
+                ui_state.has_image = true
+                if ui_state.window_visible {
+                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+                }
+            } else {
+                clear_deleted_cache_and_ui(mut cache, mut ui_state)
+            }
+            ui_state.status_msg = "Discarded capture"
+        }
+        .Dismiss => {
+            cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
+            ui_state.quick_menu.close()
+        }
+    }
+}
+
+/// Shows the result of the scan in the quick menu and runs the action that waited for it.
+pub fn quick_scan_done(
+    secrets: u64,
+    mut doc: spattershot.core.Document,
+    mut cache: RenderCache,
+    mut ui_state: UiState,
+    mut pins: Vec<PinEntry>,
+) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    if !ui_state.quick_menu.active { return }
+    ui_state.quick_menu.update(render_qa_thumbnail(doc), if secrets > 0u64 { .Redacted(secrets) } else { .Clean })
+    if ui_state.quick_menu.pending is .Some(act) {
+        ui_state.quick_menu.pending = .None
+        run_quick_action(act, mut doc, mut cache, mut ui_state, mut pins)
     }
 }

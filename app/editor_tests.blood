@@ -294,15 +294,7 @@ test "SessionSnapshot JSON round-trip restores annotations, auto-redacts, crop, 
     assert restored.crop is .Some(_)
 }
 
-test "QuickAccessState deferral, Retina thumbnail scaling, and single-slot history discard" {
-    let qa = QuickAccessState {}
-    assert !qa.active && !qa.hovered && qa.pending_action == .None
-
-    qa.active = true
-    qa.pending_action = .CopyOcr
-    assert qa.pending_action != .None
-    qa.pending_action = .None
-
+test "Retina thumbnail scaling and single-slot history discard" {
     // Single-slot CaptureHistory discard returns (empty, false) cleanly
     let h = CaptureHistory.new()
     let img1 = image.Image { w: 120u32, h: 80u32, pixels: Vec.filled<u8>(120u64 * 80u64 * 4u64, 150u8) }
@@ -315,9 +307,9 @@ test "QuickAccessState deferral, Retina thumbnail scaling, and single-slot histo
     let big_px: Vec<u8> = Vec.filled<u8>(1440u64 * 900u64 * 4u64, 128u8)
     let big_doc = spattershot.core.Document.new(image.Image { w: 1440u32, h: 900u32, pixels: big_px })
     provide { spattershot.macos.Sys } {
-        let (thumb, tw, th) = render_qa_thumbnail(big_doc)
-        assert tw <= 592u32 && th <= 312u32 && tw >= 480u32 && th >= 300u32
-        assert thumb.len() == tw.to_u64() * th.to_u64() * 4u64
+        let thumb = render_qa_thumbnail(big_doc)
+        assert thumb.w <= 592u32 && thumb.h <= 312u32 && thumb.w >= 480u32 && thumb.h >= 300u32
+        assert thumb.pixels.len() == thumb.w.to_u64() * thumb.h.to_u64() * 4u64
     }
     let _ = move doc1
 }
@@ -460,7 +452,7 @@ test "render_doc_native, sync_from_doc, clean PNG/JPEG export, OCR crop extract,
     }
 }
 
-test "needs_texture_refresh and clear_deleted_cache_and_ui guard TRAY_SHOW_EDITOR and OV_QA_DELETE" {
+test "needs_texture_refresh and clear_deleted_cache_and_ui guard the editor after a deleted capture" {
     let s = UiState.new(spattershot.core.AppSettings.defaults())
     let cache = RenderCache {}
     assert !needs_texture_refresh(s, cache)
@@ -679,17 +671,69 @@ test "zoom inputs add up, stay in range and share one set of stops" {
     assert s.zoom_anim.goal == 25.0
 }
 
-test "every quick menu key maps to the button with the same meaning" {
-    assert resolve_overlay_kind(0x100u32 | 99u32) == spattershot.macos.OV_QA_COPY
-    assert resolve_overlay_kind(0x100u32 | 115u32) == spattershot.macos.OV_QA_SAVE
-    assert resolve_overlay_kind(0x100u32 | 111u32) == spattershot.macos.OV_QA_OCR
-    assert resolve_overlay_kind(0x100u32 | 101u32) == spattershot.macos.OV_QA_EDIT
-    assert resolve_overlay_kind(0x100u32 | 13u32) == spattershot.macos.OV_QA_EDIT
-    assert resolve_overlay_kind(0x100u32 | 112u32) == spattershot.macos.OV_QA_PIN
-    assert resolve_overlay_kind(0x100u32 | 127u32) == spattershot.macos.OV_QA_DELETE
-    assert resolve_overlay_kind(0x100u32 | 27u32) == spattershot.macos.OV_QA_DISMISS
-    assert resolve_overlay_kind(0x100u32 | 120u32) == spattershot.macos.OV_QA_KEY
-    assert resolve_overlay_kind(spattershot.macos.OV_PIN_SAVE) == spattershot.macos.OV_PIN_SAVE
+test "every quick menu key maps to the action with the same meaning" {
+    assert quick_key_of(.Char { ch: 99u32 }) == .Some(.Copy)
+    assert quick_key_of(.Char { ch: 83u32 }) == .Some(.Save)
+    assert quick_key_of(.Char { ch: 111u32 }) == .Some(.Ocr)
+    assert quick_key_of(.Char { ch: 101u32 }) == .Some(.Edit)
+    assert quick_key_of(.Enter) == .Some(.Edit)
+    assert quick_key_of(.Char { ch: 112u32 }) == .Some(.Pin)
+    assert quick_key_of(.Delete) == .Some(.Delete) && quick_key_of(.Backspace) == .Some(.Delete)
+    assert quick_key_of(.Escape) == .Some(.Dismiss)
+    assert quick_key_of(.Char { ch: 120u32 }) == .None && quick_key_of(.Tab) == .None
+    // Hotkey ids of Windows, in the order of registration
+    let want: [spattershot.core.QuickKey; 9] = [.Dismiss, .Delete, .Delete, .Edit, .Copy, .Save, .Ocr, .Edit, .Pin]
+    for i in 0..9u64 { assert quick_key_of(.Hotkey { id: (i + 1u64).to_u32() }) == .Some(want[i]) }
+    assert quick_key_of(.Hotkey { id: 0u32 }) == .None && quick_key_of(.Hotkey { id: 10u32 }) == .None
+}
+
+test "the ring maps points to slices, its middle to Edit, and the outside to nothing" {
+    let keys = quick_ring()
+    for i in 0..6u64 {
+        for off in [-28.0f32, 0.0, 28.0] {
+            let a = (i.to_f32() * 60.0 - 90.0 + off) * 0.01745329
+            assert ring_action(152.0 + std.f32.cos(a) * 96.0, 152.0 + std.f32.sin(a) * 96.0) == .Some(keys[i])
+        }
+    }
+    assert ring_action(152.0, 152.0) == .Some(.Edit)
+    assert ring_action(2.0, 2.0) == .None
+}
+
+test "the ring stays on the screen and the card sits in a corner" {
+    let screen = ui.Rect { x: 0.0, y: 25.0, w: 1280.0, h: 775.0 }
+    assert ring_origin(.Some((640.0, 400.0)), screen) == (488.0, 248.0)
+    assert ring_origin(.Some((0.0, 0.0)), screen) == (8.0, 33.0)
+    assert ring_origin(.Some((1279.0, 799.0)), screen) == (968.0, 488.0)
+    assert ring_origin(.None, screen) == (488.0, 260.5)
+    assert card_origin(screen, true) == (20.0, 536.0)
+    assert card_origin(screen, false) == (940.0, 536.0)
+}
+
+test "the round preview shows the whole capture and is clear outside the disc" {
+    let src = image.Image { w: 40u32, h: 20u32, pixels: Vec.filled<u8>(3200u64, 255u8) }
+    let d = disc_preview(src, 100u32)
+    assert d.w == 100u32 && d.pixels[3u64] == 0u8
+    assert d.pixels[20200u64] == 255u8 && d.pixels[20200u64 + 3u64] == 255u8
+    assert d.pixels[4200u64] == 15u8
+}
+
+test "every button of the quick card reports its action" {
+    let s = QuickMenuState { ring: false, image_w: 592.0, image_h: 312.0 }
+    let scene = ui.Scene.open<spattershot.core.QuickKey>(64, QUICK_CARD_W, QUICK_CARD_H)
+    let sh = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: 1u64 }, draw_quick_menu, on_quick_menu)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_quick_menu)
+    let want: [((f32, f32), spattershot.core.QuickKey); 8] = [
+        ((35.0, 219.0), .Copy), ((85.0, 219.0), .Save), ((135.0, 219.0), .Edit), ((185.0, 219.0), .Pin),
+        ((235.0, 219.0), .Ocr), ((285.0, 219.0), .Delete), ((296.0, 23.0), .Dismiss), ((160.0, 120.0), .Edit),
+    ]
+    for i in 0..8u64 {
+        let ((x, y), k) = want[i]
+        s.picked = .None
+        scene.input_with(mut s, .Down { x, y }, draw_quick_menu, on_quick_menu)
+        scene.input_with(mut s, .Up { x, y }, draw_quick_menu, on_quick_menu)
+        assert s.picked == .Some(k)
+    }
 }
 
 test "every toolbar control has a tooltip" {

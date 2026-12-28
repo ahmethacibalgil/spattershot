@@ -771,7 +771,7 @@ pub fn handle_editor_action(
             ui_state.privacy_shield = !ui_state.privacy_shield
             let _ = sh.set_screen_share_private(ui_state.privacy_shield)
             spattershot.macos.pins_set_privacy(ui_state.privacy_shield)
-            spattershot.macos.qa_set_privacy(ui_state.privacy_shield)
+            ui_state.quick_menu.set_shield(ui_state.privacy_shield)
             // Linux has no per-window exclusion, so there the shield only covers our own captures.
             let m = if !ui_state.privacy_shield {
                 "Screen-share Privacy Shield OFF"
@@ -848,7 +848,7 @@ pub fn handle_editor_action(
             ui_state.privacy_shield = nv
             let _ = sh.set_screen_share_private(nv)
             spattershot.macos.pins_set_privacy(nv)
-            spattershot.macos.qa_set_privacy(nv)
+            ui_state.quick_menu.set_shield(nv)
             persist_settings_or_toast(mut ui_state)
         }
         .ToggleExport1x => {
@@ -869,7 +869,6 @@ pub fn handle_editor_action(
         }
         .SetQuickAccessStyle(next_st) => {
             ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..ui_state.settings }
-            spattershot.macos.qa_set_style_radial(next_st == .Radial)
             persist_settings_or_toast(mut ui_state)
         }
         .ToggleOcrMaskSecrets => {
@@ -1003,7 +1002,7 @@ pub fn handle_editor_action(
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {
-                    ui_state.quick_access = QuickAccessState { pending_action: .CopyOcr, ..ui_state.quick_access }
+                    ui_state.quick_menu.pending = .Some(.Ocr)
                 } else {
                     perform_copy_ocr_text(mut doc, mut ui_state)
                 }
@@ -1020,9 +1019,9 @@ pub fn handle_editor_action(
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {
-                    ui_state.quick_access = QuickAccessState { pending_action: .Copy, ..ui_state.quick_access }
+                    ui_state.quick_menu.pending = .Some(.Copy)
                 } else {
-                    execute_qa_action(.Copy, mut doc, mut cache, mut ui_state, mut pins)
+                    run_quick_action(.Copy, mut doc, mut cache, mut ui_state, mut pins)
                 }
             }
         }
@@ -1037,9 +1036,9 @@ pub fn handle_editor_action(
             if run_screencapture(false) is .Some(img) {
                 open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
                 if ui_state.ocr_scanning {
-                    ui_state.quick_access = QuickAccessState { pending_action: .Pin, ..ui_state.quick_access }
+                    ui_state.quick_menu.pending = .Some(.Pin)
                 } else {
-                    execute_qa_action(.Pin, mut doc, mut cache, mut ui_state, mut pins)
+                    run_quick_action(.Pin, mut doc, mut cache, mut ui_state, mut pins)
                 }
             }
         }
@@ -1154,8 +1153,7 @@ pub fn handle_editor_action(
             ui_state.privacy_shield = def.privacy_shield_default
             let _ = sh.set_screen_share_private(def.privacy_shield_default)
             spattershot.macos.pins_set_privacy(def.privacy_shield_default)
-            spattershot.macos.qa_set_privacy(def.privacy_shield_default)
-            spattershot.macos.qa_set_style_radial(def.quick_access_style == .Radial)
+            ui_state.quick_menu.set_shield(def.privacy_shield_default)
             ui_state.hotkey_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, def)
             ui_state.hotkey_full_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, def)
             ui_state.hotkey_prev_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PREV, def)

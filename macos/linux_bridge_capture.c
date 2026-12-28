@@ -642,3 +642,15 @@ void spatter_scroll_session(uint32_t active) {
 }
 
 float spatter_primary_screen_height(void) { return 0.0f; }
+
+uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
+    if (!xy_out || cap < 2u || spatter_lnx_is_wayland() || !spatter_lnx_gtk_ensure()) return 0u;
+    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
+    GdkDevice *ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!ptr) return 0u;
+    int x = 0, y = 0;
+    gdk_device_get_position(ptr, NULL, &x, &y);
+    xy_out[0] = (float)x;
+    xy_out[1] = (float)y;
+    return 1u;
+}

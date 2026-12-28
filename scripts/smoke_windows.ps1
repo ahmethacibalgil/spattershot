@@ -22,7 +22,7 @@ if ($LASTEXITCODE -ne 0) { throw "Could not build the smoke test" }
 Push-Location $Out
 try {
     $Failed = @()
-    & $Bin menu
+    & $Bin menu $Exe
     if ($LASTEXITCODE -ne 0) { $Failed += "quick menu" }
     & $Bin app $Exe
     if ($LASTEXITCODE -ne 0) { $Failed += "editor" }

@@ -16,8 +16,17 @@ pub struct HudPanel<S, Msg> {
     scene: ui.Scene<Msg>
     pub state: S
     pub dirty: bool
-    ptr_x: f32
-    ptr_y: f32
+    pub ptr_x: f32
+    pub ptr_y: f32
+    /// The pointer has been over the panel, so `ptr_x` and `ptr_y` are real (-1 once it left).
+    pub ptr_seen: bool
+    /// Where the button went down, and the keys pressed, since the last `pump`.
+    pub down_at: Option<(f32, f32)>
+    pub keys: Vec<ui.KeyIn>
+}
+
+pub fn HudPanel.has_pointer<S, Msg>(p: HudPanel<S, Msg>, w: f32, h: f32) -> bool {
+    p.ptr_seen && p.ptr_x >= 0.0 && p.ptr_y >= 0.0 && p.ptr_x < w && p.ptr_y < h
 }
 
 /// macOS measures upwards from the bottom of the primary screen; `primary_h` is 0 everywhere else.
@@ -55,16 +64,32 @@ pub fn HudPanel.open<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> (),
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
 ) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    let p = HudPanel.prepare(title, size, at, screen, .OverlayHud { start_hidden: true }, move state)
+    p.sh.set_visible(true)
+    p.pump(draw, on)
+    p
+}
+
+/// A hidden panel; `HudPanel.open` is the usual way to get a visible one.
+pub fn HudPanel.prepare<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    size: (f32, f32),
+    at: (f32, f32),
+    screen: HudScreen,
+    mode: ui.SurfaceMode,
+    move state: S,
+) -> HudPanel<S, Msg> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
     let (w, h) = size
     let (x, y) = at
     // Without a left margin a Wayland compositor centres the panel, also at fractional scales.
     let centred = (x - screen.usable.x - (screen.usable.w - w) / 2.0).abs() < 1.0
     let sh = ui.Window.open_layer(
         w, h, title, ui.tokens.Theme.Dark,
-        ui.SurfaceMode.OverlayHud { start_hidden: true },
+        mode,
         ui.WaylandOptions {
             left: if centred { .None } else { .Some((x - screen.frame.x).to_i32()) },
             top: .Some((y - screen.frame.y).to_i32()),
+            keyboard: .Exclusive, // ignored for an OverlayHud, which never takes keys
         }
     )
     let _ = sh.set_screen_share_private(true)
@@ -77,10 +102,10 @@ pub fn HudPanel.open<S, Msg: std.Clone + std.Storable>(
     }
     let scene = ui.Scene.open_in<Msg>(2, 32, w, h)
     scene.set_pixel_scale(query_backing_scale(sh))
-    let p = HudPanel<S, Msg> { sh: move sh, scene: move scene, state: move state, dirty: true, ptr_x: -1.0, ptr_y: -1.0 }
-    p.sh.set_visible(true)
-    p.pump(draw, on)
-    p
+    HudPanel<S, Msg> {
+        sh: move sh, scene: move scene, state: move state, dirty: true,
+        ptr_x: -1.0, ptr_y: -1.0, ptr_seen: false, down_at: .None, keys: [],
+    }
 }
 
 /// Handles input and redraws. Set `dirty` after changing `state` from outside.
@@ -90,18 +115,29 @@ pub fn HudPanel.pump<S, Msg: std.Clone + std.Storable>(
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg>,
 ) needs { ui.WindowHost } {
     let evs: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
+    p.down_at = .None
+    p.keys.clear()
     let n = p.sh.poll(0u64, mut evs)
     for i in 0..n {
         let ev = evs[i]
         if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
             p.ptr_x = ev.a.to_f32() / 16.0
             p.ptr_y = ev.b.to_f32() / 16.0
+            p.ptr_seen = true
+            if ev.kind == ui.engine.EV_DOWN { p.down_at = .Some((p.ptr_x, p.ptr_y)) }
+        }
+        if ev.kind == ui.engine.EV_HOTKEY {
+            p.keys.push(.Hotkey { id: ev.a.to_u32() })
+            continue
         }
         if ev.kind == ui.engine.EV_RESIZE {
             p.scene.set_pixel_scale(query_backing_scale(p.sh))
             p.dirty = true
         }
         if ev.input(p.ptr_x, p.ptr_y) is .Some(inp) {
+            if inp is ui.Input.Key { key, mods } {
+                if !mods.cmd && !mods.ctrl && !mods.opt { p.keys.push(key) }
+            }
             p.scene.input_with(mut p.state, inp, draw, on)
         }
     }
@@ -111,7 +147,8 @@ pub fn HudPanel.pump<S, Msg: std.Clone + std.Storable>(
         p.scene.input_with(mut p.state, .Tick { now_ns: std.perf.now_ns() }, draw, on)
     }
     let kind = p.scene.step_host_with(p.state, mut p.sh, draw)
-    if !(kind is ui.engine.FrameKind.Idle) {
+    // A frame the system did not accept, such as the first one of a new window, is sent again.
+    if !(kind is ui.engine.FrameKind.Idle) || p.sh.has_pending_submit() {
         let _ = p.sh.present(mut p.scene, kind, p.scene.wants_frame())
     }
 }

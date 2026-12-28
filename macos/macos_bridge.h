@@ -16,18 +16,6 @@
 #define SPATTER_TRAY_SCROLL_CAPTURE           12u
 
 // Overlay event pipe ABI (EV_OVERLAY_WAKE = 42)
-#define SPATTER_OV_QA_COPY           10u
-#define SPATTER_OV_QA_SAVE           11u
-#define SPATTER_OV_QA_EDIT           12u
-#define SPATTER_OV_QA_PIN            13u
-#define SPATTER_OV_QA_OCR            14u
-#define SPATTER_OV_QA_DELETE         15u
-#define SPATTER_OV_QA_DISMISS        16u
-#define SPATTER_OV_QA_HOVER_ENTER    17u
-#define SPATTER_OV_QA_HOVER_EXIT     18u
-// A key pressed in the quick menu: SPATTER_OV_QA_KEY | key, where key is a lowercase ASCII
-// letter, 13 (Enter), 27 (Escape) or 127 (Delete). core/quick_keys.blood gives it a meaning.
-#define SPATTER_OV_QA_KEY            0x100u
 
 
 
@@ -121,28 +109,6 @@ uint32_t spatter_overlay_poll_next(void);
 uint64_t spatter_overlay_last_id(void);
 void spatter_overlay_destroy(void);
 
-// F1: Quick Access Overlay
-uint64_t spatter_qa_show(
-    const uint8_t *rgba_ptr,
-    uint64_t rgba_len,
-    uint64_t w,
-    uint64_t h,
-    const uint8_t *badge_ptr,
-    uint64_t badge_len,
-    uint32_t privacy_shield
-);
-uint64_t spatter_qa_update(
-    const uint8_t *rgba_ptr,
-    uint64_t rgba_len,
-    uint64_t w,
-    uint64_t h,
-    const uint8_t *badge_ptr,
-    uint64_t badge_len
-);
-void spatter_qa_close(void);
-void spatter_qa_set_privacy(uint32_t privacy_shield);
-// 0 = Corner Card, 1 = Radial menu centered at cursor (default)
-void spatter_qa_set_style(uint32_t style);
 
 // F2: Interactive Region Picker, Display Index, Sleep, and Countdown Timer HUD
 uint32_t spatter_select_screen_rect(void);
@@ -154,6 +120,8 @@ uint32_t spatter_selected_h(void);
 uint32_t spatter_display_index_at_cursor(void);
 // Height of the primary screen in points on macOS, whose window positions count from its bottom; 0 elsewhere.
 float spatter_primary_screen_height(void);
+// Pointer from the top left of the primary screen: points on macOS, pixels elsewhere. 0 when unknown.
+uint32_t spatter_pointer_position(float *xy_out, uint64_t cap);
 void spatter_sleep_ms(uint32_t ms);
 
 // F3: Scrolling Capture Control & HUD

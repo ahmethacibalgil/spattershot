@@ -331,6 +331,19 @@ void spatter_scroll_session(uint32_t active) { (void)active; }
 
 float spatter_primary_screen_height(void) { return (float)spatter_primary_display_height_cg(); }
 
+uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
+    CGEventRef ev = CGEventCreate(NULL);
+    if (!ev || !xy_out || cap < 2u) {
+        if (ev) CFRelease(ev);
+        return 0u;
+    }
+    CGPoint pt = CGEventGetLocation(ev);
+    CFRelease(ev);
+    xy_out[0] = (float)pt.x;
+    xy_out[1] = (float)pt.y;
+    return 1u;
+}
+
 // Direct RGBA screen capture stubs on macOS (app falls back to /usr/sbin/screencapture).
 uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     (void)x; (void)y; (void)w; (void)h;

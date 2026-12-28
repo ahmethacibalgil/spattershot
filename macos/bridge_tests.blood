@@ -140,24 +140,12 @@ test "pin manager create, count, privacy shield, single close, max 8 cap, and cl
     }
 }
 
-test "Quick Access, Countdown HUD, and Scroll HUD lifecycles run cleanly without blocking" {
-    let w: u32 = 160u32
-    let h: u32 = 100u32
-    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 210u8)
-
+test "overlay events and the scroll session start and stop cleanly" {
     provide { spattershot.macos.Sys } {
         let fd = spattershot.macos.overlay_init_fd()
         if !(std.os.target() is .Windows) {
             assert fd >= 0
         }
-
-        let qa_id = spattershot.macos.qa_show(px.view_of(), w, h, "Scanning secrets...", true)
-        assert qa_id > 0u64
-        let qa_upd = spattershot.macos.qa_update(px.view_of(), w, h, "2 secrets redacted")
-        assert qa_upd == qa_id
-        spattershot.macos.qa_set_privacy(false)
-        spattershot.macos.qa_close()
-
 
         spattershot.macos.scroll_session(true)
         spattershot.macos.scroll_session(false)

@@ -1,0 +1,422 @@
+/// Quick menu after a capture: a ring of actions at the pointer, or a card in the corner of the screen.
+namespace spattershot.app
+
+pub const QUICK_RING: f32 = 304.0
+pub const QUICK_CARD_W: f32 = 320.0
+pub const QUICK_CARD_H: f32 = 244.0
+/// The preview inside the ring, in pixels: 98 points at twice the resolution.
+pub const QUICK_DISC_PX: u32 = 196u32
+
+/// Slices of the ring, clockwise from the top.
+pub fn quick_ring() -> [spattershot.core.QuickKey; 6] { [.Copy, .Save, .Ocr, .Edit, .Pin, .Delete] }
+
+@derive(Copy, Eq, Show)
+pub enum QuickBadge {
+    Clean
+    Scanning
+    Redacted(u64)
+}
+
+pub fn QuickBadge.label(b: QuickBadge) -> str {
+    match b {
+        .Clean => "Clean capture"
+        .Scanning => "Scanning secrets..."
+        .Redacted(n) => "${n} secret(s) redacted"
+    }
+}
+
+pub struct QuickMenuState {
+    pub ring: bool = true
+    pub badge: QuickBadge = .Clean
+    pub image: ui.ImageId = ui.ImageId.none()
+    /// Size of the capture's preview; the card scales it to fit.
+    pub image_w: f32 = 1.0
+    pub image_h: f32 = 1.0
+    pub hover: Option<spattershot.core.QuickKey> = .None
+    pub picked: Option<spattershot.core.QuickKey> = .None
+}
+
+pub struct QuickMenu {
+    /// A menu is open or about to open.
+    pub active: bool = false
+    /// Action chosen while secrets were still being scanned; it runs after the scan.
+    pub pending: Option<spattershot.core.QuickKey> = .None
+    preview: Option<image.Image> = .None
+    ring: bool = true
+    shield: bool = false
+    badge: QuickBadge = .Clean
+    listening: bool = false
+    close_at_ns: u64 = 0u64
+    panel: Option<HudPanel<QuickMenuState, spattershot.core.QuickKey>> = .None
+    /// Invisible window that has the keyboard while the menu listens. Windows uses hotkeys instead.
+    catcher: Option<HudPanel<bool, spattershot.core.QuickKey>> = .None
+}
+
+/// Opens a menu for a new capture at the next `tick`.
+pub fn QuickMenu.show(mut m: QuickMenu, move preview: image.Image, badge: QuickBadge, ring: bool, shield: bool) needs { ui.WindowHost } {
+    m.close()
+    m.active = true
+    m.preview = .Some(move preview)
+    m.badge = badge
+    m.ring = ring
+    m.shield = shield
+}
+
+/// New preview and badge for the open menu, after the scan for secrets.
+pub fn QuickMenu.update(mut m: QuickMenu, move preview: image.Image, badge: QuickBadge) {
+    m.preview = .Some(move preview)
+    m.badge = badge
+}
+
+pub fn QuickMenu.close(mut m: QuickMenu) needs { ui.WindowHost } {
+    let old = std.mem.replace(mut m, QuickMenu {})
+    match move old.catcher { .Some(c) => { let w = move c; w.close() }, .None => {} }
+    match move old.panel { .Some(p) => { let w = move p; w.close() }, .None => {} }
+}
+
+pub fn QuickMenu.set_shield(mut m: QuickMenu, shield: bool) needs { ui.WindowHost } {
+    m.shield = shield
+    let held = std.mem.replace(mut m.panel, Option<HudPanel<QuickMenuState, spattershot.core.QuickKey>>.None)
+    match move held {
+        .Some(p) => { let q = move p; let _ = q.sh.set_screen_share_private(shield); m.panel = .Some(move q) }
+        .None => {}
+    }
+}
+
+/// The action under a point of the ring; `Edit` in its middle and `None` outside.
+pub fn ring_action(x: f32, y: f32) -> Option<spattershot.core.QuickKey> {
+    let dx = x - QUICK_RING / 2.0
+    let dy = y - QUICK_RING / 2.0
+    let dist = std.f32.sqrt(dx * dx + dy * dy)
+    if dist > 148.0 { return .None }
+    if dist < 56.0 { return .Some(.Edit) }
+    // Degrees clockwise from the top, shifted by half a slice.
+    let deg = std.f32.atan2(dx, -dy) * 57.29578 + 390.0
+    let idx = (deg / 60.0).to_u64() % 6u64
+    .Some(quick_ring()[idx])
+}
+
+pub fn quick_key_of(key: ui.KeyIn) -> Option<spattershot.core.QuickKey> {
+    match key {
+        .Escape => .Some(.Dismiss)
+        .Enter => .Some(.Edit)
+        .Delete | .Backspace => .Some(.Delete)
+        .Char { ch } => spattershot.core.QuickKey.from_char(ch)
+        .Hotkey { id } => if id >= 1u32 && id <= 9u32 { .Some(quick_hotkeys()[(id - 1u32).to_u64()].1) } else { .None }
+        _ => .None
+    }
+}
+
+/// Windows virtual key codes, registered with the ids 1 to 9.
+fn quick_hotkeys() -> [(u32, spattershot.core.QuickKey); 9] {
+    [
+        (0x1Bu32, .Dismiss), (0x2Eu32, .Delete), (0x08u32, .Delete), (0x0Du32, .Edit), (WIN_VK_C, .Copy),
+        (0x53u32, .Save), (WIN_VK_O, .Ocr), (0x45u32, .Edit), (WIN_VK_P, .Pin),
+    ]
+}
+
+/// Centred on the pointer but inside the screen; in the middle when the pointer is unknown.
+pub fn ring_origin(pointer: Option<(f32, f32)>, screen: ui.Rect) -> (f32, f32) {
+    let mid = (screen.x + screen.w / 2.0, screen.y + screen.h / 2.0)
+    let (px, py) = pointer ?? mid
+    let gap: f32 = 8.0
+    (
+        clamp_f32(px - QUICK_RING / 2.0, screen.x + gap, screen.x + screen.w - QUICK_RING - gap),
+        clamp_f32(py - QUICK_RING / 2.0, screen.y + gap, screen.y + screen.h - QUICK_RING - gap),
+    )
+}
+
+pub fn card_origin(screen: ui.Rect, left: bool) -> (f32, f32) {
+    let x = if left { screen.x + 20.0 } else { screen.x + screen.w - QUICK_CARD_W - 20.0 }
+    (x, screen.y + screen.h - QUICK_CARD_H - 20.0)
+}
+
+/// The whole capture inside a round disc with a light rim, as straight RGBA.
+pub fn disc_preview(src: view image.Image, size: u32) -> image.Image {
+    let out: Vec<u8> = Vec.filled<u8>(size.to_u64() * size.to_u64() * 4u64, 0u8)
+    let k = std.f32.min(size.to_f32() / src.w.to_f32(), size.to_f32() / src.h.to_f32())
+    let w = std.num.max(1u32, (src.w.to_f32() * k).to_u32())
+    let h = std.num.max(1u32, (src.h.to_f32() * k).to_u32())
+    let fitted = spattershot.core.resample_subrect(src, spattershot.core.PxRect.new(0u32, 0u32, src.w, src.h), w, h)
+    let ox = (size - w) / 2u32
+    let oy = (size - h) / 2u32
+    let r = size.to_f32() / 2.0
+    for y in 0..size {
+        for x in 0..size {
+            let dx = x.to_f32() + 0.5 - r
+            let dy = y.to_f32() + 0.5 - r
+            let edge = r - std.f32.sqrt(dx * dx + dy * dy)
+            if edge <= 0.0 { continue }
+            let px: [f32; 3] = [15.0, 18.0, 26.0]
+            if fitted is .Some(img) {
+                if x >= ox && y >= oy && x < ox + w && y < oy + h {
+                    let at = ((y - oy).to_u64() * w.to_u64() + (x - ox).to_u64()) * 4u64
+                    let a = img.pixels[at + 3u64].to_f32() / 255.0
+                    for c in 0..3u64 { px[c] = px[c] * (1.0 - a) + img.pixels[at + c].to_f32() * a }
+                }
+            }
+            let rim: f32 = if edge < 4.0 { 0.32 } else { 0.0 }
+            let to = (y.to_u64() * size.to_u64() + x.to_u64()) * 4u64
+            for c in 0..3u64 { out[to + c] = (px[c] * (1.0 - rim) + 255.0 * rim).to_u8() }
+            out[to + 3u64] = if edge < 1.0 { (edge * 255.0).to_u8() } else { 255u8 }
+        }
+    }
+    image.Image { w: size, h: size, pixels: move out }
+}
+
+fn quick_label(k: spattershot.core.QuickKey) -> (str, str) {
+    match k {
+        .Copy => ("Copy", "C")
+        .Save => ("Save", "S")
+        .Ocr => ("OCR", "O")
+        .Edit => ("Edit", "E")
+        .Pin => ("Pin", "P")
+        .Delete => ("Del", if std.os.target() is .MacOs { "⌫" } else { "Del" })
+        .Dismiss => ("Close", "Esc")
+    }
+}
+
+fn badge_colors(b: QuickBadge) -> (ui.Color, ui.Color) {
+    match b {
+        .Clean => (ui.Color.srgb(36u8, 51u8, 71u8, 0.95), ui.Color.srgb(199u8, 224u8, 250u8, 1.0))
+        .Scanning => (ui.Color.srgb(115u8, 77u8, 15u8, 0.95), ui.Color.srgb(255u8, 219u8, 115u8, 1.0))
+        .Redacted(_) => (ui.Color.srgb(20u8, 89u8, 51u8, 0.95), ui.Color.srgb(148u8, 245u8, 184u8, 1.0))
+    }
+}
+
+fn paint_ring(hover: Option<spattershot.core.QuickKey>, mut c: ui.canvas.Ctx) {
+    let mid = ui.canvas.Pt.new(QUICK_RING / 2.0, QUICK_RING / 2.0)
+    let keys = quick_ring()
+    let rad: f32 = 0.01745329
+    for i in 0..6u64 {
+        let on = hover == .Some(keys[i])
+        let dim: f32 = if hover is .Some(_) && !on { 0.72 } else { 1.0 }
+        let r0: f32 = if on { 56.0 } else { 60.0 }
+        let r1: f32 = if on { 148.0 } else { 132.0 }
+        let start = i.to_f32() * 60.0 - 120.0
+        let a0 = (start + 1.6) * rad
+        let a1 = (start + 58.4) * rad
+        let (fill, line) = match keys[i] {
+            .Copy => if on { (ui.Color.srgb(59u8, 130u8, 245u8, 0.98), ui.Color.srgb(148u8, 199u8, 255u8, 0.9)) }
+                else { (ui.Color.srgb(38u8, 89u8, 179u8, 0.92 * dim), ui.Color.srgb(148u8, 199u8, 255u8, 0.4 * dim)) }
+            .Delete => if on { (ui.Color.srgb(209u8, 51u8, 66u8, 0.98), ui.Color.srgb(255u8, 133u8, 143u8, 0.9)) }
+                else { (ui.Color.srgb(92u8, 28u8, 38u8, 0.92 * dim), ui.Color.srgb(255u8, 133u8, 143u8, 0.35 * dim)) }
+            _ => if on { (ui.Color.srgb(51u8, 64u8, 92u8, 0.98), ui.Color.srgb(166u8, 199u8, 255u8, 0.78)) }
+                else { (ui.Color.srgb(23u8, 28u8, 41u8, 0.92 * dim), ui.Color.srgb(255u8, 255u8, 255u8, 0.16 * dim)) }
+        }
+        c.arc(mid, (r0 + r1) / 2.0, a0, a1, ui.canvas.StrokeStyle { width: r1 - r0, ink: fill })
+        let st = ui.canvas.StrokeStyle { width: if on { 1.8 } else { 1.0 }, ink: line }
+        c.arc(mid, r0, a0, a1, st)
+        c.arc(mid, r1, a0, a1, st)
+        for a in [a0, a1] {
+            let (cx, cy) = (std.f32.cos(a), std.f32.sin(a))
+            c.line(ui.canvas.Pt.new(mid.x + cx * r0, mid.y + cy * r0), ui.canvas.Pt.new(mid.x + cx * r1, mid.y + cy * r1), st)
+        }
+    }
+}
+
+/// A box of `w` by `h` centred on a point of the panel.
+fn centred_at(x: f32, y: f32, w: f32, h: f32) -> ui.Box {
+    ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x - w / 2.0, top: y - h / 2.0, right: 0.0, bottom: 0.0 } }
+}
+
+fn draw_ring(s: QuickMenuState, mut v: ui.View<spattershot.core.QuickKey>) {
+    let mid = QUICK_RING / 2.0
+    let hover = s.hover
+    v.stack("menu", ui.Box.fill()) { mut v =>
+        v.canvas_static("ring", ui.Size { w: QUICK_RING, h: QUICK_RING }) { mut c => paint_ring(hover, mut c) }
+        let keys = quick_ring()
+        for i in 0..6u64 {
+            let on = hover == .Some(keys[i])
+            let a = (i.to_f32() * 60.0 - 90.0) * 0.01745329
+            let r: f32 = if on { 104.0 } else { 96.0 }
+            let dim: f32 = if on { 1.0 } else if hover is .Some(_) { 0.65 } else { 0.9 }
+            let name_st = v.style(ui.Style { font: ui.Font.aligned(if on { 12.5 } else { 11.5 }, ui.FACE_SEMIBOLD, .Center), color: .Some(ui.Color.srgb(245u8, 250u8, 255u8, dim)) })
+            let key_st = v.style(ui.Style { font: ui.Font.aligned(9.5, ui.FACE_MONO, .Center), color: .Some(ui.Color.srgb(199u8, 219u8, 250u8, dim * 0.75)) })
+            let (name, key) = quick_label(keys[i])
+            v.col_at("slot", i, centred_at(mid + std.f32.cos(a) * r, mid + std.f32.sin(a) * r, 60.0, 30.0)) { mut v =>
+                v.col("label", ui.Box { w: .Fixed(60.0), h: .Hug, align: .Center }) { mut v =>
+                    v.text("name", name, name_st)
+                    v.text("key", key, key_st)
+                }
+            }
+        }
+        v.col("disc", centred_at(mid, mid, 98.0, 98.0)) { mut v => v.image("preview", ui.Size { w: 98.0, h: 98.0 }, s.image) }
+        let (bg, ink) = badge_colors(s.badge)
+        let pill = v.style(ui.Style { radius: 9.5, bg: .Some(bg), border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.18)) })
+        let txt = v.style(ui.Style { font: ui.Font.aligned(9.5, ui.FACE_SEMIBOLD, .Center), color: .Some(ink) })
+        v.col("badge", centred_at(mid, mid + 44.0, 112.0, 19.0)) { mut v =>
+            v.row("pill", ui.Box { w: .Fixed(112.0), h: .Fixed(19.0), align: .Center, justify: .Center, style: pill }) { mut v =>
+                v.text("badge_text", s.badge.label(), txt)
+            }
+        }
+    }
+}
+
+fn draw_card(s: QuickMenuState, mut v: ui.View<spattershot.core.QuickKey>) {
+    let card = v.style(hud_card_style(ui.Insets.all(12.0)))
+    let (bg, ink) = badge_colors(s.badge)
+    let pill = v.style(ui.Style { radius: 11.0, bg: .Some(bg), pad: ui.Insets { left: 10.0, right: 10.0, top: 0.0, bottom: 0.0 } })
+    let badge = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+    let well = v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.srgb(13u8, 14u8, 19u8, 1.0)) })
+    v.col("card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
+            v.row("pill", ui.Box { w: .Fill, h: .Fill, align: .Center, style: pill }) { mut v => v.text("badge_text", s.badge.label(), badge) }
+            quick_button(mut v, "close", "×", "", 24.0, 22.0, ui.Color.srgb(51u8, 56u8, 71u8, 0.85), .Dismiss)
+        }
+        v.row("well", ui.Box { w: .Fill, h: .Fixed(156.0), align: .Center, justify: .Center, style: well }) { mut v =>
+            let k = std.f32.min(296.0 / s.image_w, 156.0 / s.image_h)
+            v.image("preview", ui.Size { w: s.image_w * k, h: s.image_h * k }, s.image)
+        }
+        v.on_click(.Edit)
+        v.row("actions", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 4.0 }) { mut v =>
+            let keys: [spattershot.core.QuickKey; 6] = [.Copy, .Save, .Edit, .Pin, .Ocr, .Delete]
+            for k in keys {
+                let (name, key) = quick_label(k)
+                let color = match k {
+                    .Copy => ui.Color.srgb(56u8, 122u8, 245u8, 0.95)
+                    .Delete => ui.Color.srgb(140u8, 41u8, 46u8, 0.85)
+                    _ => ui.Color.srgb(48u8, 54u8, 69u8, 0.95)
+                }
+                // "Del Del" would not fit; the name already says which key it is.
+                quick_button(mut v, name, name, if key == name { "" } else { key }, 46.0, 26.0, color, k)
+            }
+        }
+    }
+}
+
+fn quick_button(mut v: ui.View<spattershot.core.QuickKey>, id: str, name: str, key: str, w: f32, h: f32, bg: ui.Color, msg: spattershot.core.QuickKey) {
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(bg), border_w: 1.0, border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.55)) })
+    let name_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let key_st = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_MEDIUM), color: .Some(ui.Color.srgb(199u8, 219u8, 250u8, 0.75)) })
+    v.row(id, ui.Box { w: .Fixed(w), h: .Fixed(h), gap: 3.0, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("name", name, name_st)
+        if !key.is_empty() { v.text("key", key, key_st) }
+    }
+    v.on_click(msg)
+}
+
+pub fn draw_quick_menu(s: QuickMenuState, mut v: ui.View<spattershot.core.QuickKey>) {
+    if s.ring { draw_ring(s, mut v) } else { draw_card(s, mut v) }
+}
+
+pub fn on_quick_menu(mut s: QuickMenuState, move msg: spattershot.core.QuickKey, move cmds: ui.Cmds<spattershot.core.QuickKey>) -> ui.Cmds<spattershot.core.QuickKey> {
+    s.picked = .Some(msg)
+    move cmds
+}
+
+fn draw_nothing(_s: bool, mut _v: ui.View<spattershot.core.QuickKey>) {}
+fn on_nothing(mut _s: bool, move _m: spattershot.core.QuickKey, move cmds: ui.Cmds<spattershot.core.QuickKey>) -> ui.Cmds<spattershot.core.QuickKey> { move cmds }
+
+fn QuickMenu.open_panel(mut m: QuickMenu, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    let screen = hud_screen(sh)
+    let size = if m.ring { (QUICK_RING, QUICK_RING) } else { (QUICK_CARD_W, QUICK_CARD_H) }
+    let at = if m.ring {
+        let k = if std.os.target() is .Windows { screen.scale } else { 1.0 }
+        let pointer: Option<(f32, f32)> = match spattershot.macos.pointer_position() {
+            .Some((x, y)) => .Some((x / k, y / k))
+            .None => .None
+        }
+        ring_origin(pointer, screen.usable)
+    } else {
+        card_origin(screen.usable, std.os.target() is .MacOs)
+    }
+    let p = HudPanel<QuickMenuState, spattershot.core.QuickKey>.prepare(
+        "SpatterShot Quick Menu", size, at, screen, .OverlayHud { start_hidden: true }, QuickMenuState { ring: m.ring }
+    )
+    let _ = p.sh.set_screen_share_private(m.shield)
+    m.panel = .Some(move p)
+    if !(std.os.target() is .Windows) {
+        let mid = (at.0 + size.0 / 2.0 - 2.0, at.1 + size.1 / 2.0 - 2.0)
+        m.catcher = .Some(HudPanel<bool, spattershot.core.QuickKey>.prepare(
+            "SpatterShot Quick Menu Keys", (4.0, 4.0), mid, screen,
+            .FloatingPanel { start_hidden: true, focus: .NonActivating, ignores_mouse: true }, false
+        ))
+    }
+}
+
+/// Takes the keys of the menu, and only those, away from the active app while `on`.
+fn QuickMenu.listen(mut m: QuickMenu, mut p: HudPanel<QuickMenuState, spattershot.core.QuickKey>, on: bool) needs { ui.WindowHost } {
+    if on == m.listening { return }
+    m.listening = on
+    if std.os.target() is .Windows {
+        let keys = quick_hotkeys()
+        for i in 0..9u64 {
+            let id = (i + 1u64).to_u32()
+            if on { let _ = p.sh.register_hotkey(id, keys[i].0, ui.Mods {}) } else { let _ = p.sh.unregister_hotkey(id) }
+        }
+    }
+    let held = std.mem.replace(mut m.catcher, Option<HudPanel<bool, spattershot.core.QuickKey>>.None)
+    match move held {
+        .Some(c) => { let w = move c; w.set_visible(on); m.catcher = .Some(move w) }
+        .None => {}
+    }
+}
+
+/// Draws the menu and returns the action the user picked. With `timeout_s` the menu closes by
+/// itself once the pointer has been away from it for that long.
+pub fn QuickMenu.tick(mut m: QuickMenu, sh: ui.Window, timeout_s: u32, scanning: bool) -> Option<spattershot.core.QuickKey> needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    if !m.active { return .None }
+    if m.panel is .None { m.open_panel(sh) }
+    let held = std.mem.replace(mut m.panel, Option<HudPanel<QuickMenuState, spattershot.core.QuickKey>>.None)
+    let .Some(held_panel) = move held else { return .None }
+    let p = move held_panel
+
+    let fresh = std.mem.replace(mut m.preview, Option<image.Image>.None)
+    match move fresh {
+        .Some(img) => {
+            let shown = if m.ring { disc_preview(img, QUICK_DISC_PX) } else { move img }
+            p.state.image = p.sh.replace_image(p.state.image, shown.pixels.view_of(), shown.w.to_u64(), shown.h.to_u64())
+            p.state.image_w = shown.w.to_f32()
+            p.state.image_h = shown.h.to_f32()
+            p.state.badge = m.badge
+            p.dirty = true
+            p.sh.set_visible(true)
+        }
+        .None => {}
+    }
+
+    p.pump(draw_quick_menu, on_quick_menu)
+    let (w, h) = if m.ring { (QUICK_RING, QUICK_RING) } else { (QUICK_CARD_W, QUICK_CARD_H) }
+    let inside = p.has_pointer(w, h)
+    let picked = std.mem.replace(mut p.state.picked, Option<spattershot.core.QuickKey>.None)
+    if m.ring {
+        let hover: Option<spattershot.core.QuickKey> = if inside { ring_action(p.ptr_x, p.ptr_y) } else { .None }
+        if hover != p.state.hover {
+            p.state.hover = hover
+            p.dirty = true
+        }
+        if p.down_at is .Some((x, y)) { picked = .Some(ring_action(x, y) ?? .Dismiss) }
+    }
+    // The ring opens under the pointer, so it listens at once. The card waits in its corner while
+    // the user keeps typing elsewhere, so it listens only under the pointer.
+    m.listen(mut p, inside || (m.ring && !p.ptr_seen))
+    if picked is .None { picked = first_quick_key(p.keys.view_of()) }
+    let c_held = std.mem.replace(mut m.catcher, Option<HudPanel<bool, spattershot.core.QuickKey>>.None)
+    match move c_held {
+        .Some(c) => {
+            let w2 = move c
+            if m.listening {
+                w2.pump(draw_nothing, on_nothing)
+                if picked is .None { picked = first_quick_key(w2.keys.view_of()) }
+            }
+            m.catcher = .Some(move w2)
+        }
+        .None => {}
+    }
+    m.panel = .Some(move p)
+
+    let now = std.perf.now_ns()
+    if inside || scanning || m.pending is .Some(_) || m.close_at_ns == 0u64 {
+        m.close_at_ns = now + timeout_s.to_u64() * 1_000_000_000u64
+    }
+    if picked is .None && timeout_s > 0u32 && now >= m.close_at_ns { return .Some(.Dismiss) }
+    picked
+}
+
+fn first_quick_key(keys: [ui.KeyIn]) -> Option<spattershot.core.QuickKey> {
+    for i in 0..keys.len() {
+        if quick_key_of(keys[i]) is .Some(k) { return .Some(k) }
+    }
+    .None
+}

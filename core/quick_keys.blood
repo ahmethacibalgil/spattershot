@@ -1,5 +1,4 @@
-/// Keyboard shortcuts of the quick menu that opens after a capture. The native panels only report
-/// which key was pressed; what it does is decided here for every platform and both menu styles.
+/// What the quick menu that opens after a capture can do. Buttons, slices, and keys all end up here.
 namespace spattershot.core
 
 @derive(Copy, Eq, Show)
@@ -13,16 +12,14 @@ pub enum QuickKey {
     Dismiss
 }
 
-/// `key` is a lowercase ASCII letter, 13 (Enter), 27 (Escape) or 127 (Delete and Backspace).
-pub fn QuickKey.from_code(key: u32) -> Option<QuickKey> {
-    match key {
-        99u32 => .Some(.Copy)     // c
-        115u32 => .Some(.Save)    // s
-        111u32 => .Some(.Ocr)     // o
-        101u32 | 13u32 => .Some(.Edit) // e, Enter
-        112u32 => .Some(.Pin)     // p
-        127u32 => .Some(.Delete)
-        27u32 => .Some(.Dismiss)
+/// `ch` is the character of a letter key.
+pub fn QuickKey.from_char(ch: u32) -> Option<QuickKey> {
+    match ch {
+        99u32 | 67u32 => .Some(.Copy)
+        115u32 | 83u32 => .Some(.Save)
+        111u32 | 79u32 => .Some(.Ocr)
+        101u32 | 69u32 => .Some(.Edit)
+        112u32 | 80u32 => .Some(.Pin)
         _ => .None
     }
 }

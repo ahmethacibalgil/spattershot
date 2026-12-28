@@ -98,7 +98,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let hko_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_OCR, persisted)
         let hkc_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_COPY, persisted)
         let hkpin_ok = apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PIN, persisted)
-        spattershot.macos.qa_set_style_radial(persisted.quick_access_style == .Radial)
 
         let slot = ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }
         let doc = spattershot.core.Document.empty()
@@ -237,19 +236,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             if !ui_state.toast_msg.is_empty() && now >= ui_state.toast_until_ns {
                 ui_state.toast_msg = ""
                 ui_state.last_hud_toast_msg = ""
-                dirty = true
-            }
-
-            // Auto-dismiss Quick Access card if configured and not hovered/scanning
-            if ui_state.quick_access.active
-                && !ui_state.quick_access.hovered
-                && ui_state.quick_access.pending_action == .None
-                && !ui_state.ocr_scanning
-                && ui_state.quick_access.auto_dismiss_at_ns > 0u64
-                && now >= ui_state.quick_access.auto_dismiss_at_ns
-            {
-                spattershot.macos.qa_close()
-                ui_state.quick_access = QuickAccessState {}
                 dirty = true
             }
 
@@ -497,81 +483,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if tray_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
-            // Poll native overlay events (Quick Access, Timer Cancel, Scroll HUD, Pinned Screenshots)
+            // Poll events of the pinned screenshots
             while running {
-                let (raw_kind, ov_id) = spattershot.macos.overlay_poll_event()
-                let ov_kind = resolve_overlay_kind(raw_kind)
+                let (ov_kind, ov_id) = spattershot.macos.overlay_poll_event()
                 if ov_kind == spattershot.macos.OV_NONE { break }
-                if ov_kind == spattershot.macos.OV_QA_COPY {
-                    if ui_state.ocr_scanning {
-                        ui_state.quick_access = QuickAccessState { pending_action: .Copy, ..ui_state.quick_access }
-                    } else {
-                        execute_qa_action(.Copy, mut doc, mut cache, mut ui_state, mut pins)
-                    }
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_SAVE {
-                    if ui_state.ocr_scanning {
-                        ui_state.quick_access = QuickAccessState { pending_action: .Save, ..ui_state.quick_access }
-                    } else {
-                        execute_qa_action(.Save, mut doc, mut cache, mut ui_state, mut pins)
-                    }
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_PIN {
-                    if ui_state.ocr_scanning {
-                        ui_state.quick_access = QuickAccessState { pending_action: .Pin, ..ui_state.quick_access }
-                    } else {
-                        execute_qa_action(.Pin, mut doc, mut cache, mut ui_state, mut pins)
-                    }
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_OCR {
-                    if ui_state.ocr_scanning {
-                        ui_state.quick_access = QuickAccessState { pending_action: .CopyOcr, ..ui_state.quick_access }
-                    } else {
-                        execute_qa_action(.CopyOcr, mut doc, mut cache, mut ui_state, mut pins)
-                    }
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_EDIT {
-                    spattershot.macos.qa_close()
-                    ui_state.quick_access = QuickAccessState {}
-                    show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_DELETE {
-                    cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
-                    spattershot.macos.qa_close()
-                    ui_state.quick_access = QuickAccessState {}
-                    let (restored, has_prev) = history.discard_current()
-                    doc = move restored
-                    cache.has_pixels = false
-                    ui_state.history_count = history.len()
-                    ui_state.history_idx = history.active_idx
-                    ui_state.selected = .None
-                    ui_state.sel_overlay = SelectedOverlay {}
-                    ui_state.sel_freehand_pts = []
-                    if has_prev {
-                        ui_state.has_image = true
-                        if ui_state.window_visible {
-                            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                        }
-                    } else {
-                        clear_deleted_cache_and_ui(mut cache, mut ui_state)
-                    }
-                    ui_state.status_msg = "Discarded capture"
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_DISMISS {
-                    cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
-                    spattershot.macos.qa_close()
-                    ui_state.quick_access = QuickAccessState {}
-                    dirty = true
-                } else if ov_kind == spattershot.macos.OV_QA_HOVER_ENTER {
-                    ui_state.quick_access = QuickAccessState { hovered: true, ..ui_state.quick_access }
-                } else if ov_kind == spattershot.macos.OV_QA_HOVER_EXIT {
-                    let dismiss_at = if ui_state.settings.quick_access_timeout_s > 0u32 {
-                        std.perf.now_ns() + ui_state.settings.quick_access_timeout_s.to_u64() * 1_000_000_000u64
-                    } else {
-                        0u64
-                    }
-                    ui_state.quick_access = QuickAccessState { hovered: false, auto_dismiss_at_ns: dismiss_at, ..ui_state.quick_access }
-                } else if ov_kind == spattershot.macos.OV_PIN_COPY {
+                if ov_kind == spattershot.macos.OV_PIN_COPY {
                     if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
                         if export_clean_png_native(pins[pi].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
                             let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
@@ -598,8 +514,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                     if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
                         if remove_pin_by_idx(mut pins, pi) is .Some(entry) {
                             ui_state.pin_count = spattershot.macos.pin_count()
-                            spattershot.macos.qa_close()
-                            ui_state.quick_access = QuickAccessState {}
+                            ui_state.quick_menu.close()
                             cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
                             let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
                             doc = history.push_new(ui_state.has_image, move prev, move entry.doc)
@@ -629,7 +544,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if overlay_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
-            if running { ui_state.hud_toast.tick(sh) }
+            if running {
+                if ui_state.quick_menu.tick(sh, ui_state.settings.quick_access_timeout_s, ui_state.ocr_scanning) is .Some(act) {
+                    handle_quick_key(act, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job, mut pins)
+                    dirty = true
+                }
+                ui_state.hud_toast.tick(sh)
+            }
 
             // Non-blocking Countdown Timer tick
             if running && timer.active {
@@ -709,28 +630,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                                 } else {
                                     "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
                                 }
-                                if ui_state.quick_access.active {
-                                    let (t_px, tw, th) = render_qa_thumbnail(doc)
-                                    let badge = if hc > 0u64 { "${hc} secret(s) redacted" } else { "Clean capture" }
-                                    let _ = spattershot.macos.qa_update(t_px.view_of(), tw, th, badge)
-                                    let pending = ui_state.quick_access.pending_action
-                                    if pending != .None {
-                                        ui_state.quick_access = QuickAccessState { pending_action: .None, ..ui_state.quick_access }
-                                        execute_qa_action(pending, mut doc, mut cache, mut ui_state, mut pins)
-                                    }
-                                }
+                                quick_scan_done(hc, mut doc, mut cache, mut ui_state, mut pins)
                             }
                             .None => {
                                 ui_state.status_msg = "Ready (${doc.base.w}x${doc.base.h})"
-                                if ui_state.quick_access.active {
-                                    let (t_px, tw, th) = render_qa_thumbnail(doc)
-                                    let _ = spattershot.macos.qa_update(t_px.view_of(), tw, th, "Clean capture")
-                                    let pending = ui_state.quick_access.pending_action
-                                    if pending != .None {
-                                        ui_state.quick_access = QuickAccessState { pending_action: .None, ..ui_state.quick_access }
-                                        execute_qa_action(pending, mut doc, mut cache, mut ui_state, mut pins)
-                                    }
-                                }
+                                quick_scan_done(0u64, mut doc, mut cache, mut ui_state, mut pins)
                             }
                         }
                         dirty = true
@@ -773,7 +677,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
 
         spattershot.macos.set_cursor_hidden(false)
-        spattershot.macos.qa_close()
+        ui_state.quick_menu.close()
         timer.close_panel()
         ui_state.hud_toast.close()
         scroll.close()

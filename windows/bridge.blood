@@ -19,17 +19,6 @@ pub const TRAY_TIMER_3S_FULLSCREEN: i32 = 11
 pub const TRAY_SCROLL_CAPTURE: i32 = 12
 
 pub const OV_NONE: u32 = 0u32
-pub const OV_QA_COPY: u32 = 10u32
-pub const OV_QA_SAVE: u32 = 11u32
-pub const OV_QA_EDIT: u32 = 12u32
-pub const OV_QA_PIN: u32 = 13u32
-pub const OV_QA_OCR: u32 = 14u32
-pub const OV_QA_DELETE: u32 = 15u32
-pub const OV_QA_DISMISS: u32 = 16u32
-pub const OV_QA_HOVER_ENTER: u32 = 17u32
-pub const OV_QA_HOVER_EXIT: u32 = 18u32
-/// Set on quick menu key presses; the low byte is the key (see `core/quick_keys.blood`).
-pub const OV_QA_KEY: u32 = 0x100u32
 
 
 
@@ -114,22 +103,6 @@ pub shareable extern service Sys {
     priv fn overlay_poll_next() -> u32 = "spatter_overlay_poll_next";
     priv fn overlay_last_id() -> u64 = "spatter_overlay_last_id";
     priv fn overlay_destroy() = "spatter_overlay_destroy";
-    priv fn qa_show(
-        rgba: [u8],
-        w: u64,
-        h: u64,
-        badge: [u8],
-        privacy_shield: u32,
-    ) -> u64 = "spatter_qa_show";
-    priv fn qa_update(
-        rgba: [u8],
-        w: u64,
-        h: u64,
-        badge: [u8],
-    ) -> u64 = "spatter_qa_update";
-    priv fn qa_close() = "spatter_qa_close";
-    priv fn qa_set_privacy(privacy_shield: u32) = "spatter_qa_set_privacy";
-    priv fn qa_set_style(style: u32) = "spatter_qa_set_style";
     priv fn select_screen_rect() -> u32 = "spatter_select_screen_rect";
     priv fn picker_smoke_test() -> u32 = "spatter_picker_smoke_test";
     priv fn selected_x() -> i32 = "spatter_selected_x";
@@ -142,6 +115,7 @@ pub shareable extern service Sys {
     priv fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> u32 = "spatter_scroll_send_wheel";
     priv fn scroll_session(active: u32) = "spatter_scroll_session";
     priv fn primary_screen_height() -> f32 = "spatter_primary_screen_height";
+    priv fn pointer_position(mut xy: [f32]) -> u32 = "spatter_pointer_position";
     priv fn pin_create(rgba: [u8], w: u64, h: u64, privacy_shield: u32) -> u64 = "spatter_pin_create";
     priv fn pin_close(pin_id: u64) = "spatter_pin_close";
     priv fn pin_close_all() = "spatter_pin_close_all";
@@ -389,32 +363,6 @@ pub fn overlay_destroy() needs { Sys } { Sys.overlay_destroy() }
 
 // ---- F1: Quick Access Overlay ----
 
-pub fn qa_show(rgba: [u8], w: u32, h: u32, badge: str, privacy_shield: bool) -> u64 needs { Sys } {
-    let badge_bytes = str_to_u8_vec(badge)
-    Sys.qa_show(
-        rgba,
-        w.to_u64(),
-        h.to_u64(),
-        badge_bytes.view_of(),
-        if privacy_shield { 1u32 } else { 0u32 },
-    )
-}
-
-pub fn qa_update(rgba: [u8], w: u32, h: u32, badge: str) -> u64 needs { Sys } {
-    let badge_bytes = str_to_u8_vec(badge)
-    Sys.qa_update(rgba, w.to_u64(), h.to_u64(), badge_bytes.view_of())
-}
-
-pub fn qa_close() needs { Sys } { Sys.qa_close() }
-
-pub fn qa_set_privacy(privacy_shield: bool) needs { Sys } {
-    Sys.qa_set_privacy(if privacy_shield { 1u32 } else { 0u32 })
-}
-
-pub fn qa_set_style_radial(radial: bool) needs { Sys } {
-    Sys.qa_set_style(if radial { 1u32 } else { 0u32 })
-}
-
 // ---- F2: Region Picker, Display Index, Sleep & Countdown Timer HUD ----
 
 pub fn select_screen_rect() -> Option<CapturedRect> needs { Sys } {
@@ -449,6 +397,13 @@ pub fn picker_smoke_test() -> bool needs { Sys } {
 
 /// Points on macOS, where window positions count from the bottom of the primary screen; 0 elsewhere.
 pub fn primary_screen_height() -> f32 needs { Sys } { Sys.primary_screen_height() }
+
+/// From the top left of the primary screen: points on macOS, pixels elsewhere. Wayland does not tell.
+pub fn pointer_position() -> Option<(f32, f32)> needs { Sys } {
+    let xy: [f32; 2] = [0.0, 0.0]
+    if Sys.pointer_position(mut xy) == 0u32 { return .None }
+    .Some((xy[0], xy[1]))
+}
 
 /// Linux keeps shielded pins hidden while a scrolling capture runs.
 pub fn scroll_session(active: bool) needs { Sys } { Sys.scroll_session(if active { 1u32 } else { 0u32 }) }

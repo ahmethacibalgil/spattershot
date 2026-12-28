@@ -1,6 +1,6 @@
 // Drives the Windows quick menu and the editor with real keyboard and mouse input.
-//   smoke_windows menu                    quick menu keys, buttons, and what the focused app sees
-//   smoke_windows app SpatterShot.exe     opens an image, then Ctrl+C and Ctrl+wheel
+//   smoke_windows menu SpatterShot.exe    both quick menus: keys, clicks, and what the focused app sees
+//   smoke_windows app SpatterShot.exe     editor shortcuts, zoom, timed and scrolling capture
 // Moves the pointer and types: run it on CI or on a desktop nobody is using.
 // Built and run by scripts/smoke_windows.ps1, which links it with windows/bridge_*.c.
 #include "windows_bridge_internal.h"
@@ -43,19 +43,15 @@ static void click(void) {
     SendInput(2, in, sizeof(INPUT));
 }
 
-// Pumps like the app does and returns the last key or button event.
-static uint32_t settle(void) {
-    uint32_t last = 0;
+// Lets the window of this test receive its keys; returns how many arrived.
+static int typed(void) {
+    g_typed = 0;
     for (int i = 0; i < 25; ++i) {
         MSG msg;
         while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-        uint32_t k;
-        while ((k = spatter_overlay_poll_next()) != 0) {
-            if (k != SPATTER_OV_QA_HOVER_ENTER && k != SPATTER_OV_QA_HOVER_EXIT) last = k;
-        }
         Sleep(10);
     }
-    return last;
+    return g_typed;
 }
 
 static void save_screen(const char *path) {
@@ -71,100 +67,6 @@ static void save_screen(const char *path) {
         }
     }
     free(px);
-}
-
-static int run_menu(void) {
-    WNDCLASSW wc;
-    ZeroMemory(&wc, sizeof(wc));
-    wc.lpfnWndProc = focus_proc;
-    wc.hInstance = GetModuleHandleW(NULL);
-    wc.lpszClassName = L"SpatterShotSmokeFocus";
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    RegisterClassW(&wc);
-    HWND other = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"Other app", WS_POPUP | WS_VISIBLE, 20, 20, 200, 120, NULL, NULL, wc.hInstance, NULL);
-    SetCursorPos(60, 60);
-    click();
-    SetForegroundWindow(other);
-    SetFocus(other);
-    settle();
-    g_typed = 0;
-    press('X');
-    settle();
-    check("the other app has the keyboard", g_typed == 1);
-
-    const int W = 400, H = 200;
-    uint8_t *px = malloc((size_t)W * H * 4u);
-    for (int i = 0; i < W * H; ++i) { px[i * 4] = 230; px[i * 4 + 1] = (uint8_t)i; px[i * 4 + 2] = 90; px[i * 4 + 3] = 255; }
-    spatter_overlay_init_fd();
-
-    static const WORD keys[] = { 'C', 'S', 'O', 'E', 'P', VK_DELETE, VK_BACK, VK_RETURN, VK_ESCAPE };
-    static const uint32_t codes[] = { 'c', 's', 'o', 'e', 'p', 127, 127, 13, 27 };
-    for (uint32_t style = 0; style < 2; ++style) {
-        const char *name = style ? "radial" : "card";
-        char label[96];
-        POINT start = { GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_CYSCREEN) / 2 };
-        SetCursorPos(start.x, start.y);
-        spatter_qa_set_style(style);
-        spatter_qa_show(px, (uint64_t)W * H * 4u, W, H, (const uint8_t *)"Clean capture", 13, 0);
-        settle();
-        RECT rc;
-        GetWindowRect(FindWindowW(L"SpatterShotQuickAccess", NULL), &rc);
-        int w = rc.right - rc.left, h = rc.bottom - rc.top;
-
-        SetCursorPos(5, 5);
-        settle();
-        g_typed = 0;
-        press('S');
-        uint32_t ev = settle();
-        snprintf(label, sizeof(label), "%s: typing elsewhere goes to the other app only", name);
-        check(label, ev == 0 && g_typed == 1);
-
-        SetCursorPos(rc.left + w / 2, rc.top + h / 3);
-        settle();
-        for (int i = 0; i < 9; ++i) {
-            g_typed = 0;
-            press(keys[i]);
-            ev = settle();
-            snprintf(label, sizeof(label), "%s: key %u is taken, event %u, leaked %d", name, codes[i], ev, g_typed);
-            check(label, ev == (SPATTER_OV_QA_KEY | codes[i]) && g_typed == 0);
-        }
-        g_typed = 0;
-        key(VK_CONTROL, false);
-        press('C');
-        key(VK_CONTROL, true);
-        ev = settle();
-        snprintf(label, sizeof(label), "%s: Ctrl+C still belongs to the other app", name);
-        check(label, ev == 0 && g_typed == 1);
-
-        if (style == 0) {
-            static const uint32_t want[6] = { SPATTER_OV_QA_COPY, SPATTER_OV_QA_SAVE, SPATTER_OV_QA_OCR, SPATTER_OV_QA_EDIT, SPATTER_OV_QA_PIN, SPATTER_OV_QA_DELETE };
-            for (int i = 0; i < 6; ++i) {
-                SetCursorPos(rc.left + w * 12 / 316 + (w * 292 / 316) * (2 * i + 1) / 12, rc.bottom - h * 25 / 224);
-                settle();
-                click();
-                ev = settle();
-                snprintf(label, sizeof(label), "card: button %d gives %u", i, ev);
-                check(label, ev == want[i]);
-            }
-        }
-        save_screen(style ? "smoke-radial.ppm" : "smoke-card.ppm");
-        spatter_qa_close();
-        SetCursorPos(5, 5);
-        g_typed = 0;
-        press('S');
-        ev = settle();
-        snprintf(label, sizeof(label), "%s: closing it releases the keys", name);
-        check(label, ev == 0 && g_typed == 1);
-    }
-
-    SetCursorPos(500, 400);
-    spatter_qa_show(px, (uint64_t)W * H * 4u, W, H, (const uint8_t *)"Clean capture", 13, 0);
-    settle();
-    press('C');
-    check("radial: keys work as soon as it opens", settle() == (SPATTER_OV_QA_KEY | 'c'));
-    spatter_qa_close();
-    free(px);
-    return g_fails;
 }
 
 static BOOL CALLBACK find_app(HWND h, LPARAM lp) {
@@ -233,7 +135,10 @@ static HWND start_countdown(void) {
     return wait_window(NULL, L"SpatterShot Countdown", 5000, false);
 }
 
-static int run_app(const char *exe) {
+typedef struct { DWORD pid; DWORD pad; HWND hwnd; } App;
+
+// Starts the app with a white image that has a magenta square, and waits for the editor.
+static HANDLE start_app(const char *exe, App *app, int *marker) {
     const uint32_t W = 1600, H = 1000;
     uint8_t *px = malloc((size_t)W * H * 4u);
     for (uint32_t i = 0; i < W * H; ++i) {
@@ -243,28 +148,160 @@ static int run_app(const char *exe) {
     }
     uint8_t *png = NULL;
     uint64_t len = spatter_win_encode_rgba_to_png_local(px, W, H, &png);
+    free(px);
     char img[MAX_PATH], cmd[2 * MAX_PATH + 8];
     GetFullPathNameA("smoke-input.png", sizeof(img), img, NULL);
     FILE *f = fopen(img, "wb");
-    if (!f || !len) { check("write test image", false); return g_fails; }
+    if (!f || !len) { check("write test image", false); return NULL; }
     fwrite(png, 1, (size_t)len, f);
     fclose(f);
 
-    if (OpenClipboard(NULL)) { EmptyClipboard(); CloseClipboard(); }
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
     snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\"", exe, img);
-    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { check("start the app", false); return g_fails; }
-
-    struct { DWORD pid; DWORD pad; HWND hwnd; } found = { pi.dwProcessId, 0, NULL };
-    int before = 0;
-    for (int i = 0; i < 60 && before == 0; ++i) {
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) { check("start the app", false); return NULL; }
+    ZeroMemory(app, sizeof(*app));
+    app->pid = pi.dwProcessId;
+    *marker = 0;
+    for (int i = 0; i < 60 && *marker == 0; ++i) {
         Sleep(500);
-        EnumWindows(find_app, (LPARAM)&found);
-        if (found.hwnd) before = marker_width();
+        EnumWindows(find_app, (LPARAM)app);
+        if (app->hwnd) *marker = marker_width();
     }
+    return pi.hProcess;
+}
+
+// Captures an area with the global shortcut and returns the quick menu.
+static HWND open_menu(void) {
+    SetCursorPos(200, 200);
+    key(VK_CONTROL, false);
+    key(VK_SHIFT, false);
+    press('4');
+    key(VK_SHIFT, true);
+    key(VK_CONTROL, true);
+    if (!wait_window(L"SpatterShotRegionPicker", NULL, 5000, false)) return NULL;
+    drag_area();
+    HWND menu = wait_window(NULL, L"SpatterShot Quick Menu", 8000, false);
+    Sleep(900);
+    return menu;
+}
+
+static bool menu_gone(void) { return wait_window(NULL, L"SpatterShot Quick Menu", 3000, true) == NULL; }
+
+// The app keeps its settings under APPDATA; the test gives it a folder of its own.
+static void use_style(const char *style) {
+    char dir[MAX_PATH], path[MAX_PATH + 40];
+    GetFullPathNameA("appdata", sizeof(dir), dir, NULL);
+    CreateDirectoryA(dir, NULL);
+    snprintf(path, sizeof(path), "%s\\SpatterShot", dir);
+    CreateDirectoryA(path, NULL);
+    snprintf(path, sizeof(path), "%s\\SpatterShot\\settings.json", dir);
+    FILE *f = fopen(path, "wb");
+    if (f) { fprintf(f, "{\"quick_access_style\":\"%s\"}", style); fclose(f); }
+    SetEnvironmentVariableA("APPDATA", dir);
+}
+
+static void test_menu(const char *exe, bool ring, HWND other) {
+    const char *name = ring ? "ring" : "card";
+    char label[96];
+#define CHECK(text, ok) do { snprintf(label, sizeof(label), "%s: %s", name, text); check(label, ok); } while (0)
+    use_style(ring ? "Radial" : "CornerCard");
+    App app;
+    int marker = 0;
+    HANDLE proc = start_app(exe, &app, &marker);
+    if (!app.hwnd) { CHECK("the app starts", false); return; }
+
+    SetForegroundWindow(other);
+    SetCursorPos(60, 60);
+    click();
+    typed();
+    press('X');
+    CHECK("the other app has the keyboard", typed() == 1);
+
+    HWND menu = open_menu();
+    CHECK("opens after a capture", menu != NULL);
+    if (menu) {
+        RECT rc;
+        GetWindowRect(menu, &rc);
+        int w = rc.right - rc.left, h = rc.bottom - rc.top;
+        printf("%s at %ld,%ld size %dx%d\n", name, rc.left, rc.top, w, h);
+        CHECK("does not take the focus", GetForegroundWindow() != menu);
+        save_screen(ring ? "smoke-radial.ppm" : "smoke-card.ppm");
+        if (!ring) {
+            press('S');
+            CHECK("a key goes to the other app while the pointer is away", typed() == 1);
+        }
+        SetCursorPos(rc.left + w / 2, rc.top + h / 3);
+        Sleep(300);
+        key(VK_CONTROL, false);
+        press('C');
+        key(VK_CONTROL, true);
+        CHECK("Ctrl+C still belongs to the other app", typed() == 1 && IsWindowVisible(menu));
+        SetCursorPos(5, 5);
+        Sleep(300);
+        press('S');
+        CHECK("moving away gives the keys back", typed() == 1 && IsWindowVisible(menu));
+        SetCursorPos(rc.left + w / 2, rc.top + h / 3);
+        Sleep(300);
+        press('C');
+        CHECK("C is taken from the other app", typed() == 0);
+        CHECK("C closes it", menu_gone());
+        press('C');
+        CHECK("closing it releases the keys", typed() == 1);
+
+        menu = open_menu();
+        if (menu) {
+            if (ring) {
+                press(VK_DELETE);
+                CHECK("a key works as soon as it opens", typed() == 0 && menu_gone());
+            } else {
+                GetWindowRect(menu, &rc);
+                SetCursorPos(rc.left + w * 285 / 320, rc.top + h * 219 / 244);
+                Sleep(200);
+                click();
+                CHECK("a click on Del closes it", menu_gone());
+            }
+        }
+        menu = open_menu();
+        if (menu) {
+            GetWindowRect(menu, &rc);
+            CHECK("the editor stays hidden", !IsWindowVisible(app.hwnd));
+            if (ring) SetCursorPos(rc.left + w / 2, rc.top + h * 248 / 304);
+            else SetCursorPos(rc.left + w * 135 / 320, rc.top + h * 219 / 244);
+            Sleep(200);
+            click();
+            CHECK("a click on Edit closes it", menu_gone());
+            Sleep(800);
+            CHECK("a click on Edit opens the editor", IsWindowVisible(app.hwnd) != 0);
+        }
+    }
+    TerminateProcess(proc, 0);
+    WaitForSingleObject(proc, 5000);
+#undef CHECK
+}
+
+static int run_menu(const char *exe) {
+    WNDCLASSW wc;
+    ZeroMemory(&wc, sizeof(wc));
+    wc.lpfnWndProc = focus_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"SpatterShotSmokeFocus";
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    RegisterClassW(&wc);
+    HWND other = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"Other app", WS_POPUP | WS_VISIBLE, 20, 20, 160, 120, NULL, NULL, wc.hInstance, NULL);
+    test_menu(exe, true, other);
+    test_menu(exe, false, other);
+    return g_fails;
+}
+
+static int run_app(const char *exe) {
+    if (OpenClipboard(NULL)) { EmptyClipboard(); CloseClipboard(); }
+    App found;
+    int before = 0;
+    HANDLE proc = start_app(exe, &found, &before);
+    if (!proc) return g_fails;
     check("the editor shows the image", before > 10);
     if (found.hwnd) {
         RECT rc;
@@ -328,13 +365,13 @@ static int run_app(const char *exe) {
             cd = start_countdown();
             DWORD t0 = GetTickCount();
             check("a second countdown opens", cd != NULL);
-            HWND qa = wait_window(L"SpatterShotQuickAccess", NULL, 8000, false);
+            HWND qa = wait_window(NULL, L"SpatterShot Quick Menu", 8000, false);
             printf("captured after %lu ms\n", GetTickCount() - t0);
             check("the capture follows the countdown", qa != NULL && GetTickCount() - t0 > 2000);
             check("the countdown is gone after the capture", wait_window(NULL, L"SpatterShot Countdown", 0, true) == NULL);
             Sleep(500);
             press(VK_ESCAPE);
-            check("Esc closes that quick menu", wait_window(L"SpatterShotQuickAccess", NULL, 3000, true) == NULL);
+            check("Esc closes that quick menu", wait_window(NULL, L"SpatterShot Quick Menu", 3000, true) == NULL);
         }
 
         // A save shows a message that goes away by itself.
@@ -399,21 +436,22 @@ static int run_app(const char *exe) {
         if (picker) {
             drag_area();
             HWND menu = NULL;
-            for (int i = 0; i < 80 && !menu; ++i) { Sleep(100); menu = FindWindowW(L"SpatterShotQuickAccess", NULL); }
+            for (int i = 0; i < 80 && !menu; ++i) { Sleep(100); menu = FindWindowW(NULL, L"SpatterShot Quick Menu"); }
             check("the quick menu opens after the capture", menu != NULL);
             Sleep(700);
             save_screen("smoke-capture.ppm");
             press(VK_ESCAPE);
-            for (int i = 0; i < 30 && menu; ++i) { Sleep(100); menu = FindWindowW(L"SpatterShotQuickAccess", NULL); }
+            for (int i = 0; i < 30 && menu; ++i) { Sleep(100); menu = FindWindowW(NULL, L"SpatterShot Quick Menu"); }
             check("Esc closes the quick menu", menu == NULL);
         }
     }
-    TerminateProcess(pi.hProcess, 0);
+    TerminateProcess(proc, 0);
     return g_fails;
 }
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc >= 3 && strcmp(argv[1], "app") == 0) return run_app(argv[2]);
-    return run_menu();
+    if (argc >= 3 && strcmp(argv[1], "menu") == 0) return run_menu(argv[2]);
+    return 2;
 }

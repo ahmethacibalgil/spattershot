@@ -59,7 +59,6 @@ pub fn open_captured_document(
         } else {
             ui_state.sync_from_doc(doc, w, h)
         }
-        let (t_px, tw, th) = render_qa_thumbnail(doc)
         if ui_state.settings.auto_redact_on_capture {
             let jid = spattershot.macos.ocr_start_async(
                 doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), ui_state.settings.ocr_accurate,
@@ -67,27 +66,17 @@ pub fn open_captured_document(
             active_ocr_job = jid
             ui_state.ocr_scanning = jid > 0u64
         }
-        let badge = if ui_state.ocr_scanning { "Scanning secrets..." } else { "Clean capture" }
-        let _ = spattershot.macos.qa_show(t_px.view_of(), tw, th, badge, ui_state.privacy_shield)
-        let dismiss_at = if ui_state.settings.quick_access_timeout_s > 0u32 {
-            std.perf.now_ns() + ui_state.settings.quick_access_timeout_s.to_u64() * 1_000_000_000u64
-        } else {
-            0u64
-        }
-        ui_state.quick_access = QuickAccessState {
-            active: true,
-            hovered: false,
-            pending_action: .None,
-            auto_dismiss_at_ns: dismiss_at,
-        }
+        ui_state.quick_menu.show(
+            render_qa_thumbnail(doc), if ui_state.ocr_scanning { .Scanning } else { .Clean },
+            ui_state.settings.quick_access_style == .Radial, ui_state.privacy_shield,
+        )
         ui_state.status_msg = if ui_state.ocr_scanning {
             "Quick Access (${w}x${h}) - scanning secrets locally..."
         } else {
             "Quick Access (${w}x${h})"
         }
     } else {
-        spattershot.macos.qa_close()
-        ui_state.quick_access = QuickAccessState {}
+        ui_state.quick_menu.close()
         refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
         if ui_state.settings.auto_redact_on_capture {
             let jid = spattershot.macos.ocr_start_async(
@@ -426,7 +415,6 @@ pub fn prepare_for_capture(
     ui_state.edit_drag = EditDrag {}
     ui_state.freehand_pts = []
     ui_state.sel_freehand_pts = []
-    spattershot.macos.qa_close()
-    ui_state.quick_access = QuickAccessState {}
+    ui_state.quick_menu.close()
 }
 
