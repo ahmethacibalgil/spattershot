@@ -1,9 +1,11 @@
 #include "linux_bridge_internal.h"
 #include <dbus/dbus.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <gtk/gtk.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -333,9 +335,16 @@ void spatter_hud_toast_show(const uint8_t *utf8_ptr, uint64_t utf8_len, uint32_t
     free(msg);
 }
 
-// ---- System Tray (pipe ABI) ----
+// ---- System Tray (GTK3 StatusIcon menu + optional dlopen X11 global hotkeys) ----
 
 static int g_tray_pipe[2] = { -1, -1 };
+static pthread_mutex_t g_tray_mu = PTHREAD_MUTEX_INITIALIZER;
+static GtkStatusIcon *g_tray_icon = NULL;
+static GtkWidget *g_tray_menu = NULL;
+
+static volatile int g_hk_stop = 0;
+static int g_hk_running = 0;
+static pthread_t g_hk_thread;
 
 void spatter_lnx_tray_emit(uint8_t code) {
     if (g_tray_pipe[1] >= 0) {
@@ -343,14 +352,212 @@ void spatter_lnx_tray_emit(uint8_t code) {
     }
 }
 
-int32_t spatter_tray_init(void) {
-    if (g_tray_pipe[0] < 0) {
-        if (spatter_lnx_make_pipe(g_tray_pipe) != 0) return -1;
+static void on_tray_menu_item(GtkMenuItem *item, gpointer data) {
+    (void)item;
+    uint8_t code = (uint8_t)(uintptr_t)data;
+    spatter_lnx_tray_emit(code);
+}
+
+static void add_tray_item(GtkWidget *menu, const char *label, uint8_t code) {
+    GtkWidget *it = gtk_menu_item_new_with_label(label);
+    g_signal_connect(it, "activate", G_CALLBACK(on_tray_menu_item), (gpointer)(uintptr_t)code);
+    gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
+}
+
+static void on_tray_activate(GtkStatusIcon *icon, gpointer data) {
+    (void)icon; (void)data;
+    spatter_lnx_tray_emit(SPATTER_TRAY_SHOW_EDITOR);
+}
+
+static void on_tray_popup(GtkStatusIcon *icon, guint button, guint activate_time, gpointer data) {
+    (void)data;
+    if (!g_tray_menu) return;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    gtk_menu_popup(GTK_MENU(g_tray_menu), NULL, NULL,
+                   gtk_status_icon_position_menu, icon, button, activate_time);
+#pragma GCC diagnostic pop
+}
+
+// Minimal X11 ABI types for dlopen("libX11.so.6") global hotkey capture (zero hard link dep).
+typedef struct _XDisplay X11Display;
+typedef unsigned long X11Window;
+typedef unsigned long X11KeySym;
+typedef struct {
+    int type;
+    unsigned long serial;
+    int send_event;
+    X11Display *display;
+    X11Window window;
+    X11Window root;
+    X11Window subwindow;
+    unsigned long time;
+    int x, y;
+    int x_root, y_root;
+    unsigned int state;
+    unsigned int keycode;
+    int same_screen;
+} X11KeyEvent;
+typedef union {
+    int type;
+    X11KeyEvent xkey;
+    long pad[24];
+} X11Event;
+
+typedef int (*X11ErrHandler)(X11Display *, void *);
+static int x11_ignore_err(X11Display *d, void *e) { (void)d; (void)e; return 0; }
+
+typedef struct {
+    X11KeySym sym;
+    unsigned int mods;
+    uint8_t tray_code;
+} LnxHotkeyBind;
+
+static void *x11_hotkey_thread(void *arg) {
+    (void)arg;
+    void *lib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+    if (!lib) return NULL;
+
+    X11Display *(*p_open)(const char *) = dlsym(lib, "XOpenDisplay");
+    int (*p_close)(X11Display *) = dlsym(lib, "XCloseDisplay");
+    X11Window (*p_root)(X11Display *) = dlsym(lib, "XDefaultRootWindow");
+    int (*p_keysym_to_code)(X11Display *, X11KeySym) = dlsym(lib, "XKeysymToKeycode");
+    int (*p_grab)(X11Display *, int, unsigned int, X11Window, int, int, int) = dlsym(lib, "XGrabKey");
+    int (*p_ungrab)(X11Display *, int, unsigned int, X11Window) = dlsym(lib, "XUngrabKey");
+    int (*p_pending)(X11Display *) = dlsym(lib, "XPending");
+    int (*p_next)(X11Display *, X11Event *) = dlsym(lib, "XNextEvent");
+    X11ErrHandler (*p_seterr)(X11ErrHandler) = dlsym(lib, "XSetErrorHandler");
+    int (*p_sync)(X11Display *, int) = dlsym(lib, "XSync");
+
+    if (!p_open || !p_close || !p_root || !p_keysym_to_code || !p_grab || !p_ungrab ||
+        !p_pending || !p_next || !p_seterr || !p_sync) {
+        dlclose(lib);
+        return NULL;
     }
-    return g_tray_pipe[0];
+
+    p_seterr(x11_ignore_err);
+    X11Display *dpy = p_open(NULL);
+    if (!dpy) {
+        dlclose(lib);
+        return NULL;
+    }
+
+    const unsigned int shift_mask = (1u << 0);
+    const unsigned int lock_mask  = (1u << 1); // CapsLock
+    const unsigned int ctrl_mask  = (1u << 2);
+    const unsigned int mod2_mask  = (1u << 4); // NumLock
+    const int key_press_type = 2;
+
+    const LnxHotkeyBind binds[] = {
+        { 0x0034UL, ctrl_mask | shift_mask, SPATTER_TRAY_CAPTURE_AREA },       // Ctrl+Shift+4
+        { 0x0033UL, ctrl_mask | shift_mask, SPATTER_TRAY_CAPTURE_FULLSCREEN }, // Ctrl+Shift+3
+        { 0x0072UL, ctrl_mask | shift_mask, SPATTER_TRAY_CAPTURE_PREV_AREA },  // Ctrl+Shift+R
+        { 0x006cUL, ctrl_mask | shift_mask, SPATTER_TRAY_SCROLL_CAPTURE },     // Ctrl+Shift+L
+        { 0xff61UL, 0u,                     SPATTER_TRAY_CAPTURE_AREA },       // PrintScreen
+    };
+    const size_t nbinds = sizeof(binds) / sizeof(binds[0]);
+    const unsigned int ignore_masks[4] = { 0u, lock_mask, mod2_mask, lock_mask | mod2_mask };
+
+    X11Window root = p_root(dpy);
+    for (size_t i = 0; i < nbinds; ++i) {
+        int kc = p_keysym_to_code(dpy, binds[i].sym);
+        if (kc <= 0) continue;
+        for (int m = 0; m < 4; ++m) {
+            p_grab(dpy, kc, binds[i].mods | ignore_masks[m], root, 0, 1, 1);
+        }
+    }
+    p_sync(dpy, 0);
+
+    while (!g_hk_stop) {
+        while (!g_hk_stop && p_pending(dpy) > 0) {
+            X11Event ev;
+            p_next(dpy, &ev);
+            if (ev.type == key_press_type) {
+                unsigned int clean_mods = ev.xkey.state & ~(lock_mask | mod2_mask);
+                for (size_t i = 0; i < nbinds; ++i) {
+                    int kc = p_keysym_to_code(dpy, binds[i].sym);
+                    if (kc > 0 && (unsigned int)kc == ev.xkey.keycode && clean_mods == binds[i].mods) {
+                        spatter_lnx_tray_emit(binds[i].tray_code);
+                        break;
+                    }
+                }
+            }
+        }
+        struct timespec ts = { 0, 25000000L }; // 25ms
+        nanosleep(&ts, NULL);
+    }
+
+    for (size_t i = 0; i < nbinds; ++i) {
+        int kc = p_keysym_to_code(dpy, binds[i].sym);
+        if (kc <= 0) continue;
+        for (int m = 0; m < 4; ++m) {
+            p_ungrab(dpy, kc, binds[i].mods | ignore_masks[m], root);
+        }
+    }
+    p_close(dpy);
+    dlclose(lib);
+    return NULL;
+}
+
+static void init_gtk_tray_ui(void) {
+    if (g_tray_icon || !spatter_lnx_gtk_ensure()) return;
+    g_tray_menu = gtk_menu_new();
+    add_tray_item(g_tray_menu, "Capture Area", SPATTER_TRAY_CAPTURE_AREA);
+    add_tray_item(g_tray_menu, "Capture Window", SPATTER_TRAY_CAPTURE_WINDOW);
+    add_tray_item(g_tray_menu, "Capture Fullscreen", SPATTER_TRAY_CAPTURE_FULLSCREEN);
+    add_tray_item(g_tray_menu, "Capture Previous Area", SPATTER_TRAY_CAPTURE_PREV_AREA);
+    add_tray_item(g_tray_menu, "Scrolling Capture", SPATTER_TRAY_SCROLL_CAPTURE);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), gtk_separator_menu_item_new());
+    add_tray_item(g_tray_menu, "Timer 3s (Area)", SPATTER_TRAY_TIMER_3S_AREA);
+    add_tray_item(g_tray_menu, "Timer 5s (Area)", SPATTER_TRAY_TIMER_5S_AREA);
+    add_tray_item(g_tray_menu, "Timer 3s (Fullscreen)", SPATTER_TRAY_TIMER_3S_FULLSCREEN);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), gtk_separator_menu_item_new());
+    add_tray_item(g_tray_menu, "Open from Clipboard", SPATTER_TRAY_OPEN_CLIPBOARD);
+    add_tray_item(g_tray_menu, "Open Image File...", SPATTER_TRAY_OPEN_FILE);
+    add_tray_item(g_tray_menu, "Show Editor", SPATTER_TRAY_SHOW_EDITOR);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_tray_menu), gtk_separator_menu_item_new());
+    add_tray_item(g_tray_menu, "Quit", SPATTER_TRAY_QUIT);
+    gtk_widget_show_all(g_tray_menu);
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    if (access("/usr/share/icons/hicolor/512x512/apps/spattershot.png", R_OK) == 0) {
+        g_tray_icon = gtk_status_icon_new_from_file("/usr/share/icons/hicolor/512x512/apps/spattershot.png");
+    } else {
+        g_tray_icon = gtk_status_icon_new_from_icon_name("camera-photo");
+    }
+    if (g_tray_icon) {
+        gtk_status_icon_set_tooltip_text(g_tray_icon, "SpatterShot (0-Network)");
+        gtk_status_icon_set_visible(g_tray_icon, TRUE);
+        g_signal_connect(g_tray_icon, "activate", G_CALLBACK(on_tray_activate), NULL);
+        g_signal_connect(g_tray_icon, "popup-menu", G_CALLBACK(on_tray_popup), NULL);
+    }
+#pragma GCC diagnostic pop
+    spatter_lnx_gtk_pump();
+}
+
+int32_t spatter_tray_init(void) {
+    pthread_mutex_lock(&g_tray_mu);
+    if (g_tray_pipe[0] < 0) {
+        if (spatter_lnx_make_pipe(g_tray_pipe) != 0) {
+            pthread_mutex_unlock(&g_tray_mu);
+            return -1;
+        }
+    }
+    int rfd = g_tray_pipe[0];
+    init_gtk_tray_ui();
+    if (!g_hk_running && spatter_lnx_has_x11()) {
+        g_hk_stop = 0;
+        if (pthread_create(&g_hk_thread, NULL, x11_hotkey_thread, NULL) == 0) {
+            g_hk_running = 1;
+        }
+    }
+    pthread_mutex_unlock(&g_tray_mu);
+    return rfd;
 }
 
 int32_t spatter_tray_poll_fd(void) {
+    spatter_lnx_gtk_pump();
     if (g_tray_pipe[0] < 0) return 0;
     uint8_t code = 0;
     ssize_t r = read(g_tray_pipe[0], &code, 1);
@@ -358,8 +565,25 @@ int32_t spatter_tray_poll_fd(void) {
 }
 
 void spatter_tray_destroy(void) {
+    pthread_mutex_lock(&g_tray_mu);
+    if (g_hk_running) {
+        g_hk_stop = 1;
+        pthread_mutex_unlock(&g_tray_mu);
+        pthread_join(g_hk_thread, NULL);
+        pthread_mutex_lock(&g_tray_mu);
+        g_hk_running = 0;
+    }
+    if (g_tray_icon) {
+        g_object_unref(g_tray_icon);
+        g_tray_icon = NULL;
+    }
+    if (g_tray_menu) {
+        gtk_widget_destroy(g_tray_menu);
+        g_tray_menu = NULL;
+    }
     if (g_tray_pipe[0] >= 0) { close(g_tray_pipe[0]); g_tray_pipe[0] = -1; }
     if (g_tray_pipe[1] >= 0) { close(g_tray_pipe[1]); g_tray_pipe[1] = -1; }
+    pthread_mutex_unlock(&g_tray_mu);
 }
 
 // ---- Clipboard (wl-copy/wl-paste on Wayland, xclip on X11, GTK3 fallback) ----
