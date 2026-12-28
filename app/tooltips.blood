@@ -95,7 +95,7 @@ pub fn UiState.tip_tick(mut s: UiState, scene: ui.Scene<Msg>, now_ns: u64) -> bo
         return was
     }
     if t.visible || id.is_none() || now_ns < t.since_ns + TIP_DELAY_NS { return false }
-    if s.settings_open || s.capture_menu_open || s.frame_menu_open || s.color_palette_open { return false }
+    if s.menu_open() { return false }
     if tip_text(id, s).is_empty() { return false }
     let .Some(r) = scene.rect_of(id) else { return false }
     t.rect = r
@@ -110,7 +110,7 @@ pub fn UiState.tip_dismiss(mut s: UiState, now_ns: u64) {
 }
 
 pub fn draw_tip(s: UiState, mut v: ui.View<Msg>) {
-    if !s.tip.visible || s.settings_open || s.capture_menu_open || s.frame_menu_open || s.color_palette_open { return }
+    if !s.tip.visible || s.menu_open() { return }
     let text = tip_text(s.tip.hovered, s)
     if text.is_empty() { return }
     let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })

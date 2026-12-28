@@ -16,6 +16,9 @@ pub struct AppState {
     pub timer: TimerState
     pub scroll: ScrollSession
     pub pins: Vec<PinEntry>
+    /// Version of the open capture that `tick_archive` last saw, and since when.
+    pub archive_seen: u64
+    pub archive_since_ns: u64
 }
 
 /// Renders the document again and shows it in the editor.

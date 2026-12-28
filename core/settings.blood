@@ -399,6 +399,7 @@ pub struct AppSettings {
     pub ocr_mask_secrets: bool = true
     pub beautify_aspect: BeautifyAspect = .Auto
     pub last_capture_rect: Option<ScreenRect> = .None
+    pub keep_history: bool = false
 }
 
 @derive(std.Json, Eq)
@@ -458,6 +459,7 @@ priv struct AppSettingsWire {
     @std.Json(default: true) ocr_mask_secrets: Option<bool>
     @std.Json(default: true) beautify_aspect: Option<BeautifyAspect>
     @std.Json(default: true) last_capture_rect: Option<ScreenRect>
+    @std.Json(default: true) keep_history: Option<bool>
 }
 
 priv fn clamp_u32(v: u32, lo: u32, hi: u32) -> u32 {
@@ -511,6 +513,7 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         ocr_mask_secrets: s.ocr_mask_secrets,
         beautify_aspect: s.beautify_aspect,
         last_capture_rect: s.last_capture_rect,
+        keep_history: s.keep_history,
     }
 }
 
@@ -581,6 +584,7 @@ pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings {
         quick_access_timeout_s: wire.quick_access_timeout_s ?? def.quick_access_timeout_s,
         ocr_mask_secrets: wire.ocr_mask_secrets ?? def.ocr_mask_secrets,
         beautify_aspect: wire.beautify_aspect ?? def.beautify_aspect,
+        keep_history: wire.keep_history ?? def.keep_history,
         last_capture_rect: match wire.last_capture_rect {
             .Some(r) => .Some(r)
             .None => def.last_capture_rect

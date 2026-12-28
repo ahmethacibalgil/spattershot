@@ -1,0 +1,327 @@
+/// Recent captures on disk, off by default. Only finished images are stored, with every redaction
+/// burned in; a capture whose secrets are still being searched for stays in memory.
+namespace spattershot.app
+
+pub const ARCHIVE_MAX: u64 = 50u64
+pub const RECENT_PER_PAGE: u64 = 12u64
+priv const THUMB_W: u32 = 300u32
+priv const THUMB_H: u32 = 188u32
+priv const THUMB_END: str = ".thumb.png"
+/// Time without changes before a capture is written.
+priv const ARCHIVE_REST_NS: u64 = 1_000_000_000u64
+
+/// One stored capture in the list, with its small picture.
+pub struct RecentItem {
+    pub id: str
+    pub image: ui.ImageId = ui.ImageId.none()
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+pub struct RecentList {
+    pub open: bool = false
+    pub total: u64 = 0u64
+    pub page: u64 = 0u64
+    pub items: Vec<RecentItem> = []
+    /// "Delete All" was pressed once and waits for the second press.
+    pub confirm: bool = false
+}
+
+pub fn RecentList.pages(r: RecentList) -> u64 { if r.total == 0u64 { 1u64 } else { (r.total + RECENT_PER_PAGE - 1u64) / RECENT_PER_PAGE } }
+
+/// `2026-12-28_14-05-33` or `2026-12-28_14-05-33-2` as `2026-12-28 14:05`.
+pub fn recent_label(id: str) -> str {
+    if id.len() < 16u64 { return id.clone() }
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    for i in 0u64..16u64 {
+        let b = id.byte(i)
+        out.push_byte(if i == 10u64 { 32u8 } else if i == 13u64 { 58u8 } else { b })
+    }
+    try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => id.clone() }
+}
+
+/// The folder, created when it is missing. Only the user can open it.
+priv fn archive_dir() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let (root, own) = match std.os.target() {
+        .Windows => {
+            let .Some(local) = std.sys.Env.var("LOCALAPPDATA") else { return .None }
+            (local.clone(), "${local}/SpatterShot")
+        }
+        .MacOs => {
+            let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+            ("${home}/Library/Application Support", "${home}/Library/Application Support/SpatterShot")
+        }
+        _ => {
+            let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+            let _ = try std.sys.Fs.create_dir_mode("${home}/.local", 448u32)
+            ("${home}/.local/share", "${home}/.local/share/spattershot")
+        }
+    }
+    let dir = "${own}/history"
+    let _ = try std.sys.Fs.create_dir_mode(root, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(own, 448u32)
+    let _ = try std.sys.Fs.create_dir_mode(dir, 448u32)
+    .Some(dir)
+}
+
+/// The names of our own files: digits, `-` and `_`. Nothing else in the folder is touched.
+pub fn is_archive_id(id: str) -> bool {
+    if id.len() < 19u64 || id.len() > 24u64 { return false }
+    for i in 0u64..id.len() {
+        let b = id.byte(i)
+        if !((b >= 48u8 && b <= 57u8) || b == 45u8 || b == 95u8) { return false }
+    }
+    true
+}
+
+/// The stored captures, newest first.
+priv fn archive_ids(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let ids: Vec<str> = []
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return ids }
+    for i in 0u64..entries.len() {
+        let name = entries[i].name
+        if !name.ends_with(".png") || name.ends_with(THUMB_END) { continue }
+        let id = name[0u64..name.len() - 4u64].clone()
+        if is_archive_id(id) { ids.push(move id) }
+    }
+    ids.sort_by(|a: str, b: str| -> Ordering { b.cmp(a) })
+    ids
+}
+
+priv fn drop_archived(dir: str, id: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove("${dir}/${id}.png")
+    let _ = try std.sys.Fs.remove("${dir}/${id}${THUMB_END}")
+}
+
+priv fn write_png(path: str, img: view image.Image) -> bool needs { std.sys.Fs } {
+    let .Ok(png) = try image.png_encode(img) else { return false }
+    let tmp = "${path}.tmp"
+    let ok = (try std.sys.Fs.write(tmp, png)) is .Ok(_) && (try std.sys.Fs.rename(tmp, path)) is .Ok(_)
+    if !ok { let _ = try std.sys.Fs.remove(tmp) }
+    ok
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.exists(path) { .Ok(yes) => yes, .Err(_) => false }
+}
+
+/// Stores a finished image under `id`, or under a new name when `id` is empty. Returns the name.
+fn store_capture(img: view image.Image, id: str) -> Option<str> needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    let .Some(dir) = archive_dir() else { return .None }
+    let name = id.clone()
+    if name.is_empty() {
+        let stamp = spattershot.native.format_local_timestamp()
+        name = stamp.clone()
+        let n: u32 = 2u32
+        while is_there("${dir}/${name}.png") && n < 1000u32 {
+            name = "${stamp}-${n}"
+            n += 1u32
+        }
+    }
+    if !is_archive_id(name) || !write_png("${dir}/${name}.png", img) { return .None }
+    let scale = std.f32.min(1.0, std.f32.min(THUMB_W.to_f32() / img.w.to_f32(), THUMB_H.to_f32() / img.h.to_f32()))
+    let tw = std.num.max(1u32, (img.w.to_f32() * scale + 0.5).to_u32())
+    let th = std.num.max(1u32, (img.h.to_f32() * scale + 0.5).to_u32())
+    if spattershot.core.resample_subrect(img, spattershot.core.PxRect.new(0u32, 0u32, img.w, img.h), tw, th) is .Some(small) {
+        let _ = write_png("${dir}/${name}${THUMB_END}", small)
+    }
+    let ids = archive_ids(dir)
+    for i in ARCHIVE_MAX..ids.len() { drop_archived(dir, ids[i]) }
+    .Some(name)
+}
+
+priv fn store_doc(mut doc: spattershot.core.Document, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    match store_capture(render_doc_native(doc, .None), doc.stored_as) {
+        .Some(id) => { doc.stored_as = id }
+        .None => { ui_state.show_toast("Could not store the capture in Recent Captures", std.perf.now_ns()) }
+    }
+    // Also after a failure: the next change tries again, not the next round of the loop.
+    doc.mark_stored()
+}
+
+/// Writes captures that changed and then rested for a moment, at most one per call.
+pub fn tick_archive(now: u64, mut app: AppState) needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if !app.ui_state.settings.keep_history { return }
+    for i in 0u64..app.history.docs.len() {
+        if i != app.history.active_idx && app.history.docs[i].wants_storing() {
+            store_doc(mut app.history.docs[i], mut app.ui_state)
+            return
+        }
+    }
+    if !app.ui_state.has_image || !app.doc.wants_storing() { return }
+    let version = app.doc.version()
+    if version != app.archive_seen {
+        app.archive_seen = version
+        app.archive_since_ns = now
+        return
+    }
+    let busy = app.ui_state.quick_menu.active || app.ui_state.drag.active || app.ui_state.edit_drag.active || app.ui_state.text_ed.open
+        || app.timer.active || app.scroll.active
+    if busy || now < app.archive_since_ns + ARCHIVE_REST_NS { return }
+    store_doc(mut app.doc, mut app.ui_state)
+}
+
+/// Before quitting, without the pause.
+pub fn flush_archive(mut app: AppState) needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if !app.ui_state.settings.keep_history { return }
+    for i in 0u64..app.history.docs.len() {
+        if i != app.history.active_idx && app.history.docs[i].wants_storing() { store_doc(mut app.history.docs[i], mut app.ui_state) }
+    }
+    if app.ui_state.has_image && app.doc.wants_storing() { store_doc(mut app.doc, mut app.ui_state) }
+}
+
+/// Removes the stored copy of a capture that was discarded.
+pub fn forget_stored(id: str) needs { std.sys.Fs, std.sys.Env } {
+    if !is_archive_id(id) { return }
+    if archive_dir() is .Some(dir) { drop_archived(dir, id) }
+}
+
+/// Fills the list with the small pictures of its current page.
+pub fn load_recent(mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    let old = std.mem.replace(mut app.ui_state.recent.items, [])
+    for i in 0u64..old.len() { app.sh.release_image(old[i].image) }
+    let .Some(dir) = archive_dir() else { return }
+    let ids = archive_ids(dir)
+    app.ui_state.recent.total = ids.len()
+    let pages = app.ui_state.recent.pages()
+    if app.ui_state.recent.page >= pages { app.ui_state.recent.page = pages - 1u64 }
+    let first = app.ui_state.recent.page * RECENT_PER_PAGE
+    for i in first..(first + RECENT_PER_PAGE) {
+        if i >= ids.len() { break }
+        let item = RecentItem { id: ids[i].clone() }
+        let thumb: Option<image.Image> = match try std.sys.Fs.read("${dir}/${ids[i]}${THUMB_END}") {
+            .Ok(raw) => load_image_from_bytes(raw.view_of())
+            .Err(_) => .None
+        }
+        match move thumb {
+            .Some(img) => {
+                item.image = app.sh.replace_image(ui.ImageId.none(), img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+                item.w = img.w.to_f32() / 2.0
+                item.h = img.h.to_f32() / 2.0
+            }
+            .None => {}
+        }
+        app.ui_state.recent.items.push(move item)
+    }
+}
+
+pub fn on_open_recent(mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    close_all_popovers(mut app.ui_state)
+    app.ui_state.recent.page = 0u64
+    load_recent(mut app)
+    app.ui_state.recent.open = true
+}
+
+pub fn on_recent_page(page: u64, mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    app.ui_state.recent.page = page
+    app.ui_state.recent.confirm = false
+    load_recent(mut app)
+}
+
+/// Opens a stored capture. It counts as finished: only changes make a new entry, and the old stays.
+pub fn on_open_recent_item(id: str, mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if !is_archive_id(id) { return }
+    app.ui_state.recent.open = false
+    let .Some(dir) = archive_dir() else { return }
+    let img: Option<image.Image> = match try std.sys.Fs.read("${dir}/${id}.png") {
+        .Ok(raw) => load_image_from_bytes(raw.view_of())
+        .Err(_) => .None
+    }
+    match move img {
+        .Some(i) => {
+            show_document(move i, false, false, mut app)
+            app.doc.keep = true
+            app.doc.mark_stored()
+            app.ui_state.status_msg = "Opened the capture from ${recent_label(id)}"
+        }
+        .None => { app.ui_state.show_toast("Could not open this capture", std.perf.now_ns()) }
+    }
+}
+
+pub fn on_delete_recent_item(id: str, mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    forget_stored(id)
+    app.ui_state.recent.confirm = false
+    load_recent(mut app)
+}
+
+pub fn on_delete_all_recent(mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if !app.ui_state.recent.confirm {
+        app.ui_state.recent.confirm = true
+        return
+    }
+    app.ui_state.recent.confirm = false
+    if archive_dir() is .Some(dir) {
+        let ids = archive_ids(dir)
+        for i in 0u64..ids.len() { drop_archived(dir, ids[i]) }
+    }
+    load_recent(mut app)
+    app.ui_state.status_msg = "Deleted all recent captures"
+}
+
+pub fn draw_recent_popover(s: UiState, mut v: ui.View<Msg>) {
+    if !s.recent.open { return }
+    let scrim_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.45)) })
+    let backdrop_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let card_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(26u8, 28u8, 38u8, 1.0)), pad: ui.Insets.all(16.0), radius: 12.0,
+        border_w: 1.0, border: .Some(ui.Color.srgb(60u8, 65u8, 86u8, 1.0)),
+    })
+    let tile_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(17u8, 19u8, 27u8, 1.0)), radius: 8.0 })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0)) })
+    let small_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(150u8, 160u8, 180u8, 1.0)) })
+    v.stack("recent_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseRecent)
+        v.rect("recent_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        v.on_click(.CloseRecent)
+        v.decorative()
+        v.col("recent_pos", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("recent_card", ui.Box { w: .Fixed { pt: 698.0 }, h: .Hug, gap: 12.0, style: card_st }) { mut v =>
+                v.row("recent_head", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("recent_title", "Recent Captures", title_st)
+                    v.space()
+                    ui.kit.button(mut v, "recent_keep", if s.settings.keep_history { "Turn Off" } else { "Turn On" }, tool_btn_style(!s.settings.keep_history), .Dark, .ToggleKeepHistory)
+                    ui.kit.button(mut v, "recent_close", "Close", action_btn_style(false, false), .Dark, .CloseRecent)
+                }
+                if s.recent.items.is_empty() {
+                    v.text("recent_empty", if s.settings.keep_history { "New captures will appear here." } else { "Off. Turn it on to find your last ${ARCHIVE_MAX} captures here again." }, small_st)
+                }
+                for r in 0u64..3u64 {
+                    if r * 4u64 >= s.recent.items.len() { break }
+                    v.row("recent_r${r}", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                        for c in 0u64..4u64 {
+                            let i = r * 4u64 + c
+                            if i >= s.recent.items.len() { break }
+                            let id = s.recent.items[i].id.clone()
+                            v.col("tile${c}", ui.Box { w: .Fixed { pt: 158.0 }, h: .Hug, gap: 3.0 }) { mut v =>
+                                v.col("pic", ui.Box { w: .Fixed { pt: 158.0 }, h: .Fixed { pt: 102.0 }, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                                    if !s.recent.items[i].image.is_none() {
+                                        v.image("img", ui.Size { w: s.recent.items[i].w, h: s.recent.items[i].h }, s.recent.items[i].image)
+                                    }
+                                }
+                                v.on_click(.OpenRecentItem(id.clone()))
+                                v.row("foot", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                                    v.text("when", recent_label(id), small_st)
+                                    v.space()
+                                    ui.kit.button(mut v, "del", "Del", action_btn_style(false, false), .Dark, .DeleteRecentItem(id.clone()))
+                                }
+                            }
+                        }
+                    }
+                }
+                v.row("recent_foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("recent_note", "Only finished images are stored, on this computer, up to ${ARCHIVE_MAX}.", small_st)
+                    v.space()
+                    if s.recent.pages() > 1u64 {
+                        let p = s.recent.page
+                        ui.kit.button(mut v, "recent_prev", "<", action_btn_style(false, p == 0u64), .Dark, .RecentPage(if p > 0u64 { p - 1u64 } else { 0u64 }))
+                        v.text("recent_page", "${p + 1u64}/${s.recent.pages()}", small_st)
+                        ui.kit.button(mut v, "recent_next", ">", action_btn_style(false, p + 1u64 >= s.recent.pages()), .Dark, .RecentPage(p + 1u64))
+                    }
+                    if s.recent.total > 0u64 {
+                        ui.kit.button(mut v, "recent_wipe", if s.recent.confirm { "Really delete all ${s.recent.total}?" } else { "Delete All" }, tool_btn_style(s.recent.confirm), .Dark, .DeleteAllRecent)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -12,6 +12,12 @@ pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: U
 /// Opens a captured/loaded image INSTANTLY (<40ms), saves prior doc into CaptureHistory, and starts async Vision OCR.
 /// When `allow_qa && settings.quick_access_enabled`, shows the Quick Access Overlay without forcing open the editor.
 pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    show_document(move img, allow_qa, app.ui_state.settings.auto_redact_on_capture, mut app)
+    app.doc.keep = allow_qa
+}
+
+/// Makes `img` the open document, with the quick menu or in the editor. `scan` looks for secrets.
+pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
     let w = img.w
     let h = img.h
@@ -36,6 +42,7 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     app.ui_state.freehand_pts = []
     app.ui_state.sel_freehand_pts = []
     app.ui_state.capture_menu_open = false
+    app.ui_state.recent.open = false
     app.ui_state.frame_menu_open = false
     app.ui_state.text_ed = TextEditorState {}
     app.ui_state.hover = HoverState {}
@@ -50,12 +57,13 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
         } else {
             app.ui_state.sync_from_doc(app.doc, w, h)
         }
-        if app.ui_state.settings.auto_redact_on_capture {
+        if scan {
             let jid = spattershot.native.ocr_start_async(
                 app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
             app.active_ocr_job = jid
             app.ui_state.ocr_scanning = jid > 0u64
+            app.doc.unscanned = true
         }
         app.ui_state.quick_menu.show(
             render_qa_thumbnail(app.doc), if app.ui_state.ocr_scanning { .Scanning } else { .Clean },
@@ -69,12 +77,13 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     } else {
         app.ui_state.quick_menu.close()
         app.redraw()
-        if app.ui_state.settings.auto_redact_on_capture {
+        if scan {
             let jid = spattershot.native.ocr_start_async(
                 app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
             app.active_ocr_job = jid
             app.ui_state.ocr_scanning = jid > 0u64
+            app.doc.unscanned = true
             app.ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
         } else {
             app.active_ocr_job = 0u64
@@ -358,6 +367,7 @@ pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot
     app.ui_state.color_palette_open = false
     app.ui_state.capture_menu_open = false
     app.ui_state.frame_menu_open = false
+    app.ui_state.recent.open = false
     app.ui_state.text_ed.open = false
     app.ui_state.drag = DragPreview {}
     app.ui_state.edit_drag = EditDrag {}

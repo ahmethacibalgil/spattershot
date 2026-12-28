@@ -164,6 +164,13 @@ pub enum Msg {
     SetCustomSaveDir(str)
     ClearCustomSaveDir
     ResetSettings
+    ToggleKeepHistory
+    OpenRecent
+    CloseRecent
+    RecentPage(u64)
+    OpenRecentItem(str)
+    DeleteRecentItem(str)
+    DeleteAllRecent
     HandleEscape
     HideWindow
     QuitApp
@@ -539,6 +546,11 @@ pub struct HoverState {
     pub hovered_auto_idx: Option<u64> = .None
 }
 
+/// A menu or panel covers the canvas.
+pub fn UiState.menu_open(s: UiState) -> bool {
+    s.settings_open || s.color_palette_open || s.capture_menu_open || s.frame_menu_open || s.recent.open
+}
+
 /// What the color picker and the ruler show at the pointer.
 @derive(Copy)
 pub struct Inspect {
@@ -666,6 +678,7 @@ pub struct UiState {
     pub settings_open: bool = false
     pub color_palette_open: bool = false
     pub capture_menu_open: bool = false
+    pub recent: RecentList = RecentList {}
     pub frame_menu_open: bool = false
     pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
     pub quick_menu: QuickMenu = QuickMenu {}

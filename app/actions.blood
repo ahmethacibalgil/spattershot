@@ -12,6 +12,8 @@ pub fn close_all_popovers(mut ui_state: UiState) {
     ui_state.frame_menu_open = false
     ui_state.color_palette_open = false
     ui_state.settings_open = false
+    ui_state.recent.open = false
+    ui_state.recent.confirm = false
     ui_state.custom_hk_editing = 0u32
     ui_state.custom_hk_recording = false
 }
@@ -48,6 +50,16 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         }
         .CloseCaptureMenu => {
             app.ui_state.capture_menu_open = false
+        }
+        .OpenRecent => on_open_recent(mut app)
+        .CloseRecent => { app.ui_state.recent.open = false; app.ui_state.recent.confirm = false }
+        .RecentPage(p) => on_recent_page(p, mut app)
+        .OpenRecentItem(id) => on_open_recent_item(id, mut app)
+        .DeleteRecentItem(id) => on_delete_recent_item(id, mut app)
+        .DeleteAllRecent => on_delete_all_recent(mut app)
+        .ToggleKeepHistory => {
+            app.ui_state.settings = spattershot.core.AppSettings { keep_history: !app.ui_state.settings.keep_history, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .OpenClipboard => on_open_clipboard(mut app)
         .OpenFile => on_open_file(mut app)
@@ -402,6 +414,9 @@ pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost
         app.ui_state.text_ed.open = false
         app.ui_state.text_ed.draft = ""
         if app.ui_state.has_image { app.redraw_view() }
+    } else if app.ui_state.recent.open {
+        app.ui_state.recent.open = false
+        app.ui_state.recent.confirm = false
     } else if app.ui_state.capture_menu_open {
         app.ui_state.capture_menu_open = false
     } else if app.ui_state.frame_menu_open {
@@ -443,5 +458,6 @@ pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
     } else {
         clear_resume_session()
     }
+    flush_archive(mut app)
     app.running = false
 }

@@ -163,7 +163,7 @@ pub fn sweep_stale_cache_dirs() needs { std.sys.Fs, std.sys.Env } {
     match try std.sys.Fs.list(tmp_dir) {
         .Ok(entries) => {
             for i in 0..entries.len() {
-                let p = "${tmp_dir}/${entries[i]}"
+                let p = "${tmp_dir}/${entries[i].name}"
                 let _ = try std.sys.Fs.remove(p)
             }
         }

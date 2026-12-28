@@ -913,3 +913,27 @@ test "settings that a file does not mention come from the platform's defaults" {
     assert s.quick_access_style == .CornerCard && s.hotkey_preset == .CtrlShift4 && s.save_dir == .Pictures
     assert spattershot.core.AppSettings.from_json_or("{broken", windows).hotkey_preset == .CtrlShift4
 }
+
+test "only finished captures of the screen are stored, and only our own files are touched" {
+    let doc = spattershot.core.Document.new(image.Image { w: 2u32, h: 2u32, pixels: Vec<u8>.filled(16u64, 9u8) })
+    assert !doc.wants_storing()
+    doc.keep = true
+    doc.unscanned = true
+    assert !doc.wants_storing()
+    doc.unscanned = false
+    assert doc.wants_storing()
+    doc.mark_stored()
+    assert !doc.wants_storing()
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(0u32, 0u32, 1u32, 1u32), dim_opacity: 100u8 })
+    assert doc.wants_storing()
+
+    assert is_archive_id("2026-12-28_14-05-33")
+    assert is_archive_id("2026-12-28_14-05-33-2")
+    assert !is_archive_id("../2026-12-28_14-05-33")
+    assert !is_archive_id("2026-12-28_14-05-33/x")
+    assert !is_archive_id("")
+    assert recent_label("2026-12-28_14-05-33") == "2026-12-28 14:05"
+    assert !spattershot.core.AppSettings {}.keep_history
+    let list = RecentList { total: 25u64 }
+    assert list.pages() == 3u64
+}

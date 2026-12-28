@@ -130,6 +130,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
             v.key(ui.KeyIn.Char { ch: 53u32 }, primary_opt, .CaptureTimerArea(5u32))
             v.key(ui.KeyIn.Char { ch: 108u32 }, primary_shift, .CaptureScrolling)
             v.key(ui.KeyIn.Char { ch: 111u32 }, primary_mod, .OpenFile)
+            v.key(ui.KeyIn.Char { ch: 104u32 }, primary_shift, .OpenRecent)
             v.key(ui.KeyIn.Char { ch: 115u32 }, primary_mod, .SavePng)
             v.key(ui.KeyIn.Char { ch: 113u32 }, primary_mod, .QuitApp)
 
@@ -518,6 +519,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
         }
 
         draw_capture_menu_popover(s, mut v)
+        draw_recent_popover(s, mut v)
         draw_frame_menu_popover(s, mut v)
         draw_color_palette_popover(s, mut v)
         draw_settings_drawer(s, mut v)

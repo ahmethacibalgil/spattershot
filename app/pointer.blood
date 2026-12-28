@@ -13,7 +13,7 @@ fn copy_reading(text: str, mut app: AppState) needs { spattershot.native.Sys } {
 
 /// Canvas pointer interaction handler (select, drag, resize, freehand, crop, pan).
 pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut app: AppState) -> (bool, bool) needs { ui.WindowHost, spattershot.native.Sys } {
-    if !app.ui_state.has_image || app.ui_state.settings_open || app.ui_state.color_palette_open || app.ui_state.capture_menu_open || app.ui_state.frame_menu_open {
+    if !app.ui_state.has_image || app.ui_state.menu_open() {
         return (false, false)
     }
     let img_key = ui.key("root").child("main").child("stage_stack").child("stage").child("stage_row").child("frame").child("canvas_img")

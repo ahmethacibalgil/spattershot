@@ -128,6 +128,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             doc: move doc, history: move history, cache: move cache, ui_state: move ui_state,
             sh: move sh, slot, running: true, active_ocr_job: 0u64,
             timer: move timer, scroll: move scroll, pins: move pins,
+            archive_seen: 0u64, archive_since_ns: 0u64,
         }
 
         if open_file is .Some(path) {
@@ -209,6 +210,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 input.dirty = true
             }
             if app.ui_state.tip_tick(scene, std.perf.now_ns()) { input.dirty = true }
+
+            if app.running { tick_archive(now, mut app) }
 
             if app.running {
                 if input.dirty {

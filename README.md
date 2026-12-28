@@ -143,7 +143,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 ## 0-Network Guarantee
 
 - **Compiler-enforced capabilities:** `core/package.blood` declares `caps: []` (pure compute); `app/package.blood` declares `caps: [.Fs, .Process, .Stdio, .Env]` and omits `.Net` completely.
-- **Private local storage only:** Temporary capture and permission-resume files live only in user-private directories (`~/.cache/spattershot/` with `0700` on macOS, `%LOCALAPPDATA%\SpatterShot\` on Windows) and are deleted immediately after loading.
+- **Private local storage only:** Temporary capture and permission-resume files live only in user-private directories (`~/.cache/spattershot/` with `0700` on macOS, `%LOCALAPPDATA%\SpatterShot\` on Windows) and are deleted immediately after loading. Recent Captures is off by default; when you turn it on, it stores your last 50 finished images, with redactions burned in, in a folder that only your user can open.
 - **macOS binary audit:** `scripts/bundle_macos.sh` checks `otool -L` and fails if any network framework (`CFNetwork`, `Network.framework`, `WebKit`, `NSURLSession`, `libcurl`, `libssl`) is linked.
 - **Windows PE audit:** `scripts/build_windows.ps1` inspects PE imports: `SpatterShotOcr.dll` and the Win32 bridge link zero network DLLs (including zero `ws2_32.dll`), and `SpatterShot.exe` rejects `winhttp.dll`, `wininet.dll`, `urlmon.dll`, `dnsapi.dll`, and `mswsock.dll` *(Blood's Windows `std` runtime links `ws2_32.dll` at the toolchain level, while `.Net` omission prevents application code from opening sockets)*.
 

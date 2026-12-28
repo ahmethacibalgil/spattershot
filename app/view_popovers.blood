@@ -115,6 +115,7 @@ pub fn draw_capture_menu_popover(s: UiState, mut v: ui.View<Msg>) {
                     ui.kit.button(mut v, "cm_t5", "Timer 5s Area", action_btn_style(false, false), .Dark, .CaptureTimerArea(5u32))
                     ui.kit.button(mut v, "cm_t3f", "Timer 3s Fullscreen", action_btn_style(false, false), .Dark, .CaptureTimerFullscreen(3u32))
                     ui.kit.button(mut v, "cm_scr", "Scroll Capture", action_btn_style(false, false), .Dark, .CaptureScrolling)
+                    ui.kit.button(mut v, "cm_recent", "Recent Captures (${mod_key_label()}+Shift+H)", action_btn_style(false, false), .Dark, .OpenRecent)
                 }
             }
         }
@@ -440,6 +441,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                     draw_switch_row(mut v, "sw_ocr_mask", "Hide Secrets in Copied Text", "", set.ocr_mask_secrets, .ToggleOcrMaskSecrets)
                     draw_switch_row(mut v, "sw_shield_def", "Privacy Shield On by Default", if std.os.target() is .Linux { "Keeps SpatterShot windows out of its own captures only." } else { "Hides SpatterShot windows from screen sharing and recordings." }, set.privacy_shield_default, .TogglePrivacyShieldDefault)
                     draw_switch_row(mut v, "sw_trans_clip", "Keep Copies Out of Clipboard History", "", set.transient_clipboard, .ToggleTransientClipboard)
+                    draw_switch_row(mut v, "sw_history", "Keep Recent Captures", "Stores the last ${ARCHIVE_MAX} finished images on this computer.", set.keep_history, .ToggleKeepHistory)
                 }
 
                 v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>

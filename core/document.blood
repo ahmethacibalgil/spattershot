@@ -271,7 +271,21 @@ pub struct Document {
     pub beautify_bg: Option<image.Image> = .None
     pub next_step: u32 = 1u32
     pub render_gen: u64 = 1u64
+    /// A capture of the user's screen, which Recent Captures may keep; not an opened file.
+    pub keep: bool = false
+    /// The search for secrets has not finished, so the image must not be stored yet.
+    pub unscanned: bool = false
+    /// Name of the stored copy, empty when there is none, and the version that was stored.
+    pub stored_as: str = ""
+    pub stored_version: u64 = 0u64
 }
+
+/// Changes whenever the finished image does.
+pub fn Document.version(doc: Document) -> u64 { doc.render_gen * 100_000u64 + doc.annotations.len() }
+
+pub fn Document.wants_storing(doc: Document) -> bool { doc.keep && !doc.unscanned && doc.version() != doc.stored_version }
+
+pub fn Document.mark_stored(mut doc: Document) { doc.stored_version = doc.version() }
 
 pub fn Document.new(move base: image.Image) -> Document {
     Document {

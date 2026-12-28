@@ -280,6 +280,7 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
         .Delete => {
             cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
             app.ui_state.quick_menu.close()
+            forget_stored(app.doc.stored_as)
             let (restored, has_prev) = app.history.discard_current()
             app.doc = move restored
             app.cache.has_pixels = false
