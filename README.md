@@ -163,7 +163,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 ### macOS
 
-Requires [Blood `v0.0.23`](https://github.com/anomalyco/blood/releases/tag/v0.0.23) (`~/.local/blood/blood`) and Xcode Command Line Tools:
+Requires [Blood `v0.0.25`](https://github.com/anomalyco/blood/releases/tag/v0.0.25) (`~/.local/blood/blood`) and Xcode Command Line Tools:
 
 ```bash
 blood pkg fetch
@@ -176,7 +176,7 @@ cd .. && ./scripts/bundle_macos.sh
 
 ### Windows
 
-Requires Blood `v0.0.23` (`blood-0.0.23-windows-x86_64.zip`), MSVC (`cl.exe`) or `clang` with Windows 10/11 SDK, and optionally Inno Setup 6 (`ISCC.exe`):
+Requires Blood `v0.0.25` (`blood-0.0.25-windows-x86_64.zip`), MSVC (`cl.exe`) or `clang` with Windows 10/11 SDK, and optionally Inno Setup 6 (`ISCC.exe`):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1 -RequireOcrDll
@@ -185,7 +185,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\package_windows.ps1 -RequireO
 
 ### Linux
 
-Requires Blood `v0.0.23` (`blood-0.0.23-linux-x86_64.tar.gz` or `-linux-arm64`), `clang` 19 or newer, `python3`, and the GTK3/Wayland development packages. On Debian / Ubuntu:
+Requires Blood `v0.0.25` (`blood-0.0.25-linux-x86_64.tar.gz` or `-linux-arm64`), `clang` 19 or newer, `python3`, and the GTK3/Wayland development packages. On Debian / Ubuntu:
 
 ```bash
 sudo apt install clang-19 lld-19 libc6-dev pkg-config make python3 binutils dpkg-dev rpm \

@@ -41,7 +41,7 @@ fi
 
 # UI_LINUX_HAS_WGPU=1 (set in the wrapper below) turns missing headers into a build error.
 # Without it Blood silently builds a binary that cannot open a window.
-# Workaround for Blood v0.0.23: compiler passes -fno-gnu-inline-asm, which breaks its own
+# Workaround, needed since Blood v0.0.23: the compiler passes -fno-gnu-inline-asm, which breaks its own
 # pkg/ui/linux/*.c UI_LINUX_DEP_LIB(__asm__) macro on Linux.
 CC_WRAP_DIR="$(mktemp -d)"
 trap 'rm -rf "$CC_WRAP_DIR"' EXIT

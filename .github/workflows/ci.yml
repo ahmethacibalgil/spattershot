@@ -11,11 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood v0.0.23 (macOS arm64)
+      - name: Install Blood v0.0.25 (macOS arm64)
         run: |
           if [[ ! -x "$HOME/.local/blood/blood" ]]; then
             mkdir -p "$HOME/.local/blood"
-            curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+            curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-macos-arm64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
             tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
             BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -perm -u+x | head -n 1)"
             if [[ -z "$BLOOD_FOUND" ]]; then
@@ -42,10 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Blood v0.0.23 (Windows x86-64, experimental)
+      - name: Download Blood v0.0.25 (Windows x86-64, experimental)
         shell: pwsh
         run: |
-          $url = "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-windows-x86_64.zip"
+          $url = "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-windows-x86_64.zip"
           $zip = "$env:RUNNER_TEMP\blood.zip"
           $dest = "$env:RUNNER_TEMP\blood"
           Invoke-WebRequest -Uri $url -OutFile $zip
@@ -113,10 +113,10 @@ jobs:
             mesa-vulkan-drivers imagemagick xdotool
           sudo ./scripts/install_wgpu_linux.sh
 
-      - name: Install Blood v0.0.23 (Linux x86-64)
+      - name: Install Blood v0.0.25 (Linux x86-64)
         run: |
           mkdir -p "$HOME/.local/blood"
-          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+          curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
           BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -executable | head -n 1)"
           if [[ -z "$BLOOD_FOUND" ]]; then
