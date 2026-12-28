@@ -98,9 +98,9 @@ try {
     if (-not $BloodCmd) {
         Write-Error @"
 Blood compiler not found on PATH or at $env:LOCALAPPDATA\blood\bin\blood.exe.
-Install Blood v0.0.25 (experimental Windows x86-64 release) from:
-  https://github.com/anomalyco/blood/releases/tag/v0.0.25
-Extract blood-0.0.25-windows-x86_64.zip and add its bin\ directory to PATH,
+Install Blood v0.0.26 (experimental Windows x86-64 release) from:
+  https://github.com/anomalyco/blood/releases/tag/v0.0.26
+Extract blood-0.0.26-windows-x86_64.zip and add its bin\ directory to PATH,
 or set `$env:BLOOD_BIN to the full path of blood.exe.
 "@
         exit 1

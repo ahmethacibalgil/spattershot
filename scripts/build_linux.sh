@@ -39,12 +39,6 @@ if [[ ! -f /usr/local/include/webgpu/wgpu.h || ! -f /usr/local/lib/libwgpu_nativ
   exit 1
 fi
 
-# UI_LINUX_HAS_WGPU=1 (set in the wrapper below) turns missing headers into a build error.
-# Without it Blood silently builds a binary that cannot open a window.
-# Workaround, needed since Blood v0.0.23: the compiler passes -fno-gnu-inline-asm, which breaks its own
-# pkg/ui/linux/*.c UI_LINUX_DEP_LIB(__asm__) macro on Linux.
-CC_WRAP_DIR="$(mktemp -d)"
-trap 'rm -rf "$CC_WRAP_DIR"' EXIT
 # Blood's renderer source uses C23 #embed, which needs clang 19 or newer.
 REAL_CC="${BLOOD_CC:-}"
 if [[ -z "$REAL_CC" ]]; then
@@ -59,24 +53,7 @@ if [[ -z "$REAL_CC" ]]; then
   echo "error: clang 19 or newer is required (Ubuntu 24.04: apt install clang-19 lld-19)" >&2
   exit 1
 fi
-cat > "$CC_WRAP_DIR/clang" <<EOF
-#!/usr/bin/env bash
-args=()
-for a in "\$@"; do
-  if [[ "\$a" == "-fno-gnu-inline-asm" ]]; then
-    continue
-  elif [[ "\$a" == "-std=c23" ]]; then
-    args+=("-std=gnu23")
-  else
-    args+=("\$a")
-  fi
-done
-exec "$REAL_CC" -Wno-unused-command-line-argument -DUI_LINUX_HAS_WGPU=1 -L/usr/local/lib "\${args[@]}"
-EOF
-chmod +x "$CC_WRAP_DIR/clang"
-ln -sf "$CC_WRAP_DIR/clang" "$CC_WRAP_DIR/cc"
-export PATH="$CC_WRAP_DIR:$PATH"
-export BLOOD_CC="$CC_WRAP_DIR/clang"
+export BLOOD_CC="$REAL_CC"
 
 if [[ "$SKIP_TESTS" != "1" ]]; then
   echo "==> Running core tests"
