@@ -29,10 +29,6 @@
 // letter, 13 (Enter), 27 (Escape) or 127 (Delete). core/quick_keys.blood gives it a meaning.
 #define SPATTER_OV_QA_KEY            0x100u
 
-#define SPATTER_OV_SCROLL_FINISH     20u
-#define SPATTER_OV_SCROLL_CANCEL     21u
-#define SPATTER_OV_SCROLL_AUTO_TOGGLE 22u
-#define SPATTER_OV_SCROLL_SNAP       23u
 
 
 #define SPATTER_OV_PIN_COPY          30u
@@ -157,14 +153,14 @@ int32_t spatter_selected_y(void);
 uint32_t spatter_selected_w(void);
 uint32_t spatter_selected_h(void);
 uint32_t spatter_display_index_at_cursor(void);
+// Height of the primary screen in points on macOS, whose window positions count from its bottom; 0 elsewhere.
+float spatter_primary_screen_height(void);
 void spatter_sleep_ms(uint32_t ms);
 
 // F3: Scrolling Capture Control & HUD
 uint32_t spatter_can_post_scroll(void);
 uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t delta_px);
-void spatter_scroll_hud_show(int32_t rx, int32_t ry, uint32_t rw, uint32_t rh, uint32_t auto_scroll, uint32_t privacy_shield);
-void spatter_scroll_hud_update(uint32_t frames, uint32_t total_h, const uint8_t *status_ptr, uint64_t status_len, uint32_t auto_scroll);
-void spatter_scroll_hud_close(void);
+void spatter_scroll_session(uint32_t active);
 
 // F4: Pinned / Floating Screenshot Manager (up to 8 concurrent pins)
 uint64_t spatter_pin_create(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t privacy_shield);

@@ -731,12 +731,41 @@ test "editor shortcuts answer to the primary key on every platform" {
     }
 }
 
-test "countdown sits at the top centre on both screen coordinate systems" {
+test "panels are placed in top-left points and flipped only for macOS" {
     let area = ui.Rect { x: 100.0, y: 50.0, w: 1000.0, h: 800.0 }
-    // Top-left origin (Windows, Linux): 20 pt below the top edge.
-    assert countdown_origin(area, true) == (530.0, 70.0)
-    // Bottom-left origin (macOS): the same place, measured from the bottom edge.
-    assert countdown_origin(area, false) == (530.0, 774.0)
+    assert countdown_origin(area) == (530.0, 70.0)
+    assert flip_y(70.0, 56.0, 0.0) == 70.0
+    assert flip_y(70.0, 56.0, 900.0) == 774.0
+    assert flip_y(flip_y(70.0, 56.0, 900.0), 56.0, 900.0) == 70.0
+}
+
+priv fn beside(x: f32, y: f32, w: f32, h: f32) -> (f32, f32, bool) {
+    place_beside(ui.Rect { x, y, w, h }, ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 }, SCROLL_HUD_W, SCROLL_HUD_H)
+}
+
+test "scroll controls avoid the captured area" {
+    assert beside(400.0, 200.0, 400.0, 300.0) == (416.0, 512.0, false)
+    assert beside(400.0, 300.0, 400.0, 480.0) == (416.0, 206.0, false)
+    assert beside(0.0, 0.0, 600.0, 800.0) == (612.0, 359.0, false)
+    assert beside(500.0, 0.0, 780.0, 800.0) == (120.0, 359.0, false)
+    assert beside(0.0, 0.0, 1280.0, 800.0) == (900.0, 706.0, true)
+    assert beside(0.0, 100.0, 100.0, 100.0) == (12.0, 212.0, false)
+}
+
+test "scroll controls report the pressed button" {
+    let s = ScrollHudState { frames: 2u32, height_px: 640u32, status: "Stitched 2 frames", auto_scroll: true }
+    let scene = ui.Scene.open<ScrollMsg>(32, SCROLL_HUD_W, SCROLL_HUD_H)
+    let sh = ui.FakeShell {}
+    scene.input_with(mut s, .Tick { now_ns: 1u64 }, draw_scroll_hud, on_scroll_hud)
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_scroll_hud)
+    let want = [ScrollMsg.ToggleAuto, ScrollMsg.Snap, ScrollMsg.Done, ScrollMsg.Cancel]
+    for i in 0..4u64 {
+        s.clicked = .None
+        let x = 52.0 + 88.0 * i.to_f32()
+        scene.input_with(mut s, .Down { x, y: 54.0 }, draw_scroll_hud, on_scroll_hud)
+        scene.input_with(mut s, .Up { x, y: 54.0 }, draw_scroll_hud, on_scroll_hud)
+        assert s.clicked == .Some(want[i])
+    }
 }
 
 test "countdown cancel button reports the cancel once pressed" {

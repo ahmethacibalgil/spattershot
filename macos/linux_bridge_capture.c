@@ -318,17 +318,13 @@ static uint64_t capture_fullscreen_now(void) {
 // Time for the window manager or compositor to repaint after our windows leave the screen.
 #define CONCEAL_SETTLE_MS 60u
 
-static bool scroll_hud_conceal(int32_t x, int32_t y, uint32_t w, uint32_t h);
-static void scroll_hud_reveal(void);
 
 uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     spatter_capture_free();
     if (w == 0 || h == 0) return 0u;
     bool hid_pins = spatter_lnx_pins_conceal();
-    bool hid_hud = scroll_hud_conceal(x, y, w, h);
-    if (hid_pins || hid_hud) spatter_sleep_ms(CONCEAL_SETTLE_MS);
+    if (hid_pins) spatter_sleep_ms(CONCEAL_SETTLE_MS);
     uint64_t len = capture_rect_now(x, y, w, h);
-    if (hid_hud) scroll_hud_reveal();
     spatter_lnx_pins_reveal();
     return len;
 }
@@ -605,13 +601,7 @@ void spatter_sleep_ms(uint32_t ms) {
     nanosleep(&ts, NULL);
 }
 
-// ---- Scrolling Capture Control & HUD ----
-
-static GtkWidget *g_scroll_win = NULL;
-static GtkWidget *g_scroll_label = NULL;
-static GtkWidget *g_scroll_auto_btn = NULL;
-static GdkRectangle g_scroll_hud = {0, 0, 0, 0};
-static bool g_scroll_pins_hidden = false;
+// ---- Scrolling capture ----
 
 // Automatic scrolling is X11 only: xdotool cannot reach native Wayland windows and Wayland
 // has no common way to inject wheel events, so there the user scrolls and the HUD stitches.
@@ -636,138 +626,17 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     return spatter_lnx_run_argv(argv, NULL, 0, NULL, NULL) == 0 ? 1u : 0u;
 }
 
-static void on_scroll_btn(GtkButton *b, gpointer data) {
-    (void)b;
-    spatter_lnx_overlay_emit((uint32_t)GPOINTER_TO_UINT(data), 0u);
-}
+static bool g_scroll_pins_hidden = false;
 
-static GtkWidget *add_scroll_btn(GtkWidget *row, const char *label, uint32_t ev_code) {
-    GtkWidget *b = gtk_button_new_with_label(label);
-    gtk_widget_set_can_focus(b, FALSE);
-    g_signal_connect(b, "clicked", G_CALLBACK(on_scroll_btn), GUINT_TO_POINTER(ev_code));
-    gtk_box_pack_start(GTK_BOX(row), b, TRUE, TRUE, 0);
-    return b;
-}
-
-static void set_scroll_auto_label(uint32_t auto_scroll) {
-    if (g_scroll_auto_btn) {
-        gtk_button_set_label(GTK_BUTTON(g_scroll_auto_btn), auto_scroll ? "Auto: ON" : "Auto: OFF");
-    }
-}
-
-// Puts the HUD below, above, right or left of the captured rect. A rect that leaves no room
-// gets the HUD in its bottom-right corner; scroll_hud_conceal() then hides it for each frame.
-static void place_scroll_hud(const GdkRectangle *cap, int w, int h) {
-    GdkRectangle m = {0, 0, 1280, 800};
-    GdkDisplay *disp = gdk_display_get_default();
-    GdkMonitor *mon = disp
-        ? gdk_display_get_monitor_at_point(disp, cap->x + cap->width / 2, cap->y + cap->height / 2)
-        : NULL;
-    if (mon) gdk_monitor_get_geometry(mon, &m);
-    const int gap = 10;
-    int right = m.x + m.width - w;
-    int bottom = m.y + m.height - h;
-    int x = cap->x + (cap->width - w) / 2;
-    int y = cap->y + (cap->height - h) / 2;
-    if (cap->y + cap->height + gap <= bottom) y = cap->y + cap->height + gap;
-    else if (cap->y - gap - h >= m.y) y = cap->y - gap - h;
-    else if (cap->x + cap->width + gap <= right) x = cap->x + cap->width + gap;
-    else if (cap->x - gap - w >= m.x) x = cap->x - gap - w;
-    else { x = right - gap; y = bottom - gap; }
-    x = CLAMP(x, m.x, MAX(m.x, right));
-    y = CLAMP(y, m.y, MAX(m.y, bottom));
-    g_scroll_hud = (GdkRectangle){ x, y, w, h };
-    if (!spatter_lnx_layer_place(GTK_WINDOW(g_scroll_win), mon, x - m.x, y - m.y)) {
-        gtk_window_move(GTK_WINDOW(g_scroll_win), x, y);
-    }
-}
-
-static bool scroll_hud_conceal(int32_t x, int32_t y, uint32_t w, uint32_t h) {
-    if (!g_scroll_win || !gtk_widget_get_visible(g_scroll_win)) return false;
-    GdkRectangle cap = { x, y, (int)w, (int)h };
-    if (!gdk_rectangle_intersect(&cap, &g_scroll_hud, NULL)) return false;
-    gtk_widget_hide(g_scroll_win);
-    spatter_lnx_gtk_pump();
-    return true;
-}
-
-static void scroll_hud_reveal(void) {
-    if (!g_scroll_win) return;
-    gtk_window_move(GTK_WINDOW(g_scroll_win), g_scroll_hud.x, g_scroll_hud.y);
-    gtk_widget_show(g_scroll_win);
-    spatter_lnx_gtk_pump();
-}
-
-void spatter_scroll_hud_show(int32_t rx, int32_t ry, uint32_t rw, uint32_t rh, uint32_t auto_scroll, uint32_t privacy_shield) {
-    (void)privacy_shield; // the HUD never appears in our own frames; other apps cannot be blocked on Linux
-    spatter_scroll_hud_close();
-    if (!spatter_lnx_gtk_ensure()) return;
-    // Keep shielded pins off screen for the whole session instead of blinking on every frame.
-    (void)spatter_lnx_pins_conceal();
-    g_scroll_pins_hidden = true;
-
-    g_scroll_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(g_scroll_win), "SpatterShot Scrolling Capture");
-    gtk_window_set_decorated(GTK_WINDOW(g_scroll_win), FALSE);
-    gtk_window_set_keep_above(GTK_WINDOW(g_scroll_win), TRUE);
-    gtk_window_set_skip_taskbar_hint(GTK_WINDOW(g_scroll_win), TRUE);
-    gtk_window_set_type_hint(GTK_WINDOW(g_scroll_win), GDK_WINDOW_TYPE_HINT_UTILITY);
-    gtk_window_set_accept_focus(GTK_WINDOW(g_scroll_win), FALSE); // the page keeps keyboard focus
-    gtk_window_set_resizable(GTK_WINDOW(g_scroll_win), FALSE);
-
-    GtkWidget *col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_container_set_border_width(GTK_CONTAINER(col), 10);
-    gtk_container_add(GTK_CONTAINER(g_scroll_win), col);
-    g_scroll_label = gtk_label_new("Scrolling Capture...");
-    // Fixed width, so a longer status never grows the HUD into the captured rect.
-    gtk_label_set_width_chars(GTK_LABEL(g_scroll_label), 46);
-    gtk_label_set_max_width_chars(GTK_LABEL(g_scroll_label), 46);
-    gtk_label_set_ellipsize(GTK_LABEL(g_scroll_label), PANGO_ELLIPSIZE_END);
-    gtk_box_pack_start(GTK_BOX(col), g_scroll_label, FALSE, FALSE, 0);
-
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_box_pack_start(GTK_BOX(col), row, FALSE, FALSE, 0);
-    g_scroll_auto_btn = NULL;
-    if (spatter_can_post_scroll()) {
-        g_scroll_auto_btn = add_scroll_btn(row, "Auto: OFF", SPATTER_OV_SCROLL_AUTO_TOGGLE);
-        set_scroll_auto_label(auto_scroll);
-    }
-    (void)add_scroll_btn(row, "+Snap", SPATTER_OV_SCROLL_SNAP);
-    (void)add_scroll_btn(row, "Done", SPATTER_OV_SCROLL_FINISH);
-    (void)add_scroll_btn(row, "Cancel", SPATTER_OV_SCROLL_CANCEL);
-
-    gtk_widget_show_all(col);
-    GtkRequisition req;
-    gtk_widget_get_preferred_size(col, NULL, &req);
-    GdkRectangle cap = { rx, ry, (int)rw, (int)rh };
-    place_scroll_hud(&cap, req.width, req.height);
-    gtk_widget_show(g_scroll_win);
-    spatter_lnx_gtk_pump();
-}
-
-void spatter_scroll_hud_update(uint32_t frames, uint32_t total_h, const uint8_t *status_ptr, uint64_t status_len, uint32_t auto_scroll) {
-    if (!g_scroll_label) return;
-    set_scroll_auto_label(auto_scroll);
-    char *st = (status_ptr && status_len > 0)
-        ? spatter_lnx_strndup((const char *)status_ptr, (size_t)status_len)
-        : spatter_lnx_strdup("");
-    char buf[256];
-    snprintf(buf, sizeof(buf), "%u frames · %u px · %s", frames, total_h, st ? st : "");
-    free(st);
-    gtk_label_set_text(GTK_LABEL(g_scroll_label), buf);
-    spatter_lnx_gtk_pump();
-}
-
-void spatter_scroll_hud_close(void) {
-    if (g_scroll_win) {
-        gtk_widget_destroy(g_scroll_win);
-        g_scroll_win = NULL;
-        g_scroll_label = NULL;
-        g_scroll_auto_btn = NULL;
-        spatter_lnx_gtk_pump();
-    }
-    if (g_scroll_pins_hidden) {
+// Keeps shielded pins off screen for the whole session instead of blinking on every frame.
+void spatter_scroll_session(uint32_t active) {
+    if (active && !g_scroll_pins_hidden) {
+        (void)spatter_lnx_pins_conceal();
+        g_scroll_pins_hidden = true;
+    } else if (!active && g_scroll_pins_hidden) {
         g_scroll_pins_hidden = false;
         spatter_lnx_pins_reveal();
     }
 }
+
+float spatter_primary_screen_height(void) { return 0.0f; }

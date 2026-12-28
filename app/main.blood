@@ -570,77 +570,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                         0u64
                     }
                     ui_state.quick_access = QuickAccessState { hovered: false, auto_dismiss_at_ns: dismiss_at, ..ui_state.quick_access }
-                } else if ov_kind == spattershot.macos.OV_SCROLL_FINISH {
-                    if scroll.active {
-                        spattershot.macos.scroll_hud_close()
-                        let done_sc = std.mem.replace(mut scroll, ScrollSession.inactive())
-                        let stitched = done_sc.stitch.finalize()
-                        open_captured_document(move stitched, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                        dirty = true
-                    }
-                } else if ov_kind == spattershot.macos.OV_SCROLL_CANCEL {
-                    if scroll.active {
-                        spattershot.macos.scroll_hud_close()
-                        let _ = std.mem.replace(mut scroll, ScrollSession.inactive())
-                        ui_state.status_msg = "Scrolling capture cancelled"
-                        if ui_state.has_image {
-                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                        }
-                        dirty = true
-                    }
-                } else if ov_kind == spattershot.macos.OV_SCROLL_AUTO_TOGGLE {
-                    if scroll.active {
-                        if !scroll.auto_scroll && !spattershot.macos.can_post_scroll() {
-                            spattershot.macos.scroll_hud_update(
-                                scroll.stitch.frames_stitched,
-                                scroll.stitch.total_h + scroll.stitch.footer_h,
-                                if std.os.target() is .Linux { "Auto-scroll needs X11 and xdotool; scroll manually" } else { "Accessibility needed for auto-scroll; scroll manually" },
-                                false,
-                            )
-                        } else {
-                            scroll.auto_scroll = !scroll.auto_scroll
-                            scroll.waiting_settle = false
-                            scroll.dup_streak = 0u32
-                            let msg = if scroll.auto_scroll { "Auto-scrolling..." } else { "Manual scroll - use +Snap or Done" }
-                            spattershot.macos.scroll_hud_update(
-                                scroll.stitch.frames_stitched,
-                                scroll.stitch.total_h + scroll.stitch.footer_h,
-                                msg,
-                                scroll.auto_scroll,
-                            )
-                        }
-                    }
-                } else if ov_kind == spattershot.macos.OV_SCROLL_SNAP {
-                    if scroll.active {
-                        if run_screencapture_rect(scroll.rect) is .Some(frame) {
-                            let res = scroll.stitch.push_frame(frame)
-                            match res {
-                                .Added { total_h, .. } => {
-                                    scroll.dup_streak = 0u32
-                                    spattershot.macos.scroll_hud_update(
-                                        scroll.stitch.frames_stitched, total_h,
-                                        "Snapped frame #${scroll.stitch.frames_stitched}",
-                                        scroll.auto_scroll,
-                                    )
-                                }
-                                .LimitReached => {
-                                    spattershot.macos.scroll_hud_close()
-                                    let done_sc = std.mem.replace(mut scroll, ScrollSession.inactive())
-                                    let stitched = done_sc.stitch.finalize()
-                                    open_captured_document(move stitched, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                                    dirty = true
-                                }
-                                _ => {
-                                    spattershot.macos.scroll_hud_update(
-                                        scroll.stitch.frames_stitched,
-                                        scroll.stitch.total_h + scroll.stitch.footer_h,
-                                        "Scroll page before +Snap",
-                                        scroll.auto_scroll,
-                                    )
-                                }
-                            }
-                        }
-                    }
                 } else if ov_kind == spattershot.macos.OV_PIN_COPY {
                     if find_pin_idx(pins.view_of(), ov_id) is .Some(pi) {
                         if export_clean_png_native(pins[pi].doc, RenderCache {}, ui_state.settings.export_1x) is .Some(png) {
@@ -735,68 +664,21 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 }
             }
 
-            // Non-blocking Hybrid Auto + Manual Scrolling Capture tick
             if running && scroll.active {
-                let s_now = std.perf.now_ns()
-                if s_now >= scroll.next_step_at_ns {
-                    if scroll.auto_scroll && !scroll.waiting_settle {
-                        let sx = scroll.rect.x + (scroll.rect.w / 2u32).to_i32()
-                        let sy = scroll.rect.y + (scroll.rect.h / 2u32).to_i32()
-                        let delta = compute_auto_scroll_delta(scroll.rect.h)
-                        let _ = spattershot.macos.scroll_send_wheel(sx, sy, -delta)
-                        scroll.waiting_settle = true
-                        scroll.next_step_at_ns = s_now + 220_000_000u64
-                    } else {
-                        scroll.waiting_settle = false
-                        let finished_auto = false
-                        if run_screencapture_rect(scroll.rect) is .Some(frame) {
-                            let res = scroll.stitch.push_frame(frame)
-                            match res {
-                                .Added { total_h, .. } => {
-                                    scroll.dup_streak = 0u32
-                                    spattershot.macos.scroll_hud_update(
-                                        scroll.stitch.frames_stitched, total_h,
-                                        "Stitched ${scroll.stitch.frames_stitched} frames",
-                                        scroll.auto_scroll,
-                                    )
-                                }
-                                .Duplicate => {
-                                    scroll.dup_streak += 1u32
-                                    if scroll.auto_scroll && scroll.stitch.frames_stitched == 1u32 && scroll.dup_streak == 2u32 {
-                                        scroll.auto_scroll = false
-                                        spattershot.macos.scroll_hud_update(
-                                            scroll.stitch.frames_stitched,
-                                            scroll.stitch.total_h + scroll.stitch.footer_h,
-                                            "Scroll manually, click Done",
-                                            false,
-                                        )
-                                    } else if scroll.auto_scroll && scroll.stitch.frames_stitched >= 2u32 && scroll.dup_streak >= 3u32 {
-                                        finished_auto = true
-                                    }
-                                }
-                                .NoMatch => {
-                                    spattershot.macos.scroll_hud_update(
-                                        scroll.stitch.frames_stitched,
-                                        scroll.stitch.total_h + scroll.stitch.footer_h,
-                                        "Scroll slightly slower for overlap",
-                                        scroll.auto_scroll,
-                                    )
-                                }
-                                .LimitReached => {
-                                    finished_auto = true
-                                }
-                            }
+                match scroll.tick() {
+                    .Running => {}
+                    .Finish => {
+                        let stitched = scroll.finish()
+                        open_captured_document(move stitched, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+                        dirty = true
+                    }
+                    .Cancel => {
+                        scroll.close()
+                        ui_state.status_msg = "Scrolling capture cancelled"
+                        if ui_state.has_image {
+                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
                         }
-                        if finished_auto {
-                            spattershot.macos.scroll_hud_close()
-                            let done_sc = std.mem.replace(mut scroll, ScrollSession.inactive())
-                            let stitched = done_sc.stitch.finalize()
-                            open_captured_document(move stitched, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                            dirty = true
-                        } else {
-                            let delay_ns: u64 = if scroll.auto_scroll { 120_000_000u64 } else { 350_000_000u64 }
-                            scroll.next_step_at_ns = std.perf.now_ns() + delay_ns
-                        }
+                        dirty = true
                     }
                 }
             }
@@ -889,7 +771,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         spattershot.macos.set_cursor_hidden(false)
         spattershot.macos.qa_close()
         timer.close_panel()
-        spattershot.macos.scroll_hud_close()
+        scroll.close()
         spattershot.macos.pin_close_all()
         unregister_all_hotkeys(mut sh)
         match move overlay_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }

@@ -31,10 +31,6 @@ pub const OV_QA_HOVER_EXIT: u32 = 18u32
 /// Set on quick menu key presses; the low byte is the key (see `core/quick_keys.blood`).
 pub const OV_QA_KEY: u32 = 0x100u32
 
-pub const OV_SCROLL_FINISH: u32 = 20u32
-pub const OV_SCROLL_CANCEL: u32 = 21u32
-pub const OV_SCROLL_AUTO_TOGGLE: u32 = 22u32
-pub const OV_SCROLL_SNAP: u32 = 23u32
 
 
 pub const OV_PIN_COPY: u32 = 30u32
@@ -145,9 +141,8 @@ pub shareable extern service Sys {
     priv fn sleep_ms(ms: u32) = "spatter_sleep_ms";
     priv fn can_post_scroll() -> u32 = "spatter_can_post_scroll";
     priv fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> u32 = "spatter_scroll_send_wheel";
-    priv fn scroll_hud_show(rx: i32, ry: i32, rw: u32, rh: u32, auto_scroll: u32, privacy_shield: u32) = "spatter_scroll_hud_show";
-    priv fn scroll_hud_update(frames: u32, total_h: u32, status: [u8], auto_scroll: u32) = "spatter_scroll_hud_update";
-    priv fn scroll_hud_close() = "spatter_scroll_hud_close";
+    priv fn scroll_session(active: u32) = "spatter_scroll_session";
+    priv fn primary_screen_height() -> f32 = "spatter_primary_screen_height";
     priv fn pin_create(rgba: [u8], w: u64, h: u64, privacy_shield: u32) -> u64 = "spatter_pin_create";
     priv fn pin_close(pin_id: u64) = "spatter_pin_close";
     priv fn pin_close_all() = "spatter_pin_close_all";
@@ -458,6 +453,12 @@ pub fn picker_smoke_test() -> bool needs { Sys } {
     Sys.picker_smoke_test() != 0u32
 }
 
+/// Points on macOS, where window positions count from the bottom of the primary screen; 0 elsewhere.
+pub fn primary_screen_height() -> f32 needs { Sys } { Sys.primary_screen_height() }
+
+/// Linux keeps shielded pins hidden while a scrolling capture runs.
+pub fn scroll_session(active: bool) needs { Sys } { Sys.scroll_session(if active { 1u32 } else { 0u32 }) }
+
 pub fn display_index_at_cursor() -> u32 needs { Sys } {
     Sys.display_index_at_cursor()
 }
@@ -474,31 +475,6 @@ pub fn can_post_scroll() -> bool needs { Sys } {
 
 pub fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> bool needs { Sys } {
     Sys.scroll_send_wheel(screen_x, screen_y, delta_px) != 0u32
-}
-
-pub fn scroll_hud_show(rx: i32, ry: i32, rw: u32, rh: u32, auto_scroll: bool, privacy_shield: bool) needs { Sys } {
-    Sys.scroll_hud_show(
-        rx,
-        ry,
-        rw,
-        rh,
-        if auto_scroll { 1u32 } else { 0u32 },
-        if privacy_shield { 1u32 } else { 0u32 },
-    )
-}
-
-pub fn scroll_hud_update(frames: u32, total_h: u32, status: str, auto_scroll: bool) needs { Sys } {
-    let status_bytes = str_to_u8_vec(status)
-    Sys.scroll_hud_update(
-        frames,
-        total_h,
-        status_bytes.view_of(),
-        if auto_scroll { 1u32 } else { 0u32 },
-    )
-}
-
-pub fn scroll_hud_close() needs { Sys } {
-    Sys.scroll_hud_close()
 }
 
 // ---- F4: Pinned / Floating Screenshot Manager ----

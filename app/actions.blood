@@ -126,7 +126,7 @@ pub fn handle_editor_action(
             if spattershot.macos.select_screen_rect() is .Some(cr) {
                 let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
                 persist_last_capture_rect(r, mut ui_state)
-                timer.start(.Area, .Some(r), 1u32, s_clamped)
+                timer.start(.Area, .Some(r), 1u32, s_clamped, sh)
                 ui_state.status_msg = "Timer ${s_clamped}s - open your menu or tooltip..."
             }
         }
@@ -139,7 +139,7 @@ pub fn handle_editor_action(
             let didx = spattershot.macos.display_index_at_cursor()
             sh.set_visible(false)
             ui_state.window_visible = false
-            timer.start(.Fullscreen, .None, didx, s_clamped)
+            timer.start(.Fullscreen, .None, didx, s_clamped, sh)
             ui_state.status_msg = "Timer ${s_clamped}s Fullscreen..."
         }
         .CaptureTimerPrev(secs) => {
@@ -154,7 +154,7 @@ pub fn handle_editor_action(
             }
             sh.set_visible(false)
             ui_state.window_visible = false
-            timer.start(.PreviousArea, .Some(r), 1u32, s_clamped)
+            timer.start(.PreviousArea, .Some(r), 1u32, s_clamped, sh)
             ui_state.status_msg = "Timer ${s_clamped}s Previous Area..."
         }
         .CaptureScrolling => {
@@ -168,21 +168,7 @@ pub fn handle_editor_action(
                 let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
                 persist_last_capture_rect(r, mut ui_state)
                 if run_screencapture_rect(r) is .Some(frame0) {
-                    let st = spattershot.core.StitchState.new()
-                    let _ = st.push_frame(frame0)
-                    let auto_sc = spattershot.macos.can_post_scroll()
-                    spattershot.macos.scroll_hud_show(r.x, r.y, r.w, r.h, auto_sc, ui_state.privacy_shield)
-                    let msg = if auto_sc { "Auto-scrolling..." } else { "Scroll manually, click +Snap or Done" }
-                    spattershot.macos.scroll_hud_update(st.frames_stitched, st.total_h, msg, auto_sc)
-                    scroll = ScrollSession {
-                        active: true,
-                        rect: r,
-                        auto_scroll: auto_sc,
-                        waiting_settle: false,
-                        next_step_at_ns: std.perf.now_ns() + 260_000_000u64,
-                        dup_streak: 0u32,
-                        stitch: move st,
-                    }
+                    scroll.start(r, frame0, sh)
                     return
                 }
             }

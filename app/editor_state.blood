@@ -193,45 +193,12 @@ pub struct TimerState {
     pub display_idx: u32 = 1u32
     pub fire_at_ns: u64 = 0u64
     pub last_shown_s: u32 = 0u32
-    pub panel: Option<CountdownPanel> = .None
-}
-
-pub struct ScrollSession {
-    pub active: bool = false
-    pub rect: spattershot.core.ScreenRect = spattershot.core.ScreenRect { x: 0, y: 0, w: 0u32, h: 0u32 }
-    pub auto_scroll: bool = false
-    pub waiting_settle: bool = false
-    pub next_step_at_ns: u64 = 0u64
-    pub dup_streak: u32 = 0u32
-    pub stitch: spattershot.core.StitchState
-}
-
-pub fn ScrollSession.inactive() -> ScrollSession {
-    ScrollSession {
-        active: false,
-        rect: spattershot.core.ScreenRect { x: 0, y: 0, w: 0u32, h: 0u32 },
-        auto_scroll: false,
-        waiting_settle: false,
-        next_step_at_ns: 0u64,
-        dup_streak: 0u32,
-        stitch: spattershot.core.StitchState.new(),
-    }
+    pub panel: Option<HudPanel<CountdownState, CountdownMsg>> = .None
 }
 
 pub struct PinEntry {
     pub id: u64
     pub doc: spattershot.core.Document
-}
-
-/// Computes auto-scroll pixel delta clamped to `min(clamp(rect_h * 45 / 100, 60, 460), rect_h * 55 / 100)`
-/// so short (<230pt) capture regions never jump >55-60% and miss vertical overlap.
-pub fn compute_auto_scroll_delta(rect_h: u32) -> i32 {
-    if rect_h <= 2u32 { return 1 }
-    let base_raw = (rect_h * 45u32 / 100u32).to_i32()
-    let clamped = if base_raw < 60 { 60 } else if base_raw > 460 { 460 } else { base_raw }
-    let cap = (rect_h * 55u32 / 100u32).to_i32()
-    let cap_safe = if cap < 1 { 1 } else { cap }
-    if clamped < cap_safe { clamped } else { cap_safe }
 }
 
 /// Pure cancellation of active timer and scroll states; returns `(had_timer, had_scroll)` so callers can close native HUDs.

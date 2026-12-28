@@ -159,9 +159,8 @@ test "Quick Access, Countdown HUD, and Scroll HUD lifecycles run cleanly without
         spattershot.macos.qa_close()
 
 
-        spattershot.macos.scroll_hud_show(100, 100, 400u32, 300u32, true, true)
-        spattershot.macos.scroll_hud_update(2u32, 520u32, "Stitched +220 px", false)
-        spattershot.macos.scroll_hud_close()
+        spattershot.macos.scroll_session(true)
+        spattershot.macos.scroll_session(false)
 
         spattershot.macos.overlay_destroy()
     }

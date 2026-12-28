@@ -1,0 +1,279 @@
+/// Scrolling capture: takes frames of one area while it scrolls, stitches them, and shows its controls.
+namespace spattershot.app
+
+pub const SCROLL_HUD_W: f32 = 368.0
+pub const SCROLL_HUD_H: f32 = 82.0
+
+@derive(Copy, Eq, Show)
+pub enum ScrollMsg { ToggleAuto, Snap, Done, Cancel }
+
+pub struct ScrollHudState {
+    pub frames: u32 = 0u32
+    pub height_px: u32 = 0u32
+    pub status: str = ""
+    pub auto_scroll: bool = false
+    /// Hides the Auto button where the app cannot scroll other windows.
+    pub can_auto: bool = true
+    pub clicked: Option<ScrollMsg> = .None
+}
+
+/// What the caller has to do after `ScrollSession.tick`.
+@derive(Copy, Eq, Show)
+pub enum ScrollStep { Running, Finish, Cancel }
+
+pub struct ScrollSession {
+    pub active: bool = false
+    pub rect: spattershot.core.ScreenRect = spattershot.core.ScreenRect { x: 0, y: 0, w: 0u32, h: 0u32 }
+    pub auto_scroll: bool = false
+    pub waiting_settle: bool = false
+    pub next_step_at_ns: u64 = 0u64
+    pub dup_streak: u32 = 0u32
+    pub stitch: spattershot.core.StitchState
+    /// The controls cover part of the area, so Linux hides them while it takes a frame.
+    pub covers_area: bool = false
+    pub panel: Option<HudPanel<ScrollHudState, ScrollMsg>> = .None
+}
+
+pub fn ScrollSession.inactive() -> ScrollSession {
+    ScrollSession { stitch: spattershot.core.StitchState.new() }
+}
+
+/// Computes auto-scroll pixel delta clamped to `min(clamp(rect_h * 45 / 100, 60, 460), rect_h * 55 / 100)`
+/// so short (<230pt) capture regions never jump >55-60% and miss vertical overlap.
+pub fn compute_auto_scroll_delta(rect_h: u32) -> i32 {
+    if rect_h <= 2u32 { return 1 }
+    let base_raw = (rect_h * 45u32 / 100u32).to_i32()
+    let clamped = if base_raw < 60 { 60 } else if base_raw > 460 { 460 } else { base_raw }
+    let cap = (rect_h * 55u32 / 100u32).to_i32()
+    let cap_safe = if cap < 1 { 1 } else { cap }
+    if clamped < cap_safe { clamped } else { cap_safe }
+}
+
+/// Places a `w` x `h` panel below, above, right, or left of `area`. An area that leaves no room gets
+/// it in the bottom right corner of the screen, and `true` for covering the area.
+pub fn place_beside(area: ui.Rect, screen: ui.Rect, w: f32, h: f32) -> (f32, f32, bool) {
+    let gap: f32 = 12.0
+    let right = screen.x + screen.w - w - gap
+    let bottom = screen.y + screen.h - h - gap
+    let left = screen.x + gap
+    let top = screen.y + gap
+    let mid_x = clamp_f32(area.x + (area.w - w) / 2.0, left, right)
+    let mid_y = clamp_f32(area.y + (area.h - h) / 2.0, top, bottom)
+    if area.y + area.h + gap <= bottom { return (mid_x, area.y + area.h + gap, false) }
+    if area.y - gap - h >= top { return (mid_x, area.y - gap - h, false) }
+    if area.x + area.w + gap <= right { return (area.x + area.w + gap, mid_y, false) }
+    if area.x - gap - w >= left { return (area.x - gap - w, mid_y, false) }
+    (right, bottom, true)
+}
+
+priv fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v > hi && hi >= lo { hi } else if v < lo { lo } else { v }
+}
+
+pub fn draw_scroll_hud(s: ScrollHudState, mut v: ui.View<ScrollMsg>) {
+    let card = v.style(hud_card_style(ui.Insets.all(12.0)))
+    let info = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_BOLD), color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let status = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(ui.Color.srgb(184u8, 214u8, 250u8, 1.0)) })
+    let unit = if s.frames == 1u32 { "frame" } else { "frames" }
+    v.col("scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: card }) { mut v =>
+        v.row("text", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center, gap: 10.0 }) { mut v =>
+            v.text("info", "${s.frames} ${unit} • ${s.height_px} px", info)
+            v.space()
+            v.text("status", s.status, status)
+        }
+        v.row("buttons", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0 }) { mut v =>
+            let w: f32 = if s.can_auto { 80.0 } else { 109.0 }
+            if s.can_auto {
+                let on = ui.Color.srgb(46u8, 107u8, 204u8, 0.95)
+                let off = ui.Color.srgb(56u8, 61u8, 77u8, 0.95)
+                hud_button(mut v, "auto", if s.auto_scroll { "Auto" } else { "Manual" }, w, if s.auto_scroll { on } else { off }, .ToggleAuto)
+            }
+            hud_button(mut v, "snap", "+Snap", w, ui.Color.srgb(51u8, 56u8, 71u8, 0.95), .Snap)
+            hud_button(mut v, "done", "Done", w, ui.Color.srgb(38u8, 148u8, 87u8, 0.95), .Done)
+            hud_button(mut v, "cancel", "Cancel", w, hud_red(), .Cancel)
+        }
+    }
+}
+
+pub fn on_scroll_hud(mut s: ScrollHudState, move msg: ScrollMsg, move cmds: ui.Cmds<ScrollMsg>) -> ui.Cmds<ScrollMsg> {
+    s.clicked = .Some(msg)
+    move cmds
+}
+
+/// Starts from the first frame of `rect` and shows the controls next to it.
+pub fn ScrollSession.start(
+    mut s: ScrollSession,
+    rect: spattershot.core.ScreenRect,
+    first: view image.Image,
+    sh: ui.Window,
+) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
+    s.close()
+    let stitch = spattershot.core.StitchState.new()
+    let _ = stitch.push_frame(first)
+    let can_auto = spattershot.macos.can_post_scroll()
+    let screen = hud_screen(sh)
+    // `rect` is in points on macOS and in pixels or toolkit units elsewhere; the frame tells which.
+    let k = if std.os.target() is .MacOs { 1.0 } else { first.w.to_f32() / rect.w.to_f32() / screen.scale }
+    let area = ui.Rect { x: rect.x.to_f32() * k, y: rect.y.to_f32() * k, w: rect.w.to_f32() * k, h: rect.h.to_f32() * k }
+    let (x, y, covers) = place_beside(area, screen.usable, SCROLL_HUD_W, SCROLL_HUD_H)
+    spattershot.macos.scroll_session(true)
+    let state = ScrollHudState {
+        frames: stitch.frames_stitched, height_px: stitch.total_h,
+        status: if can_auto { "Auto-scrolling..." } else { "Scroll manually, click +Snap or Done" },
+        auto_scroll: can_auto,
+        // macOS offers the button without the permission too, and then explains what is missing.
+        can_auto: can_auto || !(std.os.target() is .Linux),
+    }
+    let panel = HudPanel.open(
+        "SpatterShot Scrolling Capture", (SCROLL_HUD_W, SCROLL_HUD_H), (x, y), screen,
+        move state, draw_scroll_hud, on_scroll_hud
+    )
+    s = ScrollSession {
+        active: true, rect, auto_scroll: can_auto,
+        next_step_at_ns: std.perf.now_ns() + 260_000_000u64,
+        stitch: move stitch, covers_area: covers, panel: .Some(move panel),
+    }
+}
+
+/// Ends the session without a result and closes its controls.
+pub fn ScrollSession.close(mut s: ScrollSession) needs { ui.WindowHost, spattershot.macos.Sys } {
+    let old = std.mem.replace(mut s, ScrollSession.inactive())
+    match move old.panel {
+        .Some(p) => {
+            let q = move p
+            q.close()
+            spattershot.macos.scroll_session(false)
+        }
+        .None => {}
+    }
+}
+
+/// Ends the session and returns the stitched image.
+pub fn ScrollSession.finish(mut s: ScrollSession) -> image.Image needs { ui.WindowHost, spattershot.macos.Sys } {
+    let stitch = std.mem.replace(mut s.stitch, spattershot.core.StitchState.new())
+    s.close()
+    stitch.finalize()
+}
+
+priv fn ScrollSession.set_status(mut s: ScrollSession, height_px: u32, status: str) {
+    let held = std.mem.replace(mut s.panel, Option<HudPanel<ScrollHudState, ScrollMsg>>.None)
+    match move held {
+        .Some(p) => {
+            let q = move p
+            q.state.frames = s.stitch.frames_stitched
+            q.state.height_px = height_px
+            q.state.status = status.clone()
+            q.state.auto_scroll = s.auto_scroll
+            q.dirty = true
+            s.panel = .Some(move q)
+        }
+        .None => {}
+    }
+}
+
+priv fn ScrollSession.pump_panel(mut s: ScrollSession) -> Option<ScrollMsg> needs { ui.WindowHost } {
+    let held = std.mem.replace(mut s.panel, Option<HudPanel<ScrollHudState, ScrollMsg>>.None)
+    match move held {
+        .Some(p) => {
+            let q = move p
+            q.pump(draw_scroll_hud, on_scroll_hud)
+            let clicked = q.state.clicked
+            q.state.clicked = .None
+            s.panel = .Some(move q)
+            clicked
+        }
+        .None => .None
+    }
+}
+
+priv fn ScrollSession.show_panel(mut s: ScrollSession, visible: bool) needs { ui.WindowHost } {
+    let held = std.mem.replace(mut s.panel, Option<HudPanel<ScrollHudState, ScrollMsg>>.None)
+    match move held {
+        .Some(p) => { let q = move p; q.set_visible(visible); s.panel = .Some(move q) }
+        .None => {}
+    }
+}
+
+priv fn ScrollSession.take_frame(mut s: ScrollSession) -> Option<image.Image> needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let hide = s.covers_area && std.os.target() is .Linux
+    if hide {
+        s.show_panel(false)
+        spattershot.macos.sleep_ms(60u32)
+    }
+    let frame = run_screencapture_rect(s.rect)
+    if hide { s.show_panel(true) }
+    frame
+}
+
+/// Handles the controls and takes the next frame when it is due.
+pub fn ScrollSession.tick(mut s: ScrollSession) -> ScrollStep needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    match s.pump_panel() {
+        .Some(.Done) => { return .Finish }
+        .Some(.Cancel) => { return .Cancel }
+        .Some(.ToggleAuto) => s.toggle_auto()
+        .Some(.Snap) => { if s.snap() { return .Finish } }
+        .None => {}
+    }
+    let now = std.perf.now_ns()
+    if now < s.next_step_at_ns { return .Running }
+    if s.auto_scroll && !s.waiting_settle {
+        let x = s.rect.x + (s.rect.w / 2u32).to_i32()
+        let y = s.rect.y + (s.rect.h / 2u32).to_i32()
+        let _ = spattershot.macos.scroll_send_wheel(x, y, -compute_auto_scroll_delta(s.rect.h))
+        s.waiting_settle = true
+        s.next_step_at_ns = now + 220_000_000u64
+        return .Running
+    }
+    s.waiting_settle = false
+    if s.step() { return .Finish }
+    s.next_step_at_ns = std.perf.now_ns() + (if s.auto_scroll { 120_000_000u64 } else { 350_000_000u64 })
+    .Running
+}
+
+/// Takes and stitches one frame; `true` when the capture is complete.
+priv fn ScrollSession.step(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(frame) = s.take_frame() else { return false }
+    match s.stitch.push_frame(frame) {
+        .Added { total_h, .. } => {
+            s.dup_streak = 0u32
+            s.set_status(total_h, "Stitched ${s.stitch.frames_stitched} frames")
+        }
+        .Duplicate => {
+            s.dup_streak += 1u32
+            if s.auto_scroll && s.stitch.frames_stitched == 1u32 && s.dup_streak == 2u32 {
+                s.auto_scroll = false
+                s.set_status(s.stitch.total_h + s.stitch.footer_h, "Scroll manually, click Done")
+            } else if s.auto_scroll && s.stitch.frames_stitched >= 2u32 && s.dup_streak >= 3u32 {
+                return true
+            }
+        }
+        .NoMatch => s.set_status(s.stitch.total_h + s.stitch.footer_h, "Scroll slightly slower for overlap")
+        .LimitReached => { return true }
+    }
+    false
+}
+
+priv fn ScrollSession.snap(mut s: ScrollSession) -> bool needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.macos.Sys } {
+    let .Some(frame) = s.take_frame() else { return false }
+    match s.stitch.push_frame(frame) {
+        .Added { total_h, .. } => {
+            s.dup_streak = 0u32
+            s.set_status(total_h, "Snapped frame #${s.stitch.frames_stitched}")
+        }
+        .LimitReached => { return true }
+        _ => s.set_status(s.stitch.total_h + s.stitch.footer_h, "Scroll page before +Snap")
+    }
+    false
+}
+
+priv fn ScrollSession.toggle_auto(mut s: ScrollSession) needs { spattershot.macos.Sys } {
+    let height = s.stitch.total_h + s.stitch.footer_h
+    if !s.auto_scroll && !spattershot.macos.can_post_scroll() {
+        s.set_status(height, "Auto needs the Accessibility permission")
+        return
+    }
+    s.auto_scroll = !s.auto_scroll
+    s.waiting_settle = false
+    s.dup_streak = 0u32
+    s.set_status(height, if s.auto_scroll { "Auto-scrolling..." } else { "Manual scroll - use +Snap or Done" })
+}

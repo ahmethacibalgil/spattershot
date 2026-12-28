@@ -11,12 +11,6 @@ static uint32_t g_sel_h = 0;
 static bool g_cursor_hidden = false;
 
 
-static HWND g_scroll_hwnd = NULL;
-static uint32_t g_scroll_frames = 0;
-static uint32_t g_scroll_total_h = 0;
-static uint32_t g_scroll_auto = 0;
-static wchar_t g_scroll_status[256];
-static bool g_scroll_class_reg = false;
 
 typedef struct {
     bool done;
@@ -319,146 +313,10 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     return SendInput(1, &inp, sizeof(inp)) == 1 ? 1u : 0u;
 }
 
-static LRESULT CALLBACK scroll_hud_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        HBRUSH bg = CreateSolidBrush(RGB(20, 22, 32));
-        FillRect(hdc, &rc, bg);
-        DeleteObject(bg);
+// Only Linux has work to do here: it keeps shielded pins hidden while it takes frames.
+void spatter_scroll_session(uint32_t active) { (void)active; }
 
-        double scale = spatter_win_dpi_scale_for_hwnd(hwnd);
-        HFONT f = CreateFontW(-(int)(13.0 * scale), 0, 0, 0, FW_MEDIUM, FALSE, FALSE, FALSE,
-                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        HGDIOBJ old_f = f ? SelectObject(hdc, f) : NULL;
-
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(240, 242, 248));
-        wchar_t line[320];
-        _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"Frames: %u  H: %upx  %s",
-                     g_scroll_frames, g_scroll_total_h, g_scroll_status);
-        int pad = (int)(10.0 * scale);
-        int mid = (rc.bottom - rc.top) / 2;
-        RECT top = {pad, (int)(6.0 * scale), rc.right - pad, mid};
-        DrawTextW(hdc, line, -1, &top, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-
-        const wchar_t *labels[4] = {
-            g_scroll_auto ? L"Auto: ON" : L"Auto: OFF",
-            L"+Snap",
-            L"Done",
-            L"Cancel",
-        };
-        int bw = (rc.right - rc.left) / 4;
-        for (int i = 0; i < 4; ++i) {
-            RECT br = {i * bw + 4, mid + 2, (i + 1) * bw - 4, rc.bottom - 6};
-            COLORREF fill = (i == 0 && g_scroll_auto) ? RGB(37, 99, 235) : (i == 2 ? RGB(22, 163, 74) : (i == 3 ? RGB(127, 29, 29) : RGB(45, 55, 72)));
-            HBRUSH bb = CreateSolidBrush(fill);
-            FillRect(hdc, &br, bb);
-            DeleteObject(bb);
-            DrawTextW(hdc, labels[i], -1, &br, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        }
-
-        if (old_f) SelectObject(hdc, old_f);
-        if (f) DeleteObject(f);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    if (msg == WM_LBUTTONUP) {
-        int x = (int)(short)LOWORD(lp);
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        int w = rc.right - rc.left;
-        if (w > 0) {
-            int col = (x * 4) / w;
-            // Matches macOS order: [Auto] [+Snap] [Done] [Cancel]
-            if (col == 0) spatter_overlay_emit(SPATTER_OV_SCROLL_AUTO_TOGGLE, 0);
-            else if (col == 1) spatter_overlay_emit(SPATTER_OV_SCROLL_SNAP, 0);
-            else if (col == 2) spatter_overlay_emit(SPATTER_OV_SCROLL_FINISH, 0);
-            else spatter_overlay_emit(SPATTER_OV_SCROLL_CANCEL, 0);
-        }
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-void spatter_scroll_hud_show(int32_t rx, int32_t ry, uint32_t rw, uint32_t rh, uint32_t auto_scroll, uint32_t privacy_shield) {
-    if (!g_scroll_class_reg) {
-        WNDCLASSW wc;
-        ZeroMemory(&wc, sizeof(wc));
-        wc.lpfnWndProc = scroll_hud_proc;
-        wc.hInstance = GetModuleHandleW(NULL);
-        wc.lpszClassName = L"SpatterShotScrollHUD";
-        wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-        RegisterClassW(&wc);
-        g_scroll_class_reg = true;
-    }
-    g_scroll_auto = auto_scroll;
-    g_scroll_frames = 0;
-    g_scroll_total_h = 0;
-    wcsncpy_s(g_scroll_status, ARRAYSIZE(g_scroll_status), L"Ready", _TRUNCATE);
-
-    POINT anchor = { rx + (int)rw / 2, ry + (int)rh / 2 };
-    HMONITOR hmon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi;
-    ZeroMemory(&mi, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    if (!GetMonitorInfoW(hmon, &mi)) {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
-    }
-    double scale = spatter_win_dpi_scale_for_point(anchor);
-    int hud_w = (int)(380.0 * scale);
-    int hud_h = (int)(74.0 * scale);
-    int x = rx + ((int)rw - hud_w) / 2;
-    int y = ry + (int)rh + (int)(8.0 * scale);
-    if (y + hud_h > mi.rcWork.bottom - 8) {
-        y = ry - hud_h - (int)(8.0 * scale);
-    }
-    if (x < mi.rcWork.left + 8) x = mi.rcWork.left + 8;
-    if (y < mi.rcWork.top + 8) y = mi.rcWork.top + 8;
-    if (x + hud_w > mi.rcWork.right - 8) x = mi.rcWork.right - hud_w - 8;
-    if (y + hud_h > mi.rcWork.bottom - 8) y = mi.rcWork.bottom - hud_h - 8;
-
-    if (!g_scroll_hwnd) {
-        g_scroll_hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            L"SpatterShotScrollHUD", L"Scrolling Capture",
-            WS_POPUP, x, y, hud_w, hud_h,
-            NULL, NULL, GetModuleHandleW(NULL), NULL
-        );
-    } else {
-        SetWindowPos(g_scroll_hwnd, HWND_TOPMOST, x, y, hud_w, hud_h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-    if (g_scroll_hwnd) {
-        spatter_apply_privacy_shield(g_scroll_hwnd, privacy_shield);
-        ShowWindow(g_scroll_hwnd, SW_SHOWNOACTIVATE);
-        InvalidateRect(g_scroll_hwnd, NULL, TRUE);
-    }
-}
-
-void spatter_scroll_hud_update(uint32_t frames, uint32_t total_h, const uint8_t *status_ptr, uint64_t status_len, uint32_t auto_scroll) {
-    g_scroll_frames = frames;
-    g_scroll_total_h = total_h;
-    g_scroll_auto = auto_scroll;
-    g_scroll_status[0] = L'\0';
-    if (status_ptr && status_len > 0) {
-        wchar_t *w = spatter_utf8_to_wide(status_ptr, status_len);
-        if (w) {
-            wcsncpy_s(g_scroll_status, ARRAYSIZE(g_scroll_status), w, _TRUNCATE);
-            free(w);
-        }
-    }
-    if (g_scroll_hwnd) InvalidateRect(g_scroll_hwnd, NULL, TRUE);
-}
-
-void spatter_scroll_hud_close(void) {
-    if (g_scroll_hwnd) {
-        DestroyWindow(g_scroll_hwnd);
-        g_scroll_hwnd = NULL;
-    }
-}
+float spatter_primary_screen_height(void) { return 0.0f; }
 
 // Windows native screen capture helper (replaces macOS /usr/sbin/screencapture).
 // Captures an arbitrary virtual-screen rectangle into caller-allocated straight RGBA8 buffer.
@@ -669,10 +527,4 @@ uint32_t spatter_select_window_rect(void) {
 
 void spatter_win_pump_capture_windows(void) {
     MSG msg;
-    if (g_scroll_hwnd) {
-        while (PeekMessageW(&msg, g_scroll_hwnd, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
 }

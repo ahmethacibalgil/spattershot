@@ -337,6 +337,34 @@ static int run_app(const char *exe) {
             check("Esc closes that quick menu", wait_window(L"SpatterShotQuickAccess", NULL, 3000, true) == NULL);
         }
 
+        // Scrolling capture: its controls sit next to the area; Cancel brings the editor back.
+        SetForegroundWindow(found.hwnd);
+        Sleep(500);
+        SetCursorPos(200, 200);
+        key(VK_CONTROL, false);
+        key(VK_SHIFT, false);
+        press('L');
+        key(VK_SHIFT, true);
+        key(VK_CONTROL, true);
+        bool area = wait_window(L"SpatterShotRegionPicker", NULL, 5000, false) != NULL;
+        if (area) drag_area();
+        HWND hud = area ? wait_window(NULL, L"SpatterShot Scrolling Capture", 5000, false) : NULL;
+        check("Ctrl+Shift+L shows the scrolling controls", hud != NULL);
+        if (hud) {
+            Sleep(600);
+            RECT r;
+            GetWindowRect(hud, &r);
+            printf("scrolling controls at %ld,%ld size %ldx%ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
+            check("the scrolling controls sit below the area", r.top >= 400);
+            check("the scrolling controls do not take the keyboard", GetForegroundWindow() != hud);
+            SetCursorPos(r.left + (r.right - r.left) * 316 / 368, r.top + (r.bottom - r.top) * 54 / 82);
+            Sleep(200);
+            click();
+            check("Cancel closes the scrolling controls", wait_window(NULL, L"SpatterShot Scrolling Capture", 2000, true) == NULL);
+            Sleep(800);
+            check("the editor returns after the scrolling capture", IsWindowVisible(found.hwnd) != 0);
+        }
+
         // The default shortcut, an area selection, and the quick menu that follows.
         SetCursorPos(200, 200);
         key(VK_CONTROL, false);
