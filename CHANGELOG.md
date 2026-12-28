@@ -9,6 +9,7 @@
 - The quick menu, both as a ring and as a corner card, is one Blood panel on every platform. It has the same order, colors, and keys everywhere. Its keys work while the pointer is over it, and otherwise belong to the app you are using.
 
 ### Fixed
+- Windows: a settings file without shortcuts, for example from an older version, no longer switches to the macOS shortcuts.
 - Windows: an area picked with a quick drag ends where the button was released. It could be a few pixels short.
 - Automatic scrolling on Windows and Linux no longer keeps the pointer inside the captured area, which made Done and Cancel hard to press.
 - Windows, Linux: the editor's Ctrl shortcuts work again, such as undo, redo, duplicate, open, pin, zoom, and timed capture. Only `Ctrl+C` and `Ctrl+S` worked in 1.0.1.

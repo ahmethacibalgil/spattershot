@@ -518,8 +518,10 @@ pub fn AppSettings.to_json(s: AppSettings) -> str {
     std.json.encode<AppSettings>(s.sanitized())
 }
 
-pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings {
-    let def = AppSettings.defaults()
+pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings { AppSettings.from_json_or(raw, AppSettings.defaults()) }
+
+/// Settings from a file; whatever it does not say, or all of it when it is damaged, comes from `def`.
+pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings {
     let wire = try { std.json.decode<AppSettingsWire>(raw)? } catch {
         std.json.Bad { .. } => return def
     }

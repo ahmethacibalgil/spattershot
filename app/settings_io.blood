@@ -123,7 +123,7 @@ pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys
     }
     let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
     match raw_opt {
-        .Some(raw) => spattershot.core.AppSettings.from_json_or_default(raw)
+        .Some(raw) => spattershot.core.AppSettings.from_json_or(raw, default_settings_for_os())
         .None => default_settings_for_os()
     }
 }

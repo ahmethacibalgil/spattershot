@@ -858,3 +858,10 @@ test "a message for the desktop keeps its folder and is not repeated without it"
     assert s.toast_msg == "Saved to Desktop" && s.last_hud_toast_msg == s.toast_msg
     assert s.hud_toast.request is .Some(_) && s.hud_toast.request_ms == 3000u32
 }
+
+test "settings that a file does not mention come from the platform's defaults" {
+    let windows = spattershot.core.AppSettings { hotkey_preset: .CtrlShift4, save_dir: .Pictures, ..spattershot.core.AppSettings.defaults() }
+    let s = spattershot.core.AppSettings.from_json_or("{\"quick_access_style\":\"CornerCard\"}", windows)
+    assert s.quick_access_style == .CornerCard && s.hotkey_preset == .CtrlShift4 && s.save_dir == .Pictures
+    assert spattershot.core.AppSettings.from_json_or("{broken", windows).hotkey_preset == .CtrlShift4
+}
