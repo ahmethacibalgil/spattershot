@@ -3,7 +3,7 @@
 ; No hardcoded local user paths — uses Inno Setup constants only.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\windows-portable"

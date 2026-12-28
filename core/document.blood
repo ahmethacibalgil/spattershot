@@ -449,6 +449,9 @@ pub fn Document.set_suggestions(mut doc: Document, suggestions: Vec<RedactSugges
             enabled: true,
         })
     }
+    // Undo and redo go back to drawings, never to a time before the secrets were found.
+    for i in 0..doc.undo_stack.len() { doc.undo_stack[i].auto_redacts = clone_auto_redacts(doc.auto_redacts) }
+    for i in 0..doc.redo_stack.len() { doc.redo_stack[i].auto_redacts = clone_auto_redacts(doc.auto_redacts) }
     doc.auto_redact_active = true
     doc.render_gen += 1u64
 }

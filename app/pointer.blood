@@ -39,7 +39,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
             return (true, true)
         }
         if app.ui_state.text_ed.open {
-            let (fx, fy, fw, fh) = app.ui_state.text_ed.field_rect(vt, app.doc.base.w, app.doc.base.h)
+            let (fx, fy, fw, fh) = app.ui_state.text_ed.field_rect(vt)
             let (tx, ty) = (px - img_rect.x, py - img_rect.y)
             // The field handles clicks inside it, and the bars around the stage their own.
             if tx >= fx && ty >= fy && tx <= fx + fw && ty <= fy + fh { return (false, false) }

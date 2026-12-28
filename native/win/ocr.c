@@ -112,7 +112,7 @@ static BOOL CALLBACK load_ocr_dll_once(PINIT_ONCE once, PVOID param, PVOID *ctx)
         FreeLibrary(mod);
     }
 
-    ocr_debug_log("SpatterShot OCR: SpatterShotOcr.dll not found; OCR returning empty results.");
+    ocr_debug_log("SpatterShot OCR: SpatterShotOcr.dll not found; text recognition is not available.");
     return TRUE;
 }
 #endif
@@ -126,14 +126,11 @@ static char *dup_cstr_local(const char *src) {
     return out;
 }
 
-static char *dup_empty_ocr_json(void) {
-    return dup_cstr_local("[]");
-}
-
+// The recognized lines as JSON, or NULL when the text could not be read.
 static char *run_ocr_sync_impl(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h, uint32_t accurate) {
     (void)accurate;
     if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u || rgba_len < w * h * 4u) {
-        return dup_empty_ocr_json();
+        return NULL;
     }
 #ifdef SPATTER_ENABLE_WINRT_OCR
     extern char *spatter_winrt_ocr_rgba(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h);
@@ -151,7 +148,7 @@ static char *run_ocr_sync_impl(const uint8_t *rgba_ptr, uint64_t rgba_len, uint6
         }
     }
 #endif
-    return dup_empty_ocr_json();
+    return NULL;
 }
 
 static DWORD WINAPI ocr_worker_proc(LPVOID param) {

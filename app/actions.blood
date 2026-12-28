@@ -38,7 +38,7 @@ fn finishes_text(msg: Msg) -> bool {
     match msg {
         .CopyPng | .SavePng | .PinCurrent | .CopyOcrText | .Undo | .Redo | .ClearAnnotations | .ResetCrop
             | .HistoryPrev | .HistoryNext | .OpenClipboard | .OpenFile | .OpenRecent | .ToggleBeautify | .ToggleFrameMenu
-            | .ToggleAutoRedact | .HideWindow | .QuitApp => true
+            | .ToggleAutoRedact | .HideWindow | .RestartApp | .QuitApp => true
         _ => false
     }
 }
@@ -454,6 +454,7 @@ pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost
 }
 
 pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.quit_ask = false
     spattershot.native.set_cursor_hidden(false)
     app.ui_state.last_cursor_hidden = false
     let _ = app.sh.set_cursor(.Default)
@@ -465,11 +466,13 @@ pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, 
     if prev > 0 { let _ = app.sh.hide_to_app(prev) }
 }
 
-/// Quits, or asks first when drawings would be lost. Quitting again while it asks means yes.
+/// Quits, or asks first when drawings would be lost. Only the buttons answer the question: a held
+/// Cmd+Q arrives as many quits.
 pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     commit_text(mut app)
     // Without the permission macOS itself restarts the app, and the session is kept.
-    if app.ui_state.has_image && app.ui_state.screen_perm_ok && !app.ui_state.quit_ask {
+    if app.ui_state.has_image && app.ui_state.screen_perm_ok {
+        if app.ui_state.quit_ask { return }
         flush_archive(mut app)
         let at: Option<u64> = if app.doc.has_unsaved_work() { .Some(app.history.active_idx) } else { app.history.unsaved_slot() }
         if at is .Some(i) {

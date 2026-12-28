@@ -495,7 +495,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
 /// The text being typed, on the image where it will stay.
 fn draw_text_field(s: UiState, vt: ViewTransform, mut v: ui.View<Msg>) {
     if !s.text_ed.open { return }
-    let (x, y, w, h) = s.text_ed.field_rect(vt, s.base_w, s.base_h)
+    let (x, y, w, h) = s.text_ed.field_rect(vt)
     let scale = vt.pt_per_px
     let c = spattershot.core.annotation_color(s.active_color_idx)
     // Dark ink turns white on the dark background, as in the finished image.

@@ -305,11 +305,11 @@ static void append_dedup_line(std::vector<OcrLineOut> &all, OcrLineOut &&cand) {
 
 static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
     if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) {
-        return dup_cstr("[]");
+        return nullptr;
     }
     uint64_t needed = w * h * 4u;
     if (rgba_len < needed || needed > 0x7FFFFFFFull) {
-        return dup_cstr("[]");
+        return nullptr;
     }
 
     try {
@@ -321,7 +321,7 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
 
         OcrEngine engine = create_best_local_ocr_engine();
         if (!engine) {
-            return dup_cstr("[]");
+            return nullptr;
         }
 
         uint32_t max_dim = OcrEngine::MaxImageDimension();
@@ -352,7 +352,7 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
                 std::vector<uint8_t> tile_rgba = preprocess_ocr_tile(
                     rgba_ptr, w, tx, ty, tw, th, max_dim, proc_w, proc_h
                 );
-                if (tile_rgba.empty() || proc_w == 0 || proc_h == 0) continue;
+                if (tile_rgba.empty() || proc_w == 0 || proc_h == 0) return nullptr;
 
                 auto ibuf = CryptographicBuffer::CreateFromByteArray(
                     winrt::array_view<uint8_t const>(tile_rgba.data(), static_cast<uint32_t>(tile_rgba.size()))
@@ -445,7 +445,7 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
         out += "]";
         return dup_cstr(out);
     } catch (...) {
-        return dup_cstr("[]");
+        return nullptr;
     }
 }
 
@@ -483,7 +483,7 @@ extern "C" SPATTER_OCR_API char *spatter_winrt_ocr_rgba(
         if (th) {
             WaitForSingleObject(th, INFINITE);
             CloseHandle(th);
-            return ctx.result ? ctx.result : dup_cstr("[]");
+            return ctx.result;
         }
     }
     return run_winrt_ocr_body(rgba_ptr, rgba_len, w, h);

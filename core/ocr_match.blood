@@ -345,6 +345,56 @@ pub fn uncovered_lines(lines: [OcrLine], covered: [PxRect], img_w: u32, img_h: u
     out
 }
 
+/// Adds the parts of the image that `crop` cuts away.
+pub fn push_outside(crop: PxRect, img_w: u32, img_h: u32, mut out: Vec<PxRect>) {
+    let right = crop.x + crop.w
+    let bottom = crop.y + crop.h
+    if crop.y > 0u32 { out.push(PxRect.new(0u32, 0u32, img_w, crop.y)) }
+    if bottom < img_h { out.push(PxRect.new(0u32, bottom, img_w, img_h - bottom)) }
+    if crop.x > 0u32 { out.push(PxRect.new(0u32, 0u32, crop.x, img_h)) }
+    if right < img_w { out.push(PxRect.new(right, 0u32, img_w - right, img_h)) }
+}
+
+/// Puts one `[REDACTED:<kind>]` in place of the words of every secret in `hits`.
+/// Returns the new lines and the number of labels.
+pub fn label_secrets(lines: [OcrLine], hits: [RedactSuggestion], img_w: u32, img_h: u32) -> (Vec<OcrLine>, u32) {
+    let out: Vec<OcrLine> = []
+    let count: u32 = 0u32
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let words: Vec<OcrToken> = []
+        if l.tokens.is_empty() {
+            words.push(OcrToken { text: l.text.clone(), x: l.x, y: l.y, w: l.w, h: l.h })
+        }
+        for k in 0..l.tokens.len() { words.push(l.tokens[k].clone()) }
+        let kept: Vec<OcrToken> = []
+        let text = ""
+        let last_kind = ""
+        let changed = false
+        for k in 0..words.len() {
+            let t = words[k]
+            let r = vision_norm_to_px(t.x, t.y, t.w, t.h, img_w, img_h, 0u32)
+            let kind = ""
+            for n in 0..hits.len() {
+                if is_covered(r, [hits[n].rect], true) { kind = hits[n].kind.label(); break }
+            }
+            let word = t.text.clone()
+            if !kind.is_empty() {
+                changed = true
+                if kind == last_kind { continue }
+                word = "[REDACTED:${kind}]"
+                count += 1u32
+            }
+            last_kind = kind
+            text = if text.is_empty() { word.clone() } else { "${text} ${word}" }
+            kept.push(OcrToken { text: word, x: t.x, y: t.y, w: t.w, h: t.h })
+        }
+        if !changed { out.push(l.clone()); continue }
+        out.push(OcrLine { text, x: l.x, y: l.y, w: l.w, h: l.h, tokens: move kept })
+    }
+    (out, count)
+}
+
 /// With `slack`, a neighbour that is only touched at its edge does not count as covered.
 priv fn is_covered(r: PxRect, covered: [PxRect], slack: bool) -> bool {
     for i in 0..covered.len() {

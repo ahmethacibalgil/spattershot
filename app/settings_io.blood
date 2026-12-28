@@ -856,6 +856,7 @@ pub struct SessionSnapshot {
     pub crop: Option<spattershot.core.PxRect> = .None
     pub beautify: spattershot.core.BeautifyConfig = spattershot.core.BeautifyConfig {}
     pub next_step: u32 = 1u32
+    pub unscanned: bool = false
 }
 
 pub fn build_session_snapshot(
@@ -892,6 +893,7 @@ pub fn build_session_snapshot(
         crop: doc.crop,
         beautify: doc.beautify,
         next_step: doc.next_step,
+        unscanned: doc.unscanned,
     }
 }
 
@@ -927,6 +929,7 @@ pub fn restore_document_from_session(
     for i in 0..snap.auto_redacts.len() {
         doc.auto_redacts.push(spattershot.core.clone_auto_item(snap.auto_redacts[i]))
     }
+    doc.unscanned = snap.unscanned
     doc.bump_gen()
     doc
 }
@@ -1002,7 +1005,11 @@ pub fn save_resume_session(
 pub fn consume_resume_session() -> Option<(SessionSnapshot, Option<image.Image>)> needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     let .Some((meta_path, img_path)) = session_dir_paths() else { return .None }
     let raw_opt: Option<str> = try std.sys.Fs.read_text(meta_path)
-    let .Some(raw) = raw_opt else { return .None }
+    let .Some(raw) = raw_opt else {
+        let _ = try std.sys.Fs.remove(meta_path)
+        let _ = try std.sys.Fs.remove(img_path)
+        return .None
+    }
     let snap_opt = decode_session_json(raw)
     let img_opt: Option<image.Image> = match snap_opt {
         .Some(snap) => {

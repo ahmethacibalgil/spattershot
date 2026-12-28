@@ -939,11 +939,14 @@ test "only finished captures of the screen are stored, and only our own files ar
 }
 
 test "typed text stays inside the image, and edited text stays where it was" {
-    let t = TextEditorState { open: true, anchor_bx: 390, anchor_by: 5, w: 100u32, h: 30u32 }
-    let (x, y) = t.place(400u32, 200u32)
+    let t = TextEditorState { open: true, anchor_bx: 390, anchor_by: 5, w: 100u32, h: 30u32, bounds: spattershot.core.PxRect.new(0u32, 0u32, 400u32, 200u32) }
+    let (x, y) = t.place()
     assert x == 300 && y == 5
+    t.bounds = spattershot.core.PxRect.new(50u32, 20u32, 200u32, 100u32)
+    let (cx, cy) = t.place()
+    assert cx == 150 && cy == 20
     t.editing_idx = .Some(0u64)
-    let (ex, _) = t.place(400u32, 200u32)
+    let (ex, _) = t.place()
     assert ex == 390
 }
 
@@ -960,4 +963,44 @@ test "quitting asks only about drawings that were neither saved nor stored" {
     assert doc.has_unsaved_work()
     doc.stored_as = "2026-12-28_14-05-33"
     assert !doc.has_unsaved_work()
+}
+
+test "undo never brings back an image without its redactions" {
+    let doc = spattershot.core.Document.new(image.Image { w: 100u32, h: 100u32, pixels: Vec<u8>.filled(40000u64, 9u8) })
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(0u32, 0u32, 9u32, 9u32), dim_opacity: 100u8 })
+    doc.set_suggestions([spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(10u32, 10u32, 20u32, 8u32), kind: .Email, preview: "x" }])
+    assert doc.undo()
+    assert doc.annotations.is_empty()
+    assert doc.active_auto_count() == 1u64
+    assert doc.redo()
+    assert doc.active_auto_count() == 1u64
+}
+
+test "copied text labels secrets of several words and leaves out what the crop cuts away" {
+    let line = spattershot.core.OcrLine { text: "card 4532 1488 0343 6464 ok", x: 0.0, y: 0.5, w: 0.6, h: 0.1, tokens: [
+        word_at("card", 0.0), word_at("4532", 0.1), word_at("1488", 0.2), word_at("0343", 0.3), word_at("6464", 0.4), word_at("ok", 0.5),
+    ] }
+    let lines: Vec<spattershot.core.OcrLine> = [move line]
+    let hits = spattershot.core.detect_redactions_from_lines_filtered(lines, 1000u32, 100u32, spattershot.core.SecretFilter {})
+    assert hits.len() == 1u64
+    let (out, n) = spattershot.core.label_secrets(lines.view_of(), hits.view_of(), 1000u32, 100u32)
+    assert n == 1u32
+    assert out[0].text.starts_with("card [REDACTED:")
+    assert out[0].text.ends_with("] ok")
+    assert !out[0].text.contains("0343")
+
+    let cut: Vec<spattershot.core.PxRect> = []
+    spattershot.core.push_outside(spattershot.core.PxRect.new(0u32, 0u32, 195u32, 100u32), 1000u32, 100u32, mut cut)
+    let seen = spattershot.core.uncovered_lines(lines.view_of(), cut.view_of(), 1000u32, 100u32)
+    assert seen[0].text == "card 4532"
+}
+
+fn word_at(text: str, x: f64) -> spattershot.core.OcrToken { spattershot.core.OcrToken { text: text.clone(), x, y: 0.5, w: 0.08, h: 0.1 } }
+
+test "the ring listens at once only when it opened under the pointer" {
+    let screen = ui.Rect { x: 0.0, y: 30.0, w: 1400.0, h: 800.0 }
+    assert ring_is_under(.Some((700.0, 400.0)), screen)
+    assert ring_is_under(.None, screen)
+    assert !ring_is_under(.Some((700.0, 899.0)), screen)
+    assert !ring_is_under(.Some((2.0, 2.0)), screen)
 }

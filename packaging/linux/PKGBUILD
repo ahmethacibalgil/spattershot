@@ -1,5 +1,5 @@
 pkgname=spattershot
-pkgver=1.1.0
+pkgver=1.1.1
 pkgrel=1
 pkgdesc="0-Network GPU auto-redact screenshot studio"
 arch=('x86_64' 'aarch64')

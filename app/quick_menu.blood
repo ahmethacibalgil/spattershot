@@ -13,6 +13,8 @@ pub fn quick_ring() -> [spattershot.core.QuickKey; 6] { [.Copy, .Save, .Ocr, .Ed
 @derive(Copy, Eq, Show)
 pub enum QuickBadge {
     Clean
+    /// The search for secrets failed.
+    Unchecked
     Scanning
     Redacted(u64)
 }
@@ -20,6 +22,7 @@ pub enum QuickBadge {
 pub fn QuickBadge.label(b: QuickBadge) -> str {
     match b {
         .Clean => "Clean capture"
+        .Unchecked => "Not checked"
         .Scanning => "Scanning secrets..."
         .Redacted(n) => "${n} secret(s) redacted"
     }
@@ -46,6 +49,8 @@ pub struct QuickMenu {
     shield: bool = false
     badge: QuickBadge = .Clean
     listening: bool = false
+    /// The ring opened under the pointer, or nobody knows where the pointer is.
+    under_pointer: bool = true
     close_at_ns: u64 = 0u64
     panel: Option<HudPanel<QuickMenuState, spattershot.core.QuickKey>> = .None
     /// Invisible window that has the keyboard while the menu listens. Windows uses hotkeys instead.
@@ -126,6 +131,14 @@ pub fn ring_origin(pointer: Option<(f32, f32)>, screen: ui.Rect) -> (f32, f32) {
     )
 }
 
+/// Near an edge, or over a dock, the ring has to open beside the pointer. Then it must not take
+/// the keys of the app the user goes on typing in.
+pub fn ring_is_under(pointer: Option<(f32, f32)>, screen: ui.Rect) -> bool {
+    let .Some((px, py)) = pointer else { return true }
+    let (x, y) = ring_origin(pointer, screen)
+    px >= x && py >= y && px <= x + QUICK_RING && py <= y + QUICK_RING
+}
+
 pub fn card_origin(screen: ui.Rect, left: bool) -> (f32, f32) {
     let x = if left { screen.x + 20.0 } else { screen.x + screen.w - QUICK_CARD_W - 20.0 }
     (x, screen.y + screen.h - QUICK_CARD_H - 20.0)
@@ -179,6 +192,7 @@ fn quick_label(k: spattershot.core.QuickKey) -> (str, str) {
 fn badge_colors(b: QuickBadge) -> (ui.Color, ui.Color) {
     match b {
         .Clean => (ui.Color.srgb(36u8, 51u8, 71u8, 0.95), ui.Color.srgb(199u8, 224u8, 250u8, 1.0))
+        .Unchecked => (ui.Color.srgb(110u8, 28u8, 28u8, 0.95), ui.Color.srgb(255u8, 200u8, 200u8, 1.0))
         .Scanning => (ui.Color.srgb(115u8, 77u8, 15u8, 0.95), ui.Color.srgb(255u8, 219u8, 115u8, 1.0))
         .Redacted(_) => (ui.Color.srgb(20u8, 89u8, 51u8, 0.95), ui.Color.srgb(148u8, 245u8, 184u8, 1.0))
     }
@@ -311,8 +325,10 @@ fn on_nothing(mut _s: bool, move _m: spattershot.core.QuickKey, move cmds: ui.Cm
 fn QuickMenu.open_panel(mut m: QuickMenu, sh: ui.Window) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys } {
     let screen = hud_screen(sh)
     let size = if m.ring { (QUICK_RING, QUICK_RING) } else { (QUICK_CARD_W, QUICK_CARD_H) }
+    let pointer = hud_pointer(screen.scale)
+    m.under_pointer = ring_is_under(pointer, screen.usable)
     let at = if m.ring {
-        ring_origin(hud_pointer(screen.scale), screen.usable)
+        ring_origin(pointer, screen.usable)
     } else {
         card_origin(screen.usable, std.os.target() is .MacOs)
     }
@@ -385,7 +401,7 @@ pub fn QuickMenu.tick(mut m: QuickMenu, sh: ui.Window, timeout_s: u32, scanning:
     }
     // The ring opens under the pointer, so it listens at once. The card waits in its corner while
     // the user keeps typing elsewhere, so it listens only under the pointer.
-    m.listen(mut p, inside || (m.ring && !p.ptr_seen))
+    m.listen(mut p, inside || (m.ring && m.under_pointer && !p.ptr_seen))
     if picked is .None { picked = first_quick_key(p.keys.view_of()) }
     let c_held = std.mem.replace(mut m.catcher, Option<HudPanel<bool, spattershot.core.QuickKey>>.None)
     match move c_held {

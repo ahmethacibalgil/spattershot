@@ -175,7 +175,7 @@ static bool strbuf_append_json_str(char **buf, size_t *len, size_t *cap, const c
 static char *serialize_lines_json(const OcrLineVec *v) {
     char *out = NULL;
     size_t len = 0, cap = 0;
-    if (!strbuf_append(&out, &len, &cap, "[", 1)) return spatter_lnx_strdup("[]");
+    if (!strbuf_append(&out, &len, &cap, "[", 1)) return NULL;
     char num[160];
     for (size_t i = 0; i < v->count; ++i) {
         const OcrLine *l = &v->items[i];
@@ -203,7 +203,7 @@ static char *serialize_lines_json(const OcrLineVec *v) {
     return out;
 oom:
     free(out);
-    return spatter_lnx_strdup("[]");
+    return NULL;
 }
 
 // Deduplicate lines coming from overlapping tiles (matches native/win/winrt_ocr.cpp).
@@ -552,6 +552,7 @@ static void parse_tesseract_tsv(
     linevec_free(&tile_lines);
 }
 
+// The recognized lines as JSON, or NULL when the text could not be read.
 static char *run_tesseract_ocr_rgba(
     const uint8_t *rgba_ptr,
     uint64_t rgba_len,
@@ -560,14 +561,14 @@ static char *run_tesseract_ocr_rgba(
     bool accurate
 ) {
     if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) {
-        return spatter_lnx_strdup("[]");
+        return NULL;
     }
     uint64_t needed = w * h * 4ULL;
     if (rgba_len < needed) {
-        return spatter_lnx_strdup("[]");
+        return NULL;
     }
     if (!spatter_lnx_has_cmd("tesseract")) {
-        return spatter_lnx_strdup("[]");
+        return NULL;
     }
     pthread_once(&g_lang_once, detect_tess_lang);
 
@@ -596,7 +597,8 @@ static char *run_tesseract_ocr_rgba(
             );
             if (!pgm || proc_w == 0 || proc_h == 0) {
                 free(pgm);
-                continue;
+                linevec_free(&all);
+                return NULL;
             }
 
             char *argv[] = {
@@ -616,6 +618,11 @@ static char *run_tesseract_ocr_rgba(
                 );
             }
             free(tsv_buf);
+            if (rc != 0) {
+                // A part nobody looked at may hold secrets, so the whole scan has failed.
+                linevec_free(&all);
+                return NULL;
+            }
             if (!use_tiling || tx + tw >= full_w) break;
         }
         if (!use_tiling || ty + th >= full_h) break;
@@ -623,7 +630,7 @@ static char *run_tesseract_ocr_rgba(
 
     char *json = serialize_lines_json(&all);
     linevec_free(&all);
-    return json ? json : spatter_lnx_strdup("[]");
+    return json;
 }
 
 // ---- Public ABI (sync + async) ----

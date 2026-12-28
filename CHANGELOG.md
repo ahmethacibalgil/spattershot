@@ -1,18 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Changed
-- Text (`X`) is typed on the image, where it will stay, and no longer in a bar at the top. The cursor is ready at once, and color, size, and background change while you type. `Enter`, `Escape`, or a click beside the text places it, and so do copying, saving, and changing the tool. Before, some of these threw the text away.
-- A double-click on a text edits it in place, and so does a click with the text tool.
-- Closing the window for the first time says that SpatterShot keeps running in the menu bar or system tray.
-- Quitting asks first when an image has drawings that you did not save or copy.
-
-### Fixed
-- Letters typed right after a click with the text tool switched tools, because the text field did not have the keyboard.
-- Fast typing in a text field could lose letters.
-
-## 1.1.0 - 2026-12-28
+## 1.1.1 - 2026-12-28
 
 ### Added
 - Color picker (`I`): shows the color under the pointer, and a click copies it as `#RRGGBB`.
@@ -26,8 +14,18 @@
 - The message after a save is one Blood panel on every platform, at the top of the screen. A click opens the folder, on macOS and Linux too. Linux no longer sends it as a desktop notification.
 - The quick menu, both as a ring and as a corner card, is one Blood panel on every platform. It has the same order, colors, and keys everywhere. Its keys work while the pointer is over it, and otherwise belong to the app you are using.
 - Pinned screenshots are one Blood window on every platform. They open at their real size, move with a drag, and resize from the corner. Copy, Save, Edit, opacity, and Close appear under the pointer, the wheel changes the opacity, and a double-click opens the editor. Before, only macOS could resize them, and Windows had no Edit button.
+- Text (`X`) is typed on the image, where it will stay, and no longer in a bar at the top. The cursor is ready at once, and color, size, and background change while you type. `Enter`, `Escape`, or a click beside the text places it, and so do copying, saving, and changing the tool. Before, some of these threw the text away.
+- A double-click on a text edits it in place, and so does a click with the text tool.
+- Closing the window for the first time says that SpatterShot keeps running in the menu bar or system tray.
+- Quitting asks first when an image has drawings that you did not save or copy.
 
 ### Fixed
+- **Undo keeps the automatic redactions.** Undoing a step from before the search for secrets had finished took them off the image.
+- **A search for secrets that fails is no longer shown as "Clean capture".** The quick menu says "Not checked", the editor asks you to check the image yourself, and the image is not stored.
+- **The search for secrets always finishes.** Closing the quick menu early, or changing to another capture, could stop it, and the image then stayed without redactions.
+- **Copied text masks secrets that consist of several words,** such as card numbers with spaces, and everything that is redacted on the image. Words that you cropped away are left out.
+- An image that is restored after a restart is searched for secrets again if the search had not finished.
+- The quick ring leaves the keys to the app you are using when it could not open under the pointer.
 - Raw captures that a crash left in the private temporary folder are deleted at the next start, as intended. The cleanup never found them before.
 - Copied text leaves out words that you covered with the redaction tool. They were still in the copy before.
 - Windows: a settings file without shortcuts, for example from an older version, no longer switches to the macOS shortcuts.
@@ -35,6 +33,8 @@
 - Automatic scrolling on Windows and Linux no longer keeps the pointer inside the captured area, which made Done and Cancel hard to press.
 - Windows, Linux: the editor's Ctrl shortcuts work again, such as undo, redo, duplicate, open, pin, zoom, and timed capture. Only `Ctrl+C` and `Ctrl+S` worked in 1.0.1.
 - Linux: the quick menu shows up on Wayland. It opened as an invisible window before.
+- Letters typed right after a click with the text tool switched tools, because the text field did not have the keyboard.
+- Fast typing in a text field could lose letters.
 
 ## 1.0.1 - 2026-12-28
 

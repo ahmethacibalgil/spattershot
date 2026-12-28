@@ -16,6 +16,26 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     app.doc.keep = allow_qa
 }
 
+/// Looks for secrets in the open document. Until it is done, copying and saving wait.
+pub fn start_scan(mut app: AppState) needs { spattershot.native.Sys } {
+    let jid = spattershot.native.ocr_start_async(
+        app.doc.base.pixels.view_of(), app.doc.base.w.to_u64(), app.doc.base.h.to_u64(), app.ui_state.settings.ocr_accurate,
+    )
+    app.active_ocr_job = jid
+    app.ui_state.ocr_scanning = jid > 0u64
+    app.doc.unscanned = true
+    if jid == 0u64 { app.ui_state.show_toast(SCAN_FAILED, std.perf.now_ns()) }
+}
+
+/// After another document became the open one: a running scan belongs to the old one, and a
+/// document whose scan was interrupted is scanned again.
+pub fn follow_scan(mut app: AppState) needs { spattershot.native.Sys } {
+    cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
+    if app.ui_state.has_image && app.doc.unscanned { start_scan(mut app) }
+}
+
+pub const SCAN_FAILED: str = "Could not look for secrets - check the image before you share it"
+
 /// Makes `img` the open document, with the quick menu or in the editor. `scan` looks for secrets.
 pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     commit_text(mut app)
@@ -59,15 +79,13 @@ pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app:
             app.ui_state.sync_from_doc(app.doc, w, h)
         }
         if scan {
-            let jid = spattershot.native.ocr_start_async(
-                app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
-            )
-            app.active_ocr_job = jid
-            app.ui_state.ocr_scanning = jid > 0u64
-            app.doc.unscanned = true
+            start_scan(mut app)
+        } else {
+            app.active_ocr_job = 0u64
+            app.ui_state.ocr_scanning = false
         }
         app.ui_state.quick_menu.show(
-            render_qa_thumbnail(app.doc), if app.ui_state.ocr_scanning { .Scanning } else { .Clean },
+            render_qa_thumbnail(app.doc), if app.ui_state.ocr_scanning { .Scanning } else if app.doc.unscanned { .Unchecked } else { .Clean },
             app.ui_state.settings.quick_access_style == .Radial, app.ui_state.privacy_shield,
         )
         app.ui_state.status_msg = if app.ui_state.ocr_scanning {
@@ -79,12 +97,7 @@ pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app:
         app.ui_state.quick_menu.close()
         app.redraw()
         if scan {
-            let jid = spattershot.native.ocr_start_async(
-                app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
-            )
-            app.active_ocr_job = jid
-            app.ui_state.ocr_scanning = jid > 0u64
-            app.doc.unscanned = true
+            start_scan(mut app)
             app.ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
         } else {
             app.active_ocr_job = 0u64
@@ -342,6 +355,7 @@ pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.Window
     app.ui_state.text_ed = TextEditorState { font_size: app.ui_state.text_ed.font_size, with_bg: app.ui_state.text_ed.with_bg }
     app.ui_state.reset_zoom()
     app.redraw()
+    follow_scan(mut app)
     app.ui_state.show_toast("Capture ${target_idx + 1u64}/${app.history.len()}", std.perf.now_ns())
 }
 

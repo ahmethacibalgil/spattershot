@@ -133,7 +133,11 @@ fn store_capture(img: view image.Image, id: str) -> Option<str> needs { std.sys.
 priv fn store_doc(mut doc: spattershot.core.Document, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     match store_capture(render_doc_native(doc, .None), doc.stored_as) {
         .Some(id) => { doc.stored_as = id }
-        .None => { ui_state.show_toast("Could not store the capture in Recent Captures", std.perf.now_ns()) }
+        .None => {
+            // The older copy, if any, is no longer this image.
+            doc.stored_as = ""
+            ui_state.show_toast("Could not store the capture in Recent Captures", std.perf.now_ns())
+        }
     }
     // Also after a failure: the next change tries again, not the next round of the loop.
     doc.mark_stored()
@@ -238,8 +242,17 @@ pub fn on_open_recent_item(id: str, mut app: AppState) needs { ui.WindowHost, st
     }
 }
 
+/// Open captures whose stored copy was deleted count as unsaved again. An empty `id` means all.
+fn unlink_stored(id: str, mut app: AppState) {
+    if id.is_empty() || app.doc.stored_as == id { app.doc.stored_as = "" }
+    for i in 0u64..app.history.docs.len() {
+        if id.is_empty() || app.history.docs[i].stored_as == id { app.history.docs[i].stored_as = "" }
+    }
+}
+
 pub fn on_delete_recent_item(id: str, mut app: AppState) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
     forget_stored(id)
+    unlink_stored(id, mut app)
     app.ui_state.recent.confirm = false
     load_recent(mut app)
 }
@@ -254,6 +267,7 @@ pub fn on_delete_all_recent(mut app: AppState) needs { ui.WindowHost, std.sys.Fs
         let ids = archive_ids(dir)
         for i in 0u64..ids.len() { drop_archived(dir, ids[i]) }
     }
+    unlink_stored("", mut app)
     load_recent(mut app)
     app.ui_state.status_msg = "Deleted all recent captures"
 }

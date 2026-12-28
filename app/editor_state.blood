@@ -614,23 +614,27 @@ pub struct TextEditorState {
     pub w: u32 = 0u32
     pub h: u32 = 0u32
     pub font_px: u32 = 24u32
+    /// The part of the image that is not cropped away.
+    pub bounds: spattershot.core.PxRect = spattershot.core.PxRect { x: 0u32, y: 0u32, w: 0u32, h: 0u32 }
     pub draft: str = ""
     pub font_size: u32 = 24u32
     pub with_bg: bool = true
 }
 
-/// Where the finished text goes. New text moves left or up when it would leave the image.
-pub fn TextEditorState.place(t: TextEditorState, base_w: u32, base_h: u32) -> (i32, i32) {
+/// Where the finished text goes. New text moves left or up when it would leave the visible image.
+pub fn TextEditorState.place(t: TextEditorState) -> (i32, i32) {
     if t.editing_idx is .Some(_) { return (t.anchor_bx, t.anchor_by) }
-    let max_x = if base_w > t.w { (base_w - t.w).to_i32() } else { 0 }
-    let max_y = if base_h > t.h { (base_h - t.h).to_i32() } else { 0 }
-    (if t.anchor_bx < 0 { 0 } else if t.anchor_bx > max_x { max_x } else { t.anchor_bx },
-     if t.anchor_by < 0 { 0 } else if t.anchor_by > max_y { max_y } else { t.anchor_by })
+    let b = t.bounds
+    let (x0, y0) = (b.x.to_i32(), b.y.to_i32())
+    let max_x = if b.w > t.w { x0 + (b.w - t.w).to_i32() } else { x0 }
+    let max_y = if b.h > t.h { y0 + (b.h - t.h).to_i32() } else { y0 }
+    (if t.anchor_bx < x0 { x0 } else if t.anchor_bx > max_x { max_x } else { t.anchor_bx },
+     if t.anchor_by < y0 { y0 } else if t.anchor_by > max_y { max_y } else { t.anchor_by })
 }
 
 /// The text field on the canvas as x, y, width, and height in points, with room for the caret.
-pub fn TextEditorState.field_rect(t: TextEditorState, vt: ViewTransform, base_w: u32, base_h: u32) -> (f32, f32, f32, f32) {
-    let (bx, by) = t.place(base_w, base_h)
+pub fn TextEditorState.field_rect(t: TextEditorState, vt: ViewTransform) -> (f32, f32, f32, f32) {
+    let (bx, by) = t.place()
     let (lx, ly) = base_to_canvas_local(vt, bx.to_f32(), by.to_f32())
     let w = (t.w.to_f32() + t.font_px.to_f32() * 0.7) * vt.pt_per_px
     let h = t.h.to_f32() * vt.pt_per_px

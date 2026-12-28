@@ -211,7 +211,6 @@ uint64_t spatter_ocr_start(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t 
     bool use_accurate = (accurate != 0u);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         char *res = run_vision_ocr_rgba((const uint8_t *)owned.bytes, (uint64_t)owned.length, w, h, use_accurate);
-        if (!res) res = strdup("[]");
         os_unfair_lock_lock(&g_ocr_lock);
         if (!g_ocr_destroyed && g_ocr_pipe_gen == pipe_gen && g_ocr_latest_job == job_id) {
             if (g_ocr_ready_json) free(g_ocr_ready_json);

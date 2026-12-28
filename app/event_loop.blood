@@ -14,6 +14,7 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
         app.ui_state.privacy_shield = snap.privacy_shield
         if app.ui_state.privacy_shield { let _ = app.sh.set_screen_share_private(true) }
         app.redraw()
+        follow_scan(mut app)
         app.sh.set_visible(true)
         app.ui_state.window_visible = true
         let msg = if snap.waiting_permission && app.ui_state.screen_perm_ok {
@@ -378,7 +379,10 @@ fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandH
                     quick_scan_done(hc, mut app)
                 }
                 .None => {
-                    app.ui_state.status_msg = "Ready (${app.doc.base.w}x${app.doc.base.h})"
+                    app.ui_state.status_msg = SCAN_FAILED
+                    app.ui_state.show_toast(SCAN_FAILED, std.perf.now_ns())
+                    // An action that waited for the scan does not run on an unchecked image.
+                    app.ui_state.quick_menu.pending = .None
                     quick_scan_done(0u64, mut app)
                 }
             }

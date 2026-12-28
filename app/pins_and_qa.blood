@@ -106,6 +106,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
             let _ = remove_pin_by_idx(mut app.pins, idx)
         }
         .Edit => {
+            commit_text(mut app)
             app.pins[idx].close_panel()
             if remove_pin_by_idx(mut app.pins, idx) is .Some(entry) {
                 app.ui_state.quick_menu.close()
@@ -165,8 +166,23 @@ pub fn perform_copy_ocr_text(
     for i in 0u64..doc.annotations.len() {
         if doc.annotations[i] is .ManualRedact { rect, .. } { covered.push(rect) }
     }
+    if doc.crop is .Some(c) { spattershot.core.push_outside(c, doc.base.w, doc.base.h, mut covered) }
     let visible = spattershot.core.uncovered_lines(doc.ocr_lines.view_of(), covered.view_of(), doc.base.w, doc.base.h)
-    let (text, masked_n) = spattershot.core.extract_ocr_text_with_privacy(
+    let secret_n: u32 = 0u32
+    if ui_state.settings.ocr_mask_secrets {
+        // Secrets of several words, such as card numbers, are only found in whole lines.
+        let hits = spattershot.core.detect_redactions_from_lines_filtered(doc.ocr_lines, doc.base.w, doc.base.h, ui_state.settings.filter)
+        if doc.auto_redact_active {
+            for i in 0u64..doc.auto_redacts.len() {
+                let a = doc.auto_redacts[i]
+                if a.enabled { hits.push(spattershot.core.RedactSuggestion { rect: a.rect, kind: a.kind, preview: "" }) }
+            }
+        }
+        let (labelled, n) = spattershot.core.label_secrets(visible.view_of(), hits.view_of(), doc.base.w, doc.base.h)
+        visible = move labelled
+        secret_n = n
+    }
+    let (text, word_n) = spattershot.core.extract_ocr_text_with_privacy(
         visible.view_of(),
         doc.crop,
         doc.base.w,
@@ -174,6 +190,7 @@ pub fn perform_copy_ocr_text(
         ui_state.settings.filter,
         ui_state.settings.ocr_mask_secrets,
     )
+    let masked_n = secret_n + word_n
     let hidden_n = masked_n
     let all = text.clone()
     for i in 0u64..codes.len() {
@@ -294,13 +311,15 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
                 if app.ui_state.window_visible {
                     app.redraw()
                 }
+                follow_scan(mut app)
             } else {
                 clear_deleted_cache_and_ui(mut app.cache, mut app.ui_state)
             }
             app.ui_state.status_msg = "Discarded capture"
         }
         .Dismiss => {
-            cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
+            // The scan goes on: the capture stays in the editor.
+            app.ui_state.quick_menu.pending = .None
             app.ui_state.quick_menu.close()
         }
     }
@@ -309,7 +328,7 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
 /// Shows the result of the scan in the quick menu and runs the action that waited for it.
 pub fn quick_scan_done(secrets: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     if !app.ui_state.quick_menu.active { return }
-    app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), if secrets > 0u64 { .Redacted(secrets) } else { .Clean })
+    app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), if app.doc.unscanned { .Unchecked } else if secrets > 0u64 { .Redacted(secrets) } else { .Clean })
     if app.ui_state.quick_menu.pending is .Some(act) {
         app.ui_state.quick_menu.pending = .None
         run_quick_action(act, mut app)

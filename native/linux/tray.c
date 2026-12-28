@@ -6,6 +6,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -125,6 +126,10 @@ int spatter_lnx_run_argv_cap(
         }
     }
 
+    // A command that ends without reading its input must not end this app.
+    struct sigaction pipe_act;
+    if (sigaction(SIGPIPE, NULL, &pipe_act) == 0 && pipe_act.sa_handler == SIG_DFL) signal(SIGPIPE, SIG_IGN);
+
     pid_t pid = fork();
     if (pid < 0) {
         if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
@@ -151,6 +156,7 @@ int spatter_lnx_run_argv_cap(
         }
         int errdn = open("/dev/null", O_WRONLY);
         if (errdn >= 0) { dup2(errdn, STDERR_FILENO); close(errdn); }
+        signal(SIGPIPE, SIG_DFL);
         execvp(argv[0], argv);
         _exit(127);
     }
