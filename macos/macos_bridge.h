@@ -34,7 +34,6 @@
 #define SPATTER_OV_SCROLL_AUTO_TOGGLE 22u
 #define SPATTER_OV_SCROLL_SNAP       23u
 
-#define SPATTER_OV_TIMER_CANCEL      25u
 
 #define SPATTER_OV_PIN_COPY          30u
 #define SPATTER_OV_PIN_EDIT          31u
@@ -159,9 +158,6 @@ uint32_t spatter_selected_w(void);
 uint32_t spatter_selected_h(void);
 uint32_t spatter_display_index_at_cursor(void);
 void spatter_sleep_ms(uint32_t ms);
-void spatter_countdown_show(uint32_t seconds, uint32_t privacy_shield);
-void spatter_countdown_update(uint32_t seconds);
-void spatter_countdown_close(void);
 
 // F3: Scrolling Capture Control & HUD
 uint32_t spatter_can_post_scroll(void);

@@ -186,7 +186,6 @@ pub enum TimerTarget {
     PreviousArea
 }
 
-@derive(Copy, Eq, Show)
 pub struct TimerState {
     pub active: bool = false
     pub target: TimerTarget = .Area
@@ -194,6 +193,7 @@ pub struct TimerState {
     pub display_idx: u32 = 1u32
     pub fire_at_ns: u64 = 0u64
     pub last_shown_s: u32 = 0u32
+    pub panel: Option<CountdownPanel> = .None
 }
 
 pub struct ScrollSession {

@@ -1,0 +1,157 @@
+/// Countdown shown before a timed capture. One Blood window for macOS, Windows, and Linux.
+namespace spattershot.app
+
+pub const COUNTDOWN_W: f32 = 140.0
+pub const COUNTDOWN_H: f32 = 56.0
+const COUNTDOWN_TOP_GAP: f32 = 20.0
+
+@derive(Copy, Eq, Show)
+pub enum CountdownMsg { Cancel }
+
+@derive(Copy, Eq, Show)
+pub struct CountdownState {
+    pub seconds: u32 = 0u32
+    pub cancelled: bool = false
+}
+
+pub struct CountdownPanel {
+    sh: ui.Window
+    scene: ui.Scene<CountdownMsg>
+    pub state: CountdownState
+    ptr_x: f32
+    ptr_y: f32
+}
+
+pub fn draw_countdown(s: CountdownState, mut v: ui.View<CountdownMsg>) {
+    let card = v.style(ui.Style {
+        radius: 14.0, bg: .Some(ui.Color.srgb(20u8, 23u8, 33u8, 0.94)),
+        border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 0.18)),
+        pad: ui.Insets { left: 14.0, right: 12.0, top: 0.0, bottom: 0.0 },
+    })
+    let digits = v.style(ui.Style { font: ui.Font.sized(24.0, ui.FACE_BOLD), color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)) })
+    let button = v.style(ui.Style {
+        radius: 8.0, bg: .Some(ui.Color.srgb(140u8, 41u8, 46u8, 0.90)),
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(255u8, 255u8, 255u8, 1.0)),
+    })
+    v.row("countdown", ui.Box { w: .Fill, h: .Fill, align: .Center, style: card }) { mut v =>
+        v.text("seconds", "${s.seconds}", digits)
+        v.space()
+        v.row("cancel", ui.Box { w: .Fixed(64.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: button }) { mut v =>
+            v.text("cancel_label", "Cancel", button)
+        }
+        v.on_click(.Cancel)
+    }
+}
+
+pub fn on_countdown(mut s: CountdownState, move msg: CountdownMsg, move cmds: ui.Cmds<CountdownMsg>) -> ui.Cmds<CountdownMsg> {
+    match msg { .Cancel => s.cancelled = true }
+    move cmds
+}
+
+/// Top centre of the screen's usable area. macOS measures from the bottom left, the others from the top left.
+pub fn countdown_origin(area: ui.Rect, top_left: bool) -> (f32, f32) {
+    let x = area.x + (area.w - COUNTDOWN_W) / 2.0
+    let y = if top_left { area.y + COUNTDOWN_TOP_GAP } else { area.y + area.h - COUNTDOWN_H - COUNTDOWN_TOP_GAP }
+    (x, y)
+}
+
+/// Opens the countdown on the screen under the pointer without taking the keyboard from the active app.
+pub fn CountdownPanel.open(seconds: u32) -> CountdownPanel needs { ui.WindowHost, ui.WaylandHost } {
+    let sh = ui.Window.open_layer(
+        COUNTDOWN_W, COUNTDOWN_H, "SpatterShot Countdown", ui.tokens.Theme.Dark,
+        ui.SurfaceMode.OverlayHud { start_hidden: true },
+        ui.WaylandOptions { top: .Some(COUNTDOWN_TOP_GAP.to_i32()) }
+    )
+    if sh.display_at_pointer() is .Some(d) {
+        let (x, y) = countdown_origin(d.visible_rect(), d.top_left_origin())
+        let _ = sh.set_panel_origin(x, y)
+    }
+    let _ = sh.set_screen_share_private(true) // never part of the capture
+    let scene = ui.Scene.open_in<CountdownMsg>(2, 16, COUNTDOWN_W, COUNTDOWN_H)
+    scene.set_pixel_scale(query_backing_scale(sh))
+    let p = CountdownPanel { sh: move sh, scene: move scene, state: CountdownState { seconds }, ptr_x: 0.0, ptr_y: 0.0 }
+    p.sh.set_visible(true)
+    p.render(true)
+    p
+}
+
+priv fn CountdownPanel.render(mut p: CountdownPanel, changed: bool) needs { ui.WindowHost } {
+    if changed {
+        p.scene.invalidate()
+        p.scene.input_with(mut p.state, .Tick { now_ns: std.perf.now_ns() }, draw_countdown, on_countdown)
+    }
+    let kind = p.scene.step_host_with(p.state, mut p.sh, draw_countdown)
+    if !(kind is ui.engine.FrameKind.Idle) {
+        let _ = p.sh.present(mut p.scene, kind, p.scene.wants_frame())
+    }
+}
+
+/// Handles input and redraws; `true` once the user pressed Cancel.
+pub fn CountdownPanel.pump(mut p: CountdownPanel, seconds: u32) -> bool needs { ui.WindowHost } {
+    let changed = seconds != p.state.seconds
+    p.state.seconds = seconds
+    let evs: [ui.engine.HostEvent; 16] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 16]
+    let n = p.sh.poll(0u64, mut evs)
+    for i in 0..n {
+        let ev = evs[i]
+        if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+            p.ptr_x = ev.a.to_f32() / 16.0
+            p.ptr_y = ev.b.to_f32() / 16.0
+        }
+        if ev.kind == ui.engine.EV_RESIZE {
+            p.scene.set_pixel_scale(query_backing_scale(p.sh))
+            changed = true
+        }
+        if ev.input(p.ptr_x, p.ptr_y) is .Some(inp) {
+            p.scene.input_with(mut p.state, inp, draw_countdown, on_countdown)
+        }
+    }
+    p.render(changed)
+    p.state.cancelled
+}
+
+pub fn CountdownPanel.close(mut p: CountdownPanel) needs { ui.WindowHost } {
+    p.sh.set_visible(false)
+    p.sh.close()
+}
+
+/// Starts a timed capture and shows its countdown. The time starts once the countdown is visible.
+pub fn TimerState.start(
+    mut t: TimerState,
+    target: TimerTarget,
+    rect: Option<spattershot.core.ScreenRect>,
+    display_idx: u32,
+    seconds: u32,
+) needs { ui.WindowHost, ui.WaylandHost } {
+    t.close_panel()
+    let panel = CountdownPanel.open(seconds)
+    t = TimerState {
+        active: true, target, rect, display_idx,
+        fire_at_ns: std.perf.now_ns() + seconds.to_u64() * 1_000_000_000u64,
+        last_shown_s: seconds,
+        panel: .Some(move panel),
+    }
+}
+
+pub fn TimerState.close_panel(mut t: TimerState) needs { ui.WindowHost } {
+    let held = std.mem.replace(mut t.panel, Option<CountdownPanel>.None)
+    match move held {
+        .Some(p) => { let q = move p; q.close() }
+        .None => {}
+    }
+}
+
+/// Redraws the countdown and handles its input; `true` once the user pressed Cancel.
+pub fn TimerState.pump_panel(mut t: TimerState, seconds: u32) -> bool needs { ui.WindowHost } {
+    t.last_shown_s = seconds
+    let held = std.mem.replace(mut t.panel, Option<CountdownPanel>.None)
+    match move held {
+        .Some(p) => {
+            let q = move p
+            let cancelled = q.pump(seconds)
+            t.panel = .Some(move q)
+            cancelled
+        }
+        .None => false
+    }
+}

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- The countdown before a timed capture looks and works the same on macOS, Windows, and Linux, with a Cancel button everywhere. It is one Blood window now and replaces three native ones.
+
 ### Fixed
 - Windows, Linux: the editor's Ctrl shortcuts work again, such as undo, redo, duplicate, open, pin, zoom, and timed capture. Only `Ctrl+C` and `Ctrl+S` worked in 1.0.1.
 - Linux: the quick menu shows up on Wayland. It opened as an invisible window before.

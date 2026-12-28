@@ -45,7 +45,7 @@ pub fn handle_editor_action(
     mut timer: TimerState,
     mut scroll: ScrollSession,
     mut pins: Vec<PinEntry>,
-) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     match move msg {
         .CaptureArea => {
             prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh)
@@ -126,15 +126,7 @@ pub fn handle_editor_action(
             if spattershot.macos.select_screen_rect() is .Some(cr) {
                 let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
                 persist_last_capture_rect(r, mut ui_state)
-                timer = TimerState {
-                    active: true,
-                    target: .Area,
-                    rect: .Some(r),
-                    display_idx: 1u32,
-                    fire_at_ns: std.perf.now_ns() + s_clamped.to_u64() * 1_000_000_000u64,
-                    last_shown_s: s_clamped,
-                }
-                spattershot.macos.countdown_show(s_clamped, ui_state.privacy_shield)
+                timer.start(.Area, .Some(r), 1u32, s_clamped)
                 ui_state.status_msg = "Timer ${s_clamped}s - open your menu or tooltip..."
             }
         }
@@ -147,15 +139,7 @@ pub fn handle_editor_action(
             let didx = spattershot.macos.display_index_at_cursor()
             sh.set_visible(false)
             ui_state.window_visible = false
-            timer = TimerState {
-                active: true,
-                target: .Fullscreen,
-                rect: .None,
-                display_idx: didx,
-                fire_at_ns: std.perf.now_ns() + s_clamped.to_u64() * 1_000_000_000u64,
-                last_shown_s: s_clamped,
-            }
-            spattershot.macos.countdown_show(s_clamped, ui_state.privacy_shield)
+            timer.start(.Fullscreen, .None, didx, s_clamped)
             ui_state.status_msg = "Timer ${s_clamped}s Fullscreen..."
         }
         .CaptureTimerPrev(secs) => {
@@ -170,15 +154,7 @@ pub fn handle_editor_action(
             }
             sh.set_visible(false)
             ui_state.window_visible = false
-            timer = TimerState {
-                active: true,
-                target: .PreviousArea,
-                rect: .Some(r),
-                display_idx: 1u32,
-                fire_at_ns: std.perf.now_ns() + s_clamped.to_u64() * 1_000_000_000u64,
-                last_shown_s: s_clamped,
-            }
-            spattershot.macos.countdown_show(s_clamped, ui_state.privacy_shield)
+            timer.start(.PreviousArea, .Some(r), 1u32, s_clamped)
             ui_state.status_msg = "Timer ${s_clamped}s Previous Area..."
         }
         .CaptureScrolling => {

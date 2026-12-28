@@ -36,7 +36,6 @@ pub const OV_SCROLL_CANCEL: u32 = 21u32
 pub const OV_SCROLL_AUTO_TOGGLE: u32 = 22u32
 pub const OV_SCROLL_SNAP: u32 = 23u32
 
-pub const OV_TIMER_CANCEL: u32 = 25u32
 
 pub const OV_PIN_COPY: u32 = 30u32
 pub const OV_PIN_EDIT: u32 = 31u32
@@ -144,9 +143,6 @@ pub shareable extern service Sys {
     priv fn selected_h() -> u32 = "spatter_selected_h";
     priv fn display_index_at_cursor() -> u32 = "spatter_display_index_at_cursor";
     priv fn sleep_ms(ms: u32) = "spatter_sleep_ms";
-    priv fn countdown_show(seconds: u32, privacy_shield: u32) = "spatter_countdown_show";
-    priv fn countdown_update(seconds: u32) = "spatter_countdown_update";
-    priv fn countdown_close() = "spatter_countdown_close";
     priv fn can_post_scroll() -> u32 = "spatter_can_post_scroll";
     priv fn scroll_send_wheel(screen_x: i32, screen_y: i32, delta_px: i32) -> u32 = "spatter_scroll_send_wheel";
     priv fn scroll_hud_show(rx: i32, ry: i32, rw: u32, rh: u32, auto_scroll: u32, privacy_shield: u32) = "spatter_scroll_hud_show";
@@ -468,18 +464,6 @@ pub fn display_index_at_cursor() -> u32 needs { Sys } {
 
 pub fn sleep_ms(ms: u32) needs { Sys } {
     Sys.sleep_ms(ms)
-}
-
-pub fn countdown_show(seconds: u32, privacy_shield: bool) needs { Sys } {
-    Sys.countdown_show(seconds, if privacy_shield { 1u32 } else { 0u32 })
-}
-
-pub fn countdown_update(seconds: u32) needs { Sys } {
-    Sys.countdown_update(seconds)
-}
-
-pub fn countdown_close() needs { Sys } {
-    Sys.countdown_close()
 }
 
 // ---- F3: Scrolling Capture Control & HUD ----

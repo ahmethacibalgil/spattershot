@@ -196,6 +196,43 @@ static int marker_width(void) {
     return hi < lo ? 0 : hi - lo + 1;
 }
 
+static void drag_area(void) {
+    Sleep(500);
+    INPUT in;
+    ZeroMemory(&in, sizeof(in));
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    SendInput(1, &in, sizeof(in));
+    for (int i = 0; i <= 10; ++i) { SetCursorPos(200 + i * 30, 200 + i * 20); Sleep(30); }
+    in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(1, &in, sizeof(in));
+}
+
+// Waits up to `ms` for a visible window to appear or, with `gone`, to disappear.
+static HWND wait_window(const wchar_t *cls, const wchar_t *title, int ms, bool gone) {
+    HWND h = NULL;
+    for (int t = 0; t <= ms; t += 20) {
+        h = FindWindowW(cls, title);
+        if (h && !IsWindowVisible(h)) h = NULL;
+        if ((h == NULL) == gone) break;
+        Sleep(20);
+    }
+    return h;
+}
+
+// Ctrl+Alt+3 in the editor: pick an area and return the countdown window.
+static HWND start_countdown(void) {
+    SetCursorPos(200, 200);
+    key(VK_CONTROL, false);
+    key(VK_MENU, false);
+    press('3');
+    key(VK_MENU, true);
+    key(VK_CONTROL, true);
+    if (!wait_window(L"SpatterShotRegionPicker", NULL, 5000, false)) return NULL;
+    drag_area();
+    return wait_window(NULL, L"SpatterShot Countdown", 5000, false);
+}
+
 static int run_app(const char *exe) {
     const uint32_t W = 1600, H = 1000;
     uint8_t *px = malloc((size_t)W * H * 4u);
@@ -270,6 +307,36 @@ static int run_app(const char *exe) {
         printf("marker %d px after Ctrl+0\n", fit);
         check("Ctrl+0 fits the image again", fit > 10 && fit < before * 5 / 4);
 
+        // Timed capture: cancel the first one, let the second one finish.
+        HWND cd = start_countdown();
+        check("Ctrl+Alt+3 shows the countdown", cd != NULL);
+        if (cd) {
+            Sleep(500);
+            RECT r;
+            GetWindowRect(cd, &r);
+            printf("countdown at %ld,%ld size %ldx%ld\n", r.left, r.top, r.right - r.left, r.bottom - r.top);
+            check("the countdown does not take the keyboard", GetForegroundWindow() != cd);
+            save_screen("smoke-countdown.ppm");
+            SetCursorPos(r.left + (r.right - r.left) * 96 / 140, (r.top + r.bottom) / 2);
+            Sleep(200);
+            click();
+            check("Cancel closes the countdown", wait_window(NULL, L"SpatterShot Countdown", 1000, true) == NULL);
+            Sleep(1000);
+            check("the editor returns after Cancel", IsWindowVisible(found.hwnd) != 0);
+            SetForegroundWindow(found.hwnd);
+            Sleep(300);
+            cd = start_countdown();
+            DWORD t0 = GetTickCount();
+            check("a second countdown opens", cd != NULL);
+            HWND qa = wait_window(L"SpatterShotQuickAccess", NULL, 8000, false);
+            printf("captured after %lu ms\n", GetTickCount() - t0);
+            check("the capture follows the countdown", qa != NULL && GetTickCount() - t0 > 2000);
+            check("the countdown is gone after the capture", wait_window(NULL, L"SpatterShot Countdown", 0, true) == NULL);
+            Sleep(500);
+            press(VK_ESCAPE);
+            check("Esc closes that quick menu", wait_window(L"SpatterShotQuickAccess", NULL, 3000, true) == NULL);
+        }
+
         // The default shortcut, an area selection, and the quick menu that follows.
         SetCursorPos(200, 200);
         key(VK_CONTROL, false);
@@ -281,15 +348,7 @@ static int run_app(const char *exe) {
         for (int i = 0; i < 50 && !picker; ++i) { Sleep(100); picker = FindWindowW(L"SpatterShotRegionPicker", NULL) != NULL; }
         check("Ctrl+Shift+4 starts an area capture", picker);
         if (picker) {
-            Sleep(500);
-            INPUT in;
-            ZeroMemory(&in, sizeof(in));
-            in.type = INPUT_MOUSE;
-            in.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-            SendInput(1, &in, sizeof(in));
-            for (int i = 0; i <= 10; ++i) { SetCursorPos(200 + i * 30, 200 + i * 20); Sleep(30); }
-            in.mi.dwFlags = MOUSEEVENTF_LEFTUP;
-            SendInput(1, &in, sizeof(in));
+            drag_area();
             HWND menu = NULL;
             for (int i = 0; i < 80 && !menu; ++i) { Sleep(100); menu = FindWindowW(L"SpatterShotQuickAccess", NULL); }
             check("the quick menu opens after the capture", menu != NULL);

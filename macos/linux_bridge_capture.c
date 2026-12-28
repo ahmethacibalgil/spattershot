@@ -605,48 +605,6 @@ void spatter_sleep_ms(uint32_t ms) {
     nanosleep(&ts, NULL);
 }
 
-// ---- Countdown Timer HUD ----
-
-static GtkWidget *g_cd_win = NULL;
-static GtkWidget *g_cd_label = NULL;
-
-void spatter_countdown_show(uint32_t seconds, uint32_t privacy_shield) {
-    (void)privacy_shield;
-    spatter_countdown_close();
-    if (!spatter_lnx_gtk_ensure()) return;
-    g_cd_win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_decorated(GTK_WINDOW(g_cd_win), FALSE);
-    gtk_window_set_keep_above(GTK_WINDOW(g_cd_win), TRUE);
-    gtk_window_set_position(GTK_WINDOW(g_cd_win), GTK_WIN_POS_CENTER);
-    char buf[32];
-    snprintf(buf, sizeof(buf), "Capturing in %u s", seconds);
-    g_cd_label = gtk_label_new(buf);
-    gtk_widget_set_margin_top(g_cd_label, 14);
-    gtk_widget_set_margin_bottom(g_cd_label, 14);
-    gtk_widget_set_margin_start(g_cd_label, 22);
-    gtk_widget_set_margin_end(g_cd_label, 22);
-    gtk_container_add(GTK_CONTAINER(g_cd_win), g_cd_label);
-    gtk_widget_show_all(g_cd_win);
-    spatter_lnx_gtk_pump();
-}
-
-void spatter_countdown_update(uint32_t seconds) {
-    if (!g_cd_label) return;
-    char buf[32];
-    snprintf(buf, sizeof(buf), "Capturing in %u s", seconds);
-    gtk_label_set_text(GTK_LABEL(g_cd_label), buf);
-    spatter_lnx_gtk_pump();
-}
-
-void spatter_countdown_close(void) {
-    if (g_cd_win) {
-        gtk_widget_destroy(g_cd_win);
-        g_cd_win = NULL;
-        g_cd_label = NULL;
-        spatter_lnx_gtk_pump();
-    }
-}
-
 // ---- Scrolling Capture Control & HUD ----
 
 static GtkWidget *g_scroll_win = NULL;

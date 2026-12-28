@@ -13,7 +13,7 @@ fi
 echo "==> Checking Blood version"
 "$BLOOD_BIN" --version
 
-echo "==> Verifying 80-symbol FFI ABI parity across macOS, Windows, and Linux"
+echo "==> Verifying FFI ABI parity across macOS, Windows, and Linux"
 python3 - "$ROOT" <<'PY'
 import re, pathlib, sys
 root = pathlib.Path(sys.argv[1])

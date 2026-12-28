@@ -730,3 +730,26 @@ test "editor shortcuts answer to the primary key on every platform" {
         assert s.pending_msgs.len() == 1u64
     }
 }
+
+test "countdown sits at the top centre on both screen coordinate systems" {
+    let area = ui.Rect { x: 100.0, y: 50.0, w: 1000.0, h: 800.0 }
+    // Top-left origin (Windows, Linux): 20 pt below the top edge.
+    assert countdown_origin(area, true) == (530.0, 70.0)
+    // Bottom-left origin (macOS): the same place, measured from the bottom edge.
+    assert countdown_origin(area, false) == (530.0, 774.0)
+}
+
+test "countdown cancel button reports the cancel once pressed" {
+    let s = CountdownState { seconds: 3u32 }
+    let scene = ui.Scene.open<CountdownMsg>(16, COUNTDOWN_W, COUNTDOWN_H)
+    scene.input_with(mut s, .Tick { now_ns: 1u64 }, draw_countdown, on_countdown)
+    let sh = ui.FakeShell {}
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_countdown)
+    assert !s.cancelled
+    scene.input_with(mut s, .Down { x: 20.0, y: 28.0 }, draw_countdown, on_countdown)
+    scene.input_with(mut s, .Up { x: 20.0, y: 28.0 }, draw_countdown, on_countdown)
+    assert !s.cancelled
+    scene.input_with(mut s, .Down { x: 96.0, y: 28.0 }, draw_countdown, on_countdown)
+    scene.input_with(mut s, .Up { x: 96.0, y: 28.0 }, draw_countdown, on_countdown)
+    assert s.cancelled
+}

@@ -15,7 +15,7 @@ pub fn write_line(s: str) needs { std.sys.Stdio } {
 
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } {
-    provide { ui.WindowHost, spattershot.macos.Sys } {
+    provide { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys } {
         let args = std.os.args()
         let open_file: Option<str> = .None
         let start_capture = false
@@ -570,16 +570,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                         0u64
                     }
                     ui_state.quick_access = QuickAccessState { hovered: false, auto_dismiss_at_ns: dismiss_at, ..ui_state.quick_access }
-                } else if ov_kind == spattershot.macos.OV_TIMER_CANCEL {
-                    if timer.active {
-                        timer.active = false
-                        spattershot.macos.countdown_close()
-                        ui_state.status_msg = "Timer cancelled"
-                        if ui_state.has_image {
-                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                        }
-                        dirty = true
-                    }
                 } else if ov_kind == spattershot.macos.OV_SCROLL_FINISH {
                     if scroll.active {
                         spattershot.macos.scroll_hud_close()
@@ -714,7 +704,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 let t_now = std.perf.now_ns()
                 if t_now >= timer.fire_at_ns {
                     timer.active = false
-                    spattershot.macos.countdown_close()
+                    timer.close_panel()
                     spattershot.macos.sleep_ms(60u32)
                     let cap_img: Option<image.Image> = match timer.target {
                         .Area | .PreviousArea => match timer.rect {
@@ -733,9 +723,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 } else {
                     let rem_ns = timer.fire_at_ns - t_now
                     let rem_s = ((rem_ns + 999_999_999u64) / 1_000_000_000u64).to_u32()
-                    if rem_s != timer.last_shown_s && rem_s > 0u32 {
-                        timer.last_shown_s = rem_s
-                        spattershot.macos.countdown_update(rem_s)
+                    if timer.pump_panel(rem_s) {
+                        timer.active = false
+                        timer.close_panel()
+                        ui_state.status_msg = "Timer cancelled"
+                        if ui_state.has_image {
+                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
+                        }
+                        dirty = true
                     }
                 }
             }
@@ -893,7 +888,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
 
         spattershot.macos.set_cursor_hidden(false)
         spattershot.macos.qa_close()
-        spattershot.macos.countdown_close()
+        timer.close_panel()
         spattershot.macos.scroll_hud_close()
         spattershot.macos.pin_close_all()
         unregister_all_hotkeys(mut sh)

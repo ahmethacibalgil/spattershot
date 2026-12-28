@@ -157,7 +157,6 @@ uint64_t spatter_overlay_last_id(void) {
 
 void spatter_overlay_destroy(void) {
     spatter_qa_close();
-    spatter_countdown_close();
     spatter_scroll_hud_close();
     pthread_mutex_lock(&g_ov_mu);
     g_ov_head = g_ov_tail = 0;

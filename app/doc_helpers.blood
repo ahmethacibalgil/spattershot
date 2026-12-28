@@ -410,7 +410,7 @@ pub fn prepare_for_capture(
     mut sh: ui.Window,
 ) needs { ui.WindowHost, spattershot.macos.Sys } {
     let (had_timer, had_scroll) = cancel_active_timer_and_scroll(mut timer, mut scroll)
-    if had_timer { spattershot.macos.countdown_close() }
+    if had_timer { timer.close_panel() }
     if had_scroll { spattershot.macos.scroll_hud_close() }
     spattershot.macos.set_cursor_hidden(false)
     ui_state.last_cursor_hidden = false

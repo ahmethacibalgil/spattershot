@@ -10,9 +10,6 @@ static uint32_t g_sel_h = 0;
 
 static bool g_cursor_hidden = false;
 
-static HWND g_countdown_hwnd = NULL;
-static uint32_t g_countdown_sec = 0;
-static bool g_countdown_class_reg = false;
 
 static HWND g_scroll_hwnd = NULL;
 static uint32_t g_scroll_frames = 0;
@@ -299,91 +296,6 @@ int32_t spatter_selected_x(void) { return g_sel_x; }
 int32_t spatter_selected_y(void) { return g_sel_y; }
 uint32_t spatter_selected_w(void) { return g_sel_w; }
 uint32_t spatter_selected_h(void) { return g_sel_h; }
-
-static LRESULT CALLBACK countdown_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc;
-        GetClientRect(hwnd, &rc);
-        HBRUSH bg = CreateSolidBrush(RGB(18, 20, 28));
-        FillRect(hdc, &rc, bg);
-        DeleteObject(bg);
-
-        double scale = spatter_win_dpi_scale_for_hwnd(hwnd);
-        wchar_t buf[32];
-        _snwprintf_s(buf, ARRAYSIZE(buf), _TRUNCATE, L"%u", g_countdown_sec);
-        HFONT f = CreateFontW(-(int)(56.0 * scale), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        HGDIOBJ old_f = f ? SelectObject(hdc, f) : NULL;
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(239, 68, 68));
-        DrawTextW(hdc, buf, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        if (old_f) SelectObject(hdc, old_f);
-        if (f) DeleteObject(f);
-        EndPaint(hwnd, &ps);
-        return 0;
-    }
-    if (msg == WM_RBUTTONUP || (msg == WM_KEYDOWN && wp == VK_ESCAPE)) {
-        spatter_overlay_emit(SPATTER_OV_TIMER_CANCEL, 0);
-        return 0;
-    }
-    return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-void spatter_countdown_show(uint32_t seconds, uint32_t privacy_shield) {
-    if (!g_countdown_class_reg) {
-        WNDCLASSW wc;
-        ZeroMemory(&wc, sizeof(wc));
-        wc.lpfnWndProc = countdown_wnd_proc;
-        wc.hInstance = GetModuleHandleW(NULL);
-        wc.lpszClassName = L"SpatterShotCountdown";
-        RegisterClassW(&wc);
-        g_countdown_class_reg = true;
-    }
-    g_countdown_sec = seconds;
-    POINT cursor;
-    GetCursorPos(&cursor);
-    HMONITOR hmon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO mi;
-    ZeroMemory(&mi, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    if (!GetMonitorInfoW(hmon, &mi)) {
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &mi.rcWork, 0);
-    }
-    double scale = spatter_win_dpi_scale_for_point(cursor);
-    int sz = (int)(120.0 * scale);
-    int x = (mi.rcWork.left + mi.rcWork.right - sz) / 2;
-    int y = (mi.rcWork.top + mi.rcWork.bottom - sz) / 2;
-    if (!g_countdown_hwnd) {
-        g_countdown_hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            L"SpatterShotCountdown", L"Countdown",
-            WS_POPUP, x, y, sz, sz,
-            NULL, NULL, GetModuleHandleW(NULL), NULL
-        );
-    } else {
-        SetWindowPos(g_countdown_hwnd, HWND_TOPMOST, x, y, sz, sz, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    }
-    if (g_countdown_hwnd) {
-        spatter_apply_privacy_shield(g_countdown_hwnd, privacy_shield);
-        ShowWindow(g_countdown_hwnd, SW_SHOWNOACTIVATE);
-        InvalidateRect(g_countdown_hwnd, NULL, TRUE);
-    }
-}
-
-void spatter_countdown_update(uint32_t seconds) {
-    g_countdown_sec = seconds;
-    if (g_countdown_hwnd) InvalidateRect(g_countdown_hwnd, NULL, TRUE);
-}
-
-void spatter_countdown_close(void) {
-    if (g_countdown_hwnd) {
-        DestroyWindow(g_countdown_hwnd);
-        g_countdown_hwnd = NULL;
-    }
-}
 
 uint32_t spatter_can_post_scroll(void) {
     return 1u;
@@ -757,12 +669,6 @@ uint32_t spatter_select_window_rect(void) {
 
 void spatter_win_pump_capture_windows(void) {
     MSG msg;
-    if (g_countdown_hwnd) {
-        while (PeekMessageW(&msg, g_countdown_hwnd, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
     if (g_scroll_hwnd) {
         while (PeekMessageW(&msg, g_scroll_hwnd, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
