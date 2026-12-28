@@ -107,6 +107,10 @@ static LRESULT CALLBACK picker_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (g_picker.dragging) {
                 ReleaseCapture();
                 g_picker.dragging = false;
+                // After a quick drag the last move may still be waiting behind this message.
+                g_picker.cur.x = (short)LOWORD(lp);
+                g_picker.cur.y = (short)HIWORD(lp);
+                ClientToScreen(hwnd, &g_picker.cur);
                 int x0 = g_picker.start.x < g_picker.cur.x ? g_picker.start.x : g_picker.cur.x;
                 int y0 = g_picker.start.y < g_picker.cur.y ? g_picker.start.y : g_picker.cur.y;
                 int x1 = g_picker.start.x > g_picker.cur.x ? g_picker.start.x : g_picker.cur.x;
