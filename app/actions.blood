@@ -1,13 +1,13 @@
 /// Editor action dispatcher handling toolbar, settings, export, and shortcut messages.
 namespace spattershot.app
 
-priv fn persist_settings_or_toast(mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
+pub fn persist_settings_or_toast(mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
     if !save_persisted_settings(ui_state.settings) {
         ui_state.show_toast("Failed to save settings", std.perf.now_ns())
     }
 }
 
-priv fn close_all_popovers(mut ui_state: UiState) {
+pub fn close_all_popovers(mut ui_state: UiState) {
     ui_state.capture_menu_open = false
     ui_state.frame_menu_open = false
     ui_state.color_palette_open = false
@@ -16,7 +16,7 @@ priv fn close_all_popovers(mut ui_state: UiState) {
     ui_state.custom_hk_recording = false
 }
 
-priv fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.macos.Sys } {
+pub fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs { spattershot.macos.Sys } {
     let ok = spattershot.macos.check_screen_permission()
     ui_state.screen_perm_ok = ok
     if !ok {
@@ -31,1204 +31,417 @@ priv fn ensure_screen_permission_or_prompt(mut ui_state: UiState) -> bool needs 
     ok
 }
 
-pub fn handle_editor_action(
-    move msg: Msg,
-    mut doc: spattershot.core.Document,
-    mut history: CaptureHistory,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-    tray_mode: bool,
-    mut running: bool,
-    mut active_ocr_job: u64,
-    mut timer: TimerState,
-    mut scroll: ScrollSession,
-    mut pins: Vec<PinEntry>,
-) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     match move msg {
-        .CaptureArea => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            ui_state.pending_capture_window = false
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(60u32)
-            if spattershot.macos.select_screen_rect() is .Some(cr) {
-                let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
-                persist_last_capture_rect(r, mut ui_state)
-                if run_screencapture_rect(r) is .Some(img) {
-                    clear_resume_session()
-                    open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                    return
-                }
-            }
-        }
-        .CaptureWindow => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            ui_state.pending_capture_window = true
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            if run_screencapture(true) is .Some(img) {
-                ui_state.screen_perm_ok = spattershot.macos.check_screen_permission()
-                clear_resume_session()
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-            } else {
-                let _ = ensure_screen_permission_or_prompt(mut ui_state)
-            }
-        }
-        .CaptureFullscreen => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            ui_state.pending_capture_window = false
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            let didx = spattershot.macos.display_index_at_cursor()
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(80u32)
-            if run_screencapture_fullscreen(didx) is .Some(img) {
-                clear_resume_session()
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-            }
-        }
-        .CapturePreviousArea => {
-            let .Some(r) = ui_state.last_capture_rect else {
-                ui_state.show_toast("No previous area yet - select an area", std.perf.now_ns())
-                handle_editor_action(.CaptureArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, tray_mode, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                return
-            }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(80u32)
-            if run_screencapture_rect(r) is .Some(img) {
-                clear_resume_session()
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-            }
-        }
-        .CaptureTimerArea(secs) => {
-            let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            if spattershot.macos.select_screen_rect() is .Some(cr) {
-                let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
-                persist_last_capture_rect(r, mut ui_state)
-                timer.start(.Area, .Some(r), 1u32, s_clamped, sh)
-                ui_state.status_msg = "Timer ${s_clamped}s - open your menu or tooltip..."
-            }
-        }
-        .CaptureTimerFullscreen(secs) => {
-            let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            let didx = spattershot.macos.display_index_at_cursor()
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            timer.start(.Fullscreen, .None, didx, s_clamped, sh)
-            ui_state.status_msg = "Timer ${s_clamped}s Fullscreen..."
-        }
-        .CaptureTimerPrev(secs) => {
-            let .Some(r) = ui_state.last_capture_rect else {
-                ui_state.show_toast("No previous area yet", std.perf.now_ns())
-                return
-            }
-            let s_clamped = if secs < 1u32 { 3u32 } else if secs > 15u32 { 15u32 } else { secs }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            timer.start(.PreviousArea, .Some(r), 1u32, s_clamped, sh)
-            ui_state.status_msg = "Timer ${s_clamped}s Previous Area..."
-        }
-        .CaptureScrolling => {
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            if spattershot.macos.select_screen_rect() is .Some(cr) {
-                let r = spattershot.core.ScreenRect { x: cr.x, y: cr.y, w: cr.w, h: cr.h }
-                persist_last_capture_rect(r, mut ui_state)
-                if run_screencapture_rect(r) is .Some(frame0) {
-                    scroll.start(r, frame0, sh)
-                    return
-                }
-            }
-            if ui_state.has_image {
-                show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-        }
+        .CaptureArea => on_capture_area(mut app)
+        .CaptureWindow => on_capture_window(mut app)
+        .CaptureFullscreen => on_capture_fullscreen(mut app)
+        .CapturePreviousArea => on_capture_previous_area(mut app)
+        .CaptureTimerArea(secs) => on_capture_timer_area(secs, mut app)
+        .CaptureTimerFullscreen(secs) => on_capture_timer_fullscreen(secs, mut app)
+        .CaptureTimerPrev(secs) => on_capture_timer_prev(secs, mut app)
+        .CaptureScrolling => on_capture_scrolling(mut app)
         .ToggleCaptureMenu => {
-            let was_open = ui_state.capture_menu_open
-            close_all_popovers(mut ui_state)
-            ui_state.capture_menu_open = !was_open
+            let was_open = app.ui_state.capture_menu_open
+            close_all_popovers(mut app.ui_state)
+            app.ui_state.capture_menu_open = !was_open
         }
         .CloseCaptureMenu => {
-            ui_state.capture_menu_open = false
+            app.ui_state.capture_menu_open = false
         }
-        .OpenClipboard => {
-            ui_state.settings_open = false
-            ui_state.color_palette_open = false
-            ui_state.text_ed.open = false
-            ui_state.drag = DragPreview {}
-            ui_state.edit_drag = EditDrag {}
-            if spattershot.macos.clipboard_read_png() is .Some(png) {
-                if load_image_from_bytes(png.view_of()) is .Some(img) {
-                    open_document_from_image(move img, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                } else {
-                    ui_state.status_msg = "Clipboard image could not be decoded"
-                    sh.set_visible(true)
-                    ui_state.window_visible = true
-                }
-            } else {
-                ui_state.status_msg = "No PNG/TIFF image in clipboard"
-                sh.set_visible(true)
-                ui_state.window_visible = true
-            }
-        }
-        .OpenFile => {
-            ui_state.settings_open = false
-            ui_state.color_palette_open = false
-            ui_state.text_ed.open = false
-            ui_state.drag = DragPreview {}
-            ui_state.edit_drag = EditDrag {}
-            if spattershot.macos.pick_image_file() is .Some(path) {
-                open_document_from_path(path, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-            }
-        }
-        .SelectTool(t) => {
-            ui_state.tool = t
-            ui_state.color_palette_open = false
-            ui_state.drag = DragPreview {}
-            ui_state.edit_drag = EditDrag {}
-            if t == .AutoToggle {
-                spattershot.macos.set_cursor_hidden(false)
-                ui_state.last_cursor_hidden = false
-                let _ = sh.set_cursor(.Default)
-                ui_state.last_cursor_pointer = false
-            }
-            if t != .Text { ui_state.text_ed.open = false }
-            if t == .Crop {
-                ui_state.selected = .None
-                ui_state.sel_overlay = SelectedOverlay {}
-                ui_state.sel_label = ""
-            }
-            if t == .Highlight && ui_state.active_color_idx == 9u32 {
-                ui_state.active_color_idx = 2u32 // Amber highlighter looks much better than Ink
-            }
-            ui_state.status_msg = "Tool: ${t.label()}"
-            if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
-        }
-        .SelectColor(idx) => {
-            let c = idx % spattershot.core.ANNOTATION_COLOR_COUNT
-            ui_state.color_palette_open = false
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                let col = spattershot.core.annotation_color(c)
-                if mutate_selected_color(mut doc, sel, col) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Updated color: ${spattershot.core.annotation_color_name(c)}"
-                }
-                return
-            }
-            if c == ui_state.active_color_idx { return }
-            ui_state.active_color_idx = c
-            ui_state.settings = spattershot.core.AppSettings { annotation_color_idx: c, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            ui_state.status_msg = "Color: ${spattershot.core.annotation_color_name(c)}"
-        }
+        .OpenClipboard => on_open_clipboard(mut app)
+        .OpenFile => on_open_file(mut app)
+        .SelectTool(t) => on_select_tool(t, mut app)
+        .SelectColor(idx) => on_select_color(idx, mut app)
         .ToggleColorPalette => {
-            let was_open = ui_state.color_palette_open
-            close_all_popovers(mut ui_state)
-            ui_state.drag = DragPreview {}
-            ui_state.edit_drag = EditDrag {}
-            ui_state.color_palette_open = !was_open
+            let was_open = app.ui_state.color_palette_open
+            close_all_popovers(mut app.ui_state)
+            app.ui_state.drag = DragPreview {}
+            app.ui_state.edit_drag = EditDrag {}
+            app.ui_state.color_palette_open = !was_open
         }
-        .CloseColorPalette => { ui_state.color_palette_open = false }
-        .SetStrokeWidth(w) => {
-            let cw = if w < 2u32 { 2u32 } else if w > 10u32 { 10u32 } else { w }
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                if mutate_selected_stroke(mut doc, sel, cw) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Updated stroke width: ${cw}"
-                }
-                return
-            }
-            if cw == ui_state.stroke_width { return }
-            ui_state.stroke_width = cw
-            ui_state.settings = spattershot.core.AppSettings { stroke_thickness: cw, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            ui_state.status_msg = "Stroke width: ${cw}"
-        }
-        .SetSpotlightDim(dim) => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) && ui_state.sel_overlay.kind == .Spotlight {
-                if mutate_selected_spotlight_dim(mut doc, sel, dim) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Updated spotlight dim"
-                }
-                return
-            }
-            ui_state.spotlight_dim = dim
-            ui_state.status_msg = "Spotlight dim updated"
-        }
+        .CloseColorPalette => { app.ui_state.color_palette_open = false }
+        .SetStrokeWidth(w) => on_set_stroke_width(w, mut app)
+        .SetSpotlightDim(dim) => on_set_spotlight_dim(dim, mut app)
         .SetTextDraft(next) => {
-            ui_state.text_ed.draft = move next
+            app.ui_state.text_ed.draft = move next
         }
-        .SetTextFontSize(fs) => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) && ui_state.sel_overlay.kind == .Text {
-                if mutate_selected_text_style(mut doc, sel, .Some(fs), false) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Updated text size"
-                }
-                return
-            }
-            ui_state.text_ed.font_size = fs
-        }
-        .ToggleTextPillBg => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) && ui_state.sel_overlay.kind == .Text {
-                if mutate_selected_text_style(mut doc, sel, .None, true) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Toggled text pill background"
-                }
-                return
-            }
-            ui_state.text_ed.with_bg = !ui_state.text_ed.with_bg
-        }
-        .CommitTextCallout => {
-            if !ui_state.has_image || !ui_state.text_ed.open { return }
-            let txt = ui_state.text_ed.draft.clone()
-            ui_state.text_ed.open = false
-            ui_state.text_ed.draft = ""
-            if txt.is_empty() {
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-                return
-            }
-            let fpx = effective_font_px(ui_state.text_ed.font_size, doc.base.w, doc.base.h)
-            let with_bg = ui_state.text_ed.with_bg
-            let (mw, mh) = spattershot.macos.measure_text_px(txt, fpx, with_bg)
-
-            match ui_state.text_ed.editing_idx {
-                .Some(idx) => {
-                    ui_state.text_ed.editing_idx = .None
-                    if idx < doc.annotations.len() {
-                        match doc.annotations[idx] {
-                            .TextCallout { x, y, color, font_size, with_bg: wb, .. } => {
-                                let (ew, eh) = spattershot.macos.measure_text_px(txt, font_size, wb)
-                                if doc.update_annotation(idx, .TextCallout { x, y, w: ew, h: eh, text: txt, color, font_size, with_bg: wb }) {
-                                    ui_state.selected = .Some(.Manual { idx })
-                                    ui_state.status_msg = "Updated text callout"
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                .None => {
-                    let col = spattershot.core.annotation_color(ui_state.active_color_idx)
-                    let max_x = if doc.base.w > mw { (doc.base.w - mw).to_i32() } else { 0 }
-                    let max_y = if doc.base.h > mh { (doc.base.h - mh).to_i32() } else { 0 }
-                    let ax = if ui_state.text_ed.anchor_bx < 0 { 0 } else if ui_state.text_ed.anchor_bx > max_x { max_x } else { ui_state.text_ed.anchor_bx }
-                    let ay = if ui_state.text_ed.anchor_by < 0 { 0 } else if ui_state.text_ed.anchor_by > max_y { max_y } else { ui_state.text_ed.anchor_by }
-                    doc.push_annotation(.TextCallout { x: ax, y: ay, w: mw, h: mh, text: txt, color: col, font_size: fpx, with_bg })
-                    ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                    ui_state.status_msg = "Placed text callout"
-                }
-            }
-            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-        }
+        .SetTextFontSize(fs) => on_set_text_font_size(fs, mut app)
+        .ToggleTextPillBg => on_toggle_text_pill_bg(mut app)
+        .CommitTextCallout => on_commit_text_callout(mut app)
         .CancelTextEditor => {
-            ui_state.text_ed.open = false
-            ui_state.text_ed.editing_idx = .None
-            ui_state.text_ed.draft = ""
-            if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
+            app.ui_state.text_ed.open = false
+            app.ui_state.text_ed.editing_idx = .None
+            app.ui_state.text_ed.draft = ""
+            if app.ui_state.has_image { app.redraw_view() }
         }
-        .BeginEditSelectedText => {
-            if ui_state.has_image && ui_state.selected is .Some(.Manual { idx }) && idx < doc.annotations.len() {
-                match doc.annotations[idx] {
-                    .TextCallout { x, y, text, font_size, with_bg, .. } => {
-                        let (lx, ly) = base_to_canvas_local(ui_state.view_tx, x.to_f32(), y.to_f32())
-                        ui_state.text_ed = TextEditorState {
-                            open: true,
-                            editing_idx: .Some(idx),
-                            anchor_bx: x,
-                            anchor_by: y,
-                            anchor_lx: lx,
-                            anchor_ly: ly,
-                            draft: text.clone(),
-                            font_size: font_px_to_setting(font_size, doc.base.w, doc.base.h),
-                            with_bg,
-                        }
-                        refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-                    }
-                    _ => {}
-                }
-            }
-        }
+        .BeginEditSelectedText => on_begin_edit_selected_text(mut app)
         .ResetStepCounter => {
-            doc.next_step = 1u32
-            ui_state.next_step = 1u32
-            ui_state.status_msg = "Next step reset to #1"
+            app.doc.next_step = 1u32
+            app.ui_state.next_step = 1u32
+            app.ui_state.status_msg = "Next step reset to #1"
         }
-        .StepBlurRadius(delta) => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                if mutate_selected_blur(mut doc, sel, delta) is .Some(nr) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Selected blur radius: ${nr}px"
-                }
-                return
-            }
-            let cur = ui_state.settings.blur_radius.to_i32() + delta
-            let cr = if cur < 16 { 16u32 } else if cur > 32 { 32u32 } else { cur.to_u32() }
-            if cr == ui_state.settings.blur_radius { return }
-            ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
-        }
-        .StepPixelateBlock(delta) => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                if mutate_selected_pixelate(mut doc, sel, delta) is .Some(nb) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Selected mosaic block: ${nb}px"
-                }
-                return
-            }
-            let cur = ui_state.settings.pixelate_block.to_i32() + delta
-            let cb = if cur < 16 { 16u32 } else if cur > 40 { 40u32 } else { cur.to_u32() }
-            if cb == ui_state.settings.pixelate_block { return }
-            ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
-        }
-        .ToggleAutoRedact => {
-            if ui_state.has_image {
-                doc.push_undo_snapshot()
-                doc.auto_redact_active = !doc.auto_redact_active
-                doc.bump_gen()
-                if !doc.auto_redact_active && ui_state.selected is .Some(.Auto { .. }) { ui_state.selected = .None }
-                let active_label = if doc.auto_redact_active { "ON" } else { "OFF" }
-                ui_state.status_msg = "Auto-Redact ${active_label}"
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-        }
+        .StepBlurRadius(delta) => on_step_blur_radius(delta, mut app)
+        .StepPixelateBlock(delta) => on_step_pixelate_block(delta, mut app)
+        .ToggleAutoRedact => on_toggle_auto_redact(mut app)
         .ToggleSelectedAuto => {
-            if ui_state.has_image && !ui_state.text_ed.open && ui_state.selected is .Some(.Auto { idx }) {
-                if doc.toggle_auto_idx(idx) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Toggled auto-redaction box"
+            if app.ui_state.has_image && !app.ui_state.text_ed.open && app.ui_state.selected is .Some(.Auto { idx }) {
+                if app.doc.toggle_auto_idx(idx) {
+                    app.redraw()
+                    app.ui_state.status_msg = "Toggled auto-redaction box"
                 }
             }
         }
-        .DeleteSelected => {
-            if ui_state.has_image && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.text_ed.open {
-                if ui_state.selected is .Some(sel) {
-                    if doc.delete_selection(sel) {
-                        ui_state.selected = .None
-                        ui_state.edit_drag = EditDrag {}
-                        ui_state.status_msg = "Deleted (${mod_key_label()}+Z to undo)"
-                        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    }
-                }
-            }
-        }
-        .DuplicateSelected => {
-            if ui_state.has_image && !ui_state.settings_open && !ui_state.text_ed.open {
-                if ui_state.selected is .Some(sel) {
-                    if doc.duplicate_selection(sel) is .Some(new_sel) {
-                        ui_state.selected = .Some(new_sel)
-                        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                        ui_state.status_msg = "Duplicated item"
-                    }
-                }
-            }
-        }
-        .BringForwardSelected => {
-            if ui_state.has_image && ui_state.selected is .Some(.Manual { idx }) {
-                if doc.bring_forward(idx) is .Some(new_idx) {
-                    ui_state.selected = .Some(.Manual { idx: new_idx })
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Brought layer forward"
-                }
-            }
-        }
-        .SendBackwardSelected => {
-            if ui_state.has_image && ui_state.selected is .Some(.Manual { idx }) {
-                if doc.send_backward(idx) is .Some(new_idx) {
-                    ui_state.selected = .Some(.Manual { idx: new_idx })
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Sent layer backward"
-                }
-            }
-        }
-        .CycleRedactStyle => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                let next_st = ui_state.sel_overlay.redact_style.next()
-                if mutate_selected_redact_style(mut doc, sel, next_st) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Selected style: ${next_st.label()}"
-                    return
-                }
-            }
-            let next_st = ui_state.redact_style.next()
-            ui_state.redact_style = next_st
-            ui_state.settings = spattershot.core.AppSettings { default_redact_style: next_st, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.redact_style = next_st
-                doc.bump_gen()
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Redaction style: ${next_st.label()}"
-        }
-        .SetRedactStyle(st) => {
-            if ui_state.has_image && ui_state.selected is .Some(sel) {
-                if mutate_selected_redact_style(mut doc, sel, st) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                    ui_state.status_msg = "Selected style: ${st.label()}"
-                }
-                return
-            }
-            if st == ui_state.redact_style && st == ui_state.settings.default_redact_style { return }
-            ui_state.redact_style = st
-            ui_state.settings = spattershot.core.AppSettings { default_redact_style: st, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.redact_style = st
-                doc.bump_gen()
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Redaction style: ${st.label()}"
-        }
+        .DeleteSelected => on_delete_selected(mut app)
+        .DuplicateSelected => on_duplicate_selected(mut app)
+        .BringForwardSelected => on_bring_forward_selected(mut app)
+        .SendBackwardSelected => on_send_backward_selected(mut app)
+        .CycleRedactStyle => on_cycle_redact_style(mut app)
+        .SetRedactStyle(st) => on_set_redact_style(st, mut app)
         .ToggleBeautify => {
-            if ui_state.has_image {
-                doc.toggle_beautify()
-                ui_state.status_msg = if doc.beautify.enabled { "Frame enabled (${doc.beautify.preset.label()})" } else { "Frame disabled" }
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            if app.ui_state.has_image {
+                app.doc.toggle_beautify()
+                app.ui_state.status_msg = if app.doc.beautify.enabled { "Frame enabled (${app.doc.beautify.preset.label()})" } else { "Frame disabled" }
+                app.redraw()
             }
         }
-        .CycleBeautifyPreset => {
-            let next_p = ui_state.settings.beautify_preset.next()
-            ui_state.settings = spattershot.core.AppSettings { beautify_preset: next_p, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.set_beautify_preset(next_p, true)
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Frame theme: ${next_p.label()}"
-        }
-        .SetBeautifyPreset(p) => {
-            if p == ui_state.settings.beautify_preset && p == doc.beautify.preset { return }
-            ui_state.settings = spattershot.core.AppSettings { beautify_preset: p, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.set_beautify_preset(p, false)
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Frame theme: ${p.label()}"
-        }
-        .CycleBeautifyAspect => {
-            let next_a = ui_state.settings.beautify_aspect.next()
-            ui_state.settings = spattershot.core.AppSettings { beautify_aspect: next_a, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.set_beautify_aspect(next_a, true)
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Frame aspect: ${next_a.label()}"
-        }
-        .SetBeautifyAspect(a) => {
-            ui_state.settings = spattershot.core.AppSettings { beautify_aspect: a, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                doc.set_beautify_aspect(a, true)
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-            }
-            ui_state.status_msg = "Frame aspect: ${a.label()}"
-        }
-        .PickBeautifyBg => {
-            ui_state.frame_menu_open = false
-            if !ui_state.has_image { return }
-            if spattershot.macos.pick_image_file() is .Some(path) {
-                match try std.sys.Fs.read(path) {
-                    .Ok(bytes) => {
-                        if load_image_from_bytes(bytes.view_of()) is .Some(bg_img) {
-                            doc.set_beautify_bg(move bg_img)
-                            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                            ui_state.status_msg = "Applied custom background image"
-                        } else {
-                            ui_state.show_toast("Could not decode background image", std.perf.now_ns())
-                        }
-                    }
-                    .Err(_) => { ui_state.show_toast("Could not read background image", std.perf.now_ns()) }
-                }
-            }
-        }
-        .ClearBeautifyBg => {
-            if ui_state.has_image {
-                doc.clear_beautify_bg()
-                ui_state.beautify_has_bg = false
-                ui_state.beautify_bg_mode = .Gradient
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                ui_state.status_msg = "Cleared custom background"
-            }
-        }
-        .SetBeautifyBgMode(mode) => {
-            if ui_state.has_image {
-                doc.set_beautify_bg_mode(mode)
-                ui_state.beautify_enabled = true
-                ui_state.beautify_bg_mode = mode
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                ui_state.status_msg = "Frame background: ${mode.label()}"
-            }
-        }
+        .CycleBeautifyPreset => on_cycle_beautify_preset(mut app)
+        .SetBeautifyPreset(p) => on_set_beautify_preset(p, mut app)
+        .CycleBeautifyAspect => on_cycle_beautify_aspect(mut app)
+        .SetBeautifyAspect(a) => on_set_beautify_aspect(a, mut app)
+        .PickBeautifyBg => on_pick_beautify_bg(mut app)
+        .ClearBeautifyBg => on_clear_beautify_bg(mut app)
+        .SetBeautifyBgMode(mode) => on_set_beautify_bg_mode(mode, mut app)
         .ToggleFrameMenu => {
-            let was_open = ui_state.frame_menu_open
-            close_all_popovers(mut ui_state)
-            ui_state.frame_menu_open = !was_open
+            let was_open = app.ui_state.frame_menu_open
+            close_all_popovers(mut app.ui_state)
+            app.ui_state.frame_menu_open = !was_open
         }
         .CloseFrameMenu => {
-            ui_state.frame_menu_open = false
+            app.ui_state.frame_menu_open = false
         }
-        .PinCurrent => {
-            if ui_state.has_image {
-                if ui_state.ocr_scanning {
-                    let msg = "Scanning secrets... wait before pinning"
-                    ui_state.status_msg = msg.clone()
-                    ui_state.show_toast(msg, std.perf.now_ns())
-                    return
-                }
-                create_pin_from_doc(doc, mut pins, mut ui_state)
-            }
-        }
+        .PinCurrent => on_pin_current(mut app)
         .CopyOcrText => {
-            perform_copy_ocr_text(mut doc, mut ui_state)
+            perform_copy_ocr_text(mut app.doc, mut app.ui_state)
         }
         .ResetCrop => {
-            if ui_state.has_image && doc.reset_crop() {
-                ui_state.pan_x = 0
-                ui_state.pan_y = 0
-                ui_state.status_msg = "Crop cleared (${mod_key_label()}+Z to undo)"
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            if app.ui_state.has_image && app.doc.reset_crop() {
+                app.ui_state.pan_x = 0
+                app.ui_state.pan_y = 0
+                app.ui_state.status_msg = "Crop cleared (${mod_key_label()}+Z to undo)"
+                app.redraw()
             }
         }
         .Undo => {
-            if ui_state.has_image && doc.undo() {
-                ui_state.edit_drag = EditDrag {}
-                ui_state.status_msg = "Undone"
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            if app.ui_state.has_image && app.doc.undo() {
+                app.ui_state.edit_drag = EditDrag {}
+                app.ui_state.status_msg = "Undone"
+                app.redraw()
             }
         }
         .Redo => {
-            if ui_state.has_image && doc.redo() {
-                ui_state.edit_drag = EditDrag {}
-                ui_state.status_msg = "Redone"
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            if app.ui_state.has_image && app.doc.redo() {
+                app.ui_state.edit_drag = EditDrag {}
+                app.ui_state.status_msg = "Redone"
+                app.redraw()
             }
         }
         .ClearAnnotations => {
-            if ui_state.has_image && doc.clear_annotations() {
-                ui_state.selected = .None
-                ui_state.edit_drag = EditDrag {}
-                ui_state.status_msg = "Cleared annotations (${mod_key_label()}+Z to undo)"
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            if app.ui_state.has_image && app.doc.clear_annotations() {
+                app.ui_state.selected = .None
+                app.ui_state.edit_drag = EditDrag {}
+                app.ui_state.status_msg = "Cleared annotations (${mod_key_label()}+Z to undo)"
+                app.redraw()
             }
         }
         .HistoryPrev => {
-            if history.active_idx > 0u64 {
-                switch_history_slot(history.active_idx - 1u64, mut doc, mut history, mut cache, mut ui_state, mut sh, slot)
+            if app.history.active_idx > 0u64 {
+                switch_history_slot(app.history.active_idx - 1u64, mut app)
             }
         }
         .HistoryNext => {
-            if history.active_idx + 1u64 < history.len() {
-                switch_history_slot(history.active_idx + 1u64, mut doc, mut history, mut cache, mut ui_state, mut sh, slot)
+            if app.history.active_idx + 1u64 < app.history.len() {
+                switch_history_slot(app.history.active_idx + 1u64, mut app)
             }
         }
         .ZoomIn => {
-            ui_state.zoom_to(.Some(zoom_step(ui_state.zoom_goal_pct(), true)), .None, std.perf.now_ns())
+            app.ui_state.zoom_to(.Some(zoom_step(app.ui_state.zoom_goal_pct(), true)), .None, std.perf.now_ns())
         }
         .ZoomOut => {
-            ui_state.zoom_to(.Some(zoom_step(ui_state.zoom_goal_pct(), false)), .None, std.perf.now_ns())
+            app.ui_state.zoom_to(.Some(zoom_step(app.ui_state.zoom_goal_pct(), false)), .None, std.perf.now_ns())
         }
         .ZoomFit => {
-            ui_state.zoom_to(.None, .None, std.perf.now_ns())
+            app.ui_state.zoom_to(.None, .None, std.perf.now_ns())
         }
         .Zoom100 => {
-            ui_state.zoom_to(.Some(100.0), .None, std.perf.now_ns())
+            app.ui_state.zoom_to(.Some(100.0), .None, std.perf.now_ns())
         }
-        .CopyPng => {
-            if ui_state.has_image {
-                if ui_state.ocr_scanning {
-                    let msg = "Scanning secrets... wait before copying"
-                    ui_state.status_msg = msg.clone()
-                    ui_state.show_toast(msg, std.perf.now_ns())
-                    return
-                }
-                match export_clean_png_native(doc, cache, ui_state.settings.export_1x) {
-                    .Some(png) => {
-                        let ok = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
-                        let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
-                        let scale_tag = if ui_state.settings.export_1x { " @1x" } else { "" }
-                        if ok {
-                            let m = "Copied clean EXIF-free PNG${scale_tag} (${kb} KB)"
-                            ui_state.status_msg = m.clone()
-                            ui_state.show_toast(m, std.perf.now_ns())
-                            if ui_state.settings.hide_after_copy && tray_mode {
-                                sh.set_visible(false)
-                                ui_state.window_visible = false
-                                if ui_state.screen_perm_ok { clear_resume_session() }
-                                let prev = sh.launch_prev_pid()
-                                if prev > 0 { let _ = sh.hide_to_app(prev) }
-                            }
-                        } else {
-                            ui_state.status_msg = "Failed to copy PNG to clipboard"
-                        }
-                    }
-                    .None => { ui_state.status_msg = "PNG encode failed" }
-                }
-            }
-        }
-        .SavePng => {
-            if ui_state.has_image {
-                if ui_state.ocr_scanning {
-                    let msg = "Scanning secrets... wait before saving"
-                    ui_state.status_msg = msg.clone()
-                    ui_state.show_toast(msg, std.perf.now_ns())
-                    return
-                }
-                match save_clean_export_to_dir(doc, cache, ui_state.settings) {
-                    .Some((saved, kb, ext)) => {
-                        let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
-                        if ui_state.settings.auto_copy_on_save {
-                            if export_clean_png_native(doc, cache, ui_state.settings.export_1x) is .Some(png) {
-                                let _ = spattershot.macos.clipboard_write_png_privacy(png.view_of(), ui_state.settings.transient_clipboard)
-                            }
-                            ui_state.status_msg = "Saved & copied: ${saved}"
-                            let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
-                            ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
-                        } else {
-                            ui_state.status_msg = "Saved: ${saved}"
-                            let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB)"
-                            ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
-                        }
-                    }
-                    .None => {
-                        ui_state.status_msg = "Failed to save image"
-                        let err_msg = "Save failed - check folder permissions"
-                        ui_state.show_everywhere(err_msg, .Error, "", 3500u32)
-                    }
-                }
-            }
-        }
+        .CopyPng => on_copy_png(mut app)
+        .SavePng => on_save_png(mut app)
         .OpenScreenSettings => {
-            let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, true)
+            let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, true)
             let _ = spattershot.macos.request_screen_permission()
             spattershot.macos.open_screen_settings()
-            ui_state.show_toast("Enable SpatterShot in System Settings, then click Restart App", std.perf.now_ns())
+            app.ui_state.show_toast("Enable SpatterShot in System Settings, then click Restart App", std.perf.now_ns())
         }
-        .CheckScreenPermission => {
-            let ok = spattershot.macos.check_screen_permission()
-            ui_state.screen_perm_ok = ok
-            if ok {
-                clear_resume_session()
-                ui_state.perm_banner_dismissed = false
-                let m = "Screen Recording enabled - ready to capture!"
-                ui_state.status_msg = m.clone()
-                ui_state.show_toast(m, std.perf.now_ns())
-                if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
-            } else {
-                let m = "Still blocked - enable in System Settings, then click Restart App"
-                ui_state.status_msg = m.clone()
-                ui_state.show_toast(m, std.perf.now_ns())
-            }
-        }
+        .CheckScreenPermission => on_check_screen_permission(mut app)
         .RestartApp => {
-            let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, !ui_state.screen_perm_ok)
+            let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, !app.ui_state.screen_perm_ok)
             spattershot.macos.relaunch_self()
         }
         .DismissPermBanner => {
-            ui_state.perm_banner_dismissed = true
-            if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
+            app.ui_state.perm_banner_dismissed = true
+            if app.ui_state.has_image { app.redraw_view() }
         }
-        .TogglePrivacyShield => {
-            ui_state.privacy_shield = !ui_state.privacy_shield
-            let _ = sh.set_screen_share_private(ui_state.privacy_shield)
-            ui_state.quick_menu.set_shield(ui_state.privacy_shield)
-            // Linux has no per-window exclusion, so there the shield only covers our own captures.
-            let m = if !ui_state.privacy_shield {
-                "Screen-share Privacy Shield OFF"
-            } else if std.os.target() is .Linux {
-                "Shield ON: pins stay out of SpatterShot captures; other apps can still see them"
-            } else {
-                "Screen-share Privacy Shield ON"
-            }
-            ui_state.status_msg = m.clone()
-            ui_state.show_toast(m, std.perf.now_ns())
-        }
-        .ToggleSettings => {
-            let was_open = ui_state.settings_open
-            close_all_popovers(mut ui_state)
-            ui_state.drag = DragPreview {}
-            ui_state.edit_drag = EditDrag {}
-            ui_state.pan_drag = PanDrag {}
-            ui_state.settings_open = !was_open
-            spattershot.macos.set_cursor_hidden(false)
-            ui_state.last_cursor_hidden = false
-            let _ = sh.set_cursor(.Default)
-            ui_state.last_cursor_pointer = false
-        }
+        .TogglePrivacyShield => on_toggle_privacy_shield(mut app)
+        .ToggleSettings => on_toggle_settings(mut app)
         .CloseSettings => {
-            ui_state.settings_open = false
-            ui_state.custom_hk_editing = 0u32
-            ui_state.custom_hk_recording = false
+            app.ui_state.settings_open = false
+            app.ui_state.custom_hk_editing = 0u32
+            app.ui_state.custom_hk_recording = false
         }
         .SetSettingsTab(tab) => {
-            ui_state.settings_tab = if tab > 3u32 { 0u32 } else { tab }
-            ui_state.custom_hk_editing = 0u32
-            ui_state.custom_hk_recording = false
+            app.ui_state.settings_tab = if tab > 3u32 { 0u32 } else { tab }
+            app.ui_state.custom_hk_editing = 0u32
+            app.ui_state.custom_hk_recording = false
         }
         .SetBlurRadius(r) => {
             let cr = if r < 16u32 { 16u32 } else if r > 32u32 { 32u32 } else { r }
-            if cr == ui_state.settings.blur_radius { return }
-            ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
+            if cr == app.ui_state.settings.blur_radius { return }
+            app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings }
+            apply_settings_change(false, mut app)
         }
         .SetPixelateBlock(b) => {
             let cb = if b < 16u32 { 16u32 } else if b > 40u32 { 40u32 } else { b }
-            if cb == ui_state.settings.pixelate_block { return }
-            ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
+            if cb == app.ui_state.settings.pixelate_block { return }
+            app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings }
+            apply_settings_change(false, mut app)
         }
         .ToggleAutoRedactOnCapture => {
-            ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: !ui_state.settings.auto_redact_on_capture, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: !app.ui_state.settings.auto_redact_on_capture, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleOcrAccurate => {
-            ui_state.settings = spattershot.core.AppSettings { ocr_accurate: !ui_state.settings.ocr_accurate, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { ocr_accurate: !app.ui_state.settings.ocr_accurate, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
-        .ToggleHighQualityPreview => {
-            ui_state.settings = spattershot.core.AppSettings { high_quality_preview: !ui_state.settings.high_quality_preview, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            if ui_state.has_image {
-                let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(cache, mut ui_state, mut sh, slot, true)
-                cache.tex_src_x = sx; cache.tex_src_y = sy; cache.tex_src_w = sw
-                cache.tex_src_h = sh_px; cache.tex_dst_w = dw; cache.tex_dst_h = dh
-            }
-        }
+        .ToggleHighQualityPreview => on_toggle_high_quality_preview(mut app)
         .ToggleHideAfterCopy => {
-            ui_state.settings = spattershot.core.AppSettings { hide_after_copy: !ui_state.settings.hide_after_copy, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { hide_after_copy: !app.ui_state.settings.hide_after_copy, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleAutoCopyOnSave => {
-            ui_state.settings = spattershot.core.AppSettings { auto_copy_on_save: !ui_state.settings.auto_copy_on_save, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { auto_copy_on_save: !app.ui_state.settings.auto_copy_on_save, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .TogglePrivacyShieldDefault => {
-            let nv = !ui_state.settings.privacy_shield_default
-            ui_state.settings = spattershot.core.AppSettings { privacy_shield_default: nv, ..ui_state.settings }
-            ui_state.privacy_shield = nv
-            let _ = sh.set_screen_share_private(nv)
-            ui_state.quick_menu.set_shield(nv)
-            persist_settings_or_toast(mut ui_state)
+            let nv = !app.ui_state.settings.privacy_shield_default
+            app.ui_state.settings = spattershot.core.AppSettings { privacy_shield_default: nv, ..app.ui_state.settings }
+            app.ui_state.privacy_shield = nv
+            let _ = app.sh.set_screen_share_private(nv)
+            app.ui_state.quick_menu.set_shield(nv)
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleExport1x => {
-            ui_state.settings = spattershot.core.AppSettings { export_1x: !ui_state.settings.export_1x, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { export_1x: !app.ui_state.settings.export_1x, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .SetExportFormat(fmt) => {
-            ui_state.settings = spattershot.core.AppSettings { export_format: fmt, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { export_format: fmt, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleTransientClipboard => {
-            ui_state.settings = spattershot.core.AppSettings { transient_clipboard: !ui_state.settings.transient_clipboard, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { transient_clipboard: !app.ui_state.settings.transient_clipboard, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleQuickAccessEnabled => {
-            ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !ui_state.settings.quick_access_enabled, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !app.ui_state.settings.quick_access_enabled, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .SetQuickAccessStyle(next_st) => {
-            ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleOcrMaskSecrets => {
-            ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !ui_state.settings.ocr_mask_secrets, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !app.ui_state.settings.ocr_mask_secrets, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
         .SetQuickAccessTimeout(next_t) => {
-            ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
         }
-        .BeginCustomHotkey(slot_id) => {
-            if ui_state.custom_hk_editing == slot_id && !ui_state.custom_hk_recording {
-                ui_state.custom_hk_editing = 0u32
-                ui_state.custom_hk_text = ""
-                ui_state.custom_hk_recording = false
-            } else {
-                ui_state.custom_hk_editing = slot_id
-                ui_state.custom_hk_recording = false
-                let cur_lbl = effective_hotkey_label(slot_id, ui_state.settings)
-                ui_state.custom_hk_text = if cur_lbl == "Disabled" { "" } else { cur_lbl }
-            }
-        }
-        .ToggleRecordHotkey(slot_id) => {
-            if ui_state.custom_hk_editing == slot_id && ui_state.custom_hk_recording {
-                ui_state.custom_hk_recording = false
-                ui_state.custom_hk_editing = 0u32
-                ui_state.custom_hk_text = ""
-            } else {
-                ui_state.custom_hk_editing = slot_id
-                ui_state.custom_hk_recording = true
-                ui_state.custom_hk_text = ""
-                ui_state.status_msg = "Press shortcut key or combo (Esc cancels, Del clears)"
-            }
-        }
+        .BeginCustomHotkey(slot_id) => on_begin_custom_hotkey(slot_id, mut app)
+        .ToggleRecordHotkey(slot_id) => on_toggle_record_hotkey(slot_id, mut app)
         .CustomHotkeyInput(text) => {
-            ui_state.custom_hk_text = move text
+            app.ui_state.custom_hk_text = move text
         }
         .CancelCustomHotkey => {
-            ui_state.custom_hk_editing = 0u32
-            ui_state.custom_hk_recording = false
-            ui_state.custom_hk_text = ""
+            app.ui_state.custom_hk_editing = 0u32
+            app.ui_state.custom_hk_recording = false
+            app.ui_state.custom_hk_text = ""
         }
-        .ClearCustomHotkey(slot_id) => {
-            let cur = ui_state.settings
-            ui_state.settings = match slot_id {
-                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .None, ..cur }
-                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .None, ..cur }
-                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .None, ..cur }
-                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .None, ..cur }
-                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .None, ..cur }
-                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .None, ..cur }
-                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .None, ..cur }
-                _ => cur
-            }
-            persist_settings_or_toast(mut ui_state)
-            let ok = apply_slot_hotkey(mut sh, slot_id, ui_state.settings)
-            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = !ok }
-            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = !ok }
-            ui_state.custom_hk_editing = 0u32
-            ui_state.custom_hk_text = ""
-            ui_state.show_toast("Shortcut reset to preset: ${effective_hotkey_label(slot_id, ui_state.settings)}", std.perf.now_ns())
-        }
-        .ApplyCustomHotkey => {
-            let slot_id = ui_state.custom_hk_editing
-            if slot_id == 0u32 { return }
-            let parsed_opt = spattershot.core.CustomHotkey.parse(ui_state.custom_hk_text)
-            let .Some(hk) = parsed_opt else {
-                ui_state.show_toast("Invalid shortcut. Example: Ctrl+Shift+S, Alt+4, PrintScreen", std.perf.now_ns())
-                return
-            }
-            if hk.key_ch == 1099u32 && !is_windows_env() {
-                ui_state.show_toast("PrintScreen is only supported on Windows", std.perf.now_ns())
-                return
-            }
-            if check_custom_hotkey_conflict(slot_id, hk, ui_state.settings) is .Some(other_name) {
-                ui_state.show_toast("Shortcut already used by ${other_name}", std.perf.now_ns())
-                return
-            }
-            let prev = ui_state.settings
-            let candidate = match slot_id {
-                HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..prev }
-                HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..prev }
-                _ => prev
-            }
-            let ok = apply_slot_hotkey(mut sh, slot_id, candidate)
-            let lbl = hk.label(is_windows_env())
-            if !ok {
-                // Revert OS registration and keep previous setting persisted so broken keys never lock in.
-                let _ = apply_slot_hotkey(mut sh, slot_id, prev)
-                if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = true }
-                else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = true }
-                ui_state.show_toast("Could not register ${lbl} (in use by another app)", std.perf.now_ns())
-                return
-            }
-            ui_state.settings = candidate
-            persist_settings_or_toast(mut ui_state)
-            if slot_id == HOTKEY_CAPTURE_AREA { ui_state.hotkey_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { ui_state.hotkey_full_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_PREV { ui_state.hotkey_prev_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_SCROLL { ui_state.hotkey_scroll_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_OCR { ui_state.hotkey_ocr_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_COPY { ui_state.hotkey_copy_conflict = false }
-            else if slot_id == HOTKEY_CAPTURE_PIN { ui_state.hotkey_pin_conflict = false }
-            ui_state.custom_hk_editing = 0u32
-            ui_state.custom_hk_text = ""
-            ui_state.show_toast("Shortcut saved: ${lbl}", std.perf.now_ns())
-        }
-        .CaptureAreaOcr => {
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(60u32)
-            if run_screencapture(false) is .Some(img) {
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                if ui_state.ocr_scanning {
-                    ui_state.quick_menu.pending = .Some(.Ocr)
-                } else {
-                    perform_copy_ocr_text(mut doc, mut ui_state)
-                }
-            }
-        }
-        .CaptureAreaCopy => {
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(60u32)
-            if run_screencapture(false) is .Some(img) {
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                if ui_state.ocr_scanning {
-                    ui_state.quick_menu.pending = .Some(.Copy)
-                } else {
-                    run_quick_action(.Copy, mut doc, mut cache, mut ui_state, mut pins)
-                }
-            }
-        }
-        .CaptureAreaPin => {
-            if !ensure_screen_permission_or_prompt(mut ui_state) {
-                return
-            }
-            prepare_for_capture(mut ui_state, mut timer, mut scroll, mut sh, mut pins)
-            sh.set_visible(false)
-            ui_state.window_visible = false
-            spattershot.macos.sleep_ms(60u32)
-            if run_screencapture(false) is .Some(img) {
-                open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                if ui_state.ocr_scanning {
-                    ui_state.quick_menu.pending = .Some(.Pin)
-                } else {
-                    run_quick_action(.Pin, mut doc, mut cache, mut ui_state, mut pins)
-                }
-            }
-        }
-        .ToggleLaunchAtLogin => {
-            let target = !ui_state.launch_at_login
-            let ok = spattershot.macos.set_launch_at_login(target)
-            ui_state.launch_at_login = spattershot.macos.get_launch_at_login()
-            if ok {
-                ui_state.show_toast(if target { "Launch at Login enabled" } else { "Launch at Login disabled" }, std.perf.now_ns())
-            } else {
-                let msg = if std.os.target() is .Windows {
-                    "Could not update Launch at Login"
-                } else {
-                    "Could not update Launch at Login (move to /Applications)"
-                }
-                ui_state.show_toast(msg, std.perf.now_ns())
-            }
-        }
+        .ClearCustomHotkey(slot_id) => on_clear_custom_hotkey(slot_id, mut app)
+        .ApplyCustomHotkey => on_apply_custom_hotkey(mut app)
+        .CaptureAreaOcr => on_capture_area_ocr(mut app)
+        .CaptureAreaCopy => on_capture_area_copy(mut app)
+        .CaptureAreaPin => on_capture_area_pin(mut app)
+        .ToggleLaunchAtLogin => on_toggle_launch_at_login(mut app)
         .ToggleFilterApiKey => {
-            let f = spattershot.core.SecretFilter { api_keys: !ui_state.settings.filter.api_keys, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { api_keys: !app.ui_state.settings.filter.api_keys, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterJwt => {
-            let f = spattershot.core.SecretFilter { jwts: !ui_state.settings.filter.jwts, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { jwts: !app.ui_state.settings.filter.jwts, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterAuthToken => {
-            let f = spattershot.core.SecretFilter { auth_tokens: !ui_state.settings.filter.auth_tokens, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { auth_tokens: !app.ui_state.settings.filter.auth_tokens, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterEmail => {
-            let f = spattershot.core.SecretFilter { emails: !ui_state.settings.filter.emails, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { emails: !app.ui_state.settings.filter.emails, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterIp => {
-            let f = spattershot.core.SecretFilter { ip_addresses: !ui_state.settings.filter.ip_addresses, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { ip_addresses: !app.ui_state.settings.filter.ip_addresses, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterCard => {
-            let f = spattershot.core.SecretFilter { credit_cards: !ui_state.settings.filter.credit_cards, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { credit_cards: !app.ui_state.settings.filter.credit_cards, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterUrlSecret => {
-            let f = spattershot.core.SecretFilter { url_secrets: !ui_state.settings.filter.url_secrets, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { url_secrets: !app.ui_state.settings.filter.url_secrets, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterPhone => {
-            let f = spattershot.core.SecretFilter { phones: !ui_state.settings.filter.phones, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { phones: !app.ui_state.settings.filter.phones, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterIban => {
-            let f = spattershot.core.SecretFilter { ibans: !ui_state.settings.filter.ibans, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { ibans: !app.ui_state.settings.filter.ibans, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .ToggleFilterLocalPath => {
-            let f = spattershot.core.SecretFilter { local_paths: !ui_state.settings.filter.local_paths, ..ui_state.settings.filter }
-            ui_state.settings = spattershot.core.AppSettings { filter: f, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
+            let f = spattershot.core.SecretFilter { local_paths: !app.ui_state.settings.filter.local_paths, ..app.ui_state.settings.filter }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            apply_settings_change(true, mut app)
         }
         .SetBeautifyPadding(p) => {
             let cp = if p < 16u32 { 16u32 } else if p > 96u32 { 96u32 } else { p }
-            if cp == ui_state.settings.beautify_padding { return }
-            ui_state.settings = spattershot.core.AppSettings { beautify_padding: cp, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
+            if cp == app.ui_state.settings.beautify_padding { return }
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_padding: cp, ..app.ui_state.settings }
+            apply_settings_change(false, mut app)
         }
         .SetBeautifyRadius(r) => {
             let cr = if r > 48u32 { 48u32 } else { r }
-            if cr == ui_state.settings.beautify_radius && (!ui_state.has_image || doc.beautify.radius == cr) { return }
-            ui_state.settings = spattershot.core.AppSettings { beautify_radius: cr, ..ui_state.settings }
-            ui_state.beautify_radius = cr
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
+            if cr == app.ui_state.settings.beautify_radius && (!app.ui_state.has_image || app.doc.beautify.radius == cr) { return }
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_radius: cr, ..app.ui_state.settings }
+            app.ui_state.beautify_radius = cr
+            apply_settings_change(false, mut app)
         }
         .ToggleBeautifyShadow => {
-            ui_state.settings = spattershot.core.AppSettings { beautify_shadow: !ui_state.settings.beautify_shadow, ..ui_state.settings }
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, false)
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_shadow: !app.ui_state.settings.beautify_shadow, ..app.ui_state.settings }
+            apply_settings_change(false, mut app)
         }
         .CycleSaveDir => {
-            ui_state.settings = spattershot.core.AppSettings { save_dir: ui_state.settings.save_dir.next(), ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
-            let dir_lbl = if std.os.target() is .Windows { ui_state.settings.save_dir.subpath() } else { "~/${ui_state.settings.save_dir.subpath()}" }
-            ui_state.status_msg = "Save folder: ${dir_lbl}"
+            app.ui_state.settings = spattershot.core.AppSettings { save_dir: app.ui_state.settings.save_dir.next(), ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
+            let dir_lbl = if std.os.target() is .Windows { app.ui_state.settings.save_dir.subpath() } else { "~/${app.ui_state.settings.save_dir.subpath()}" }
+            app.ui_state.status_msg = "Save folder: ${dir_lbl}"
         }
         .SetSaveDir(dir) => {
-            ui_state.settings = spattershot.core.AppSettings { save_dir: dir, ..ui_state.settings }
-            persist_settings_or_toast(mut ui_state)
+            app.ui_state.settings = spattershot.core.AppSettings { save_dir: dir, ..app.ui_state.settings }
+            persist_settings_or_toast(mut app.ui_state)
             let dir_lbl = if std.os.target() is .Windows { dir.subpath() } else { "~/${dir.subpath()}" }
-            ui_state.status_msg = "Save folder: ${dir_lbl}"
-            ui_state.show_toast("Save folder: ${dir_lbl}", std.perf.now_ns())
+            app.ui_state.status_msg = "Save folder: ${dir_lbl}"
+            app.ui_state.show_toast("Save folder: ${dir_lbl}", std.perf.now_ns())
         }
         .SetCustomSaveDir(path) => {
-            ui_state.custom_save_dir = move path
+            app.ui_state.custom_save_dir = move path
         }
         .ClearCustomSaveDir => {
-            ui_state.custom_save_dir = ""
-            ui_state.show_toast("Using default save folder", std.perf.now_ns())
+            app.ui_state.custom_save_dir = ""
+            app.ui_state.show_toast("Using default save folder", std.perf.now_ns())
         }
-        .ResetSettings => {
-            let def = default_settings_for_os()
-            ui_state.settings = def
-            ui_state.active_color_idx = def.annotation_color_idx
-            ui_state.stroke_width = def.stroke_thickness
-            ui_state.redact_style = def.default_redact_style
-            ui_state.privacy_shield = def.privacy_shield_default
-            let _ = sh.set_screen_share_private(def.privacy_shield_default)
-            ui_state.quick_menu.set_shield(def.privacy_shield_default)
-            ui_state.hotkey_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_AREA, def)
-            ui_state.hotkey_full_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_FULLSCREEN, def)
-            ui_state.hotkey_prev_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PREV, def)
-            ui_state.hotkey_scroll_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_SCROLL, def)
-            ui_state.hotkey_ocr_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_OCR, def)
-            ui_state.hotkey_copy_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_COPY, def)
-            ui_state.hotkey_pin_conflict = !apply_slot_hotkey(mut sh, HOTKEY_CAPTURE_PIN, def)
-            apply_settings_change(mut doc, mut cache, mut ui_state, mut sh, slot, true)
-            ui_state.show_toast("Settings reset to defaults", std.perf.now_ns())
-        }
-        .HandleEscape => {
-            if ui_state.custom_hk_recording {
-                ui_state.custom_hk_recording = false
-                ui_state.custom_hk_editing = 0u32
-                ui_state.custom_hk_text = ""
-                ui_state.status_msg = "Shortcut recording cancelled"
-            } else if ui_state.custom_hk_editing != 0u32 {
-                ui_state.custom_hk_editing = 0u32
-                ui_state.custom_hk_text = ""
-            } else if ui_state.drag.active {
-                ui_state.drag = DragPreview {}
-                ui_state.freehand_pts = []
-                ui_state.status_msg = "Cancelled"
-            } else if ui_state.edit_drag.active {
-                ui_state.edit_drag = EditDrag {}
-                ui_state.sel_freehand_pts = []
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                ui_state.status_msg = "Cancelled move/resize"
-            } else if ui_state.text_ed.open {
-                ui_state.text_ed.open = false
-                ui_state.text_ed.draft = ""
-                if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
-            } else if ui_state.capture_menu_open {
-                ui_state.capture_menu_open = false
-            } else if ui_state.frame_menu_open {
-                ui_state.frame_menu_open = false
-            } else if ui_state.color_palette_open {
-                ui_state.color_palette_open = false
-            } else if ui_state.settings_open {
-                ui_state.settings_open = false
-                ui_state.custom_hk_editing = 0u32
-                ui_state.custom_hk_recording = false
-            } else if ui_state.selected is .Some(_) {
-                ui_state.selected = .None
-                ui_state.sel_freehand_pts = []
-                ui_state.sync_selection_overlay(doc)
-                ui_state.status_msg = "Selection cleared"
-            } else if !(ui_state.zoom is .Fit) {
-                ui_state.zoom_to(.None, .None, std.perf.now_ns())
-            } else if tray_mode {
-                sh.set_visible(false)
-                ui_state.window_visible = false
-                if ui_state.screen_perm_ok { clear_resume_session() }
-                let prev = sh.launch_prev_pid()
-                if prev > 0 { let _ = sh.hide_to_app(prev) }
-            } else {
-                running = false
-            }
-        }
-        .HideWindow => {
-            spattershot.macos.set_cursor_hidden(false)
-            ui_state.last_cursor_hidden = false
-            let _ = sh.set_cursor(.Default)
-            ui_state.last_cursor_pointer = false
-            if tray_mode {
-                sh.set_visible(false)
-                ui_state.window_visible = false
-                if ui_state.screen_perm_ok { clear_resume_session() }
-                let prev = sh.launch_prev_pid()
-                if prev > 0 { let _ = sh.hide_to_app(prev) }
-            } else {
-                running = false
-            }
-        }
-        .QuitApp => {
-            spattershot.macos.set_cursor_hidden(false)
-            if !ui_state.screen_perm_ok {
-                let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, true)
-            } else {
-                clear_resume_session()
-            }
-            running = false
-        }
+        .ResetSettings => on_reset_settings(mut app)
+        .HandleEscape => on_handle_escape(mut app)
+        .HideWindow => on_hide_window(mut app)
+        .QuitApp => on_quit_app(mut app)
     }
+}
+
+pub fn on_handle_escape(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.custom_hk_recording {
+        app.ui_state.custom_hk_recording = false
+        app.ui_state.custom_hk_editing = 0u32
+        app.ui_state.custom_hk_text = ""
+        app.ui_state.status_msg = "Shortcut recording cancelled"
+    } else if app.ui_state.custom_hk_editing != 0u32 {
+        app.ui_state.custom_hk_editing = 0u32
+        app.ui_state.custom_hk_text = ""
+    } else if app.ui_state.drag.active {
+        app.ui_state.drag = DragPreview {}
+        app.ui_state.freehand_pts = []
+        app.ui_state.status_msg = "Cancelled"
+    } else if app.ui_state.edit_drag.active {
+        app.ui_state.edit_drag = EditDrag {}
+        app.ui_state.sel_freehand_pts = []
+        app.redraw()
+        app.ui_state.status_msg = "Cancelled move/resize"
+    } else if app.ui_state.text_ed.open {
+        app.ui_state.text_ed.open = false
+        app.ui_state.text_ed.draft = ""
+        if app.ui_state.has_image { app.redraw_view() }
+    } else if app.ui_state.capture_menu_open {
+        app.ui_state.capture_menu_open = false
+    } else if app.ui_state.frame_menu_open {
+        app.ui_state.frame_menu_open = false
+    } else if app.ui_state.color_palette_open {
+        app.ui_state.color_palette_open = false
+    } else if app.ui_state.settings_open {
+        app.ui_state.settings_open = false
+        app.ui_state.custom_hk_editing = 0u32
+        app.ui_state.custom_hk_recording = false
+    } else if app.ui_state.selected is .Some(_) {
+        app.ui_state.selected = .None
+        app.ui_state.sel_freehand_pts = []
+        app.ui_state.sync_selection_overlay(app.doc)
+        app.ui_state.status_msg = "Selection cleared"
+    } else if !(app.ui_state.zoom is .Fit) {
+        app.ui_state.zoom_to(.None, .None, std.perf.now_ns())
+    } else {
+        on_hide_window(mut app)
+    }
+}
+
+pub fn on_hide_window(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    spattershot.macos.set_cursor_hidden(false)
+    app.ui_state.last_cursor_hidden = false
+    let _ = app.sh.set_cursor(.Default)
+    app.ui_state.last_cursor_pointer = false
+    app.sh.set_visible(false)
+    app.ui_state.window_visible = false
+    if app.ui_state.screen_perm_ok { clear_resume_session() }
+    let prev = app.sh.launch_prev_pid()
+    if prev > 0 { let _ = app.sh.hide_to_app(prev) }
+}
+
+pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    spattershot.macos.set_cursor_hidden(false)
+    if !app.ui_state.screen_perm_ok {
+        let _ = save_resume_session(app.doc, app.ui_state, !app.ui_state.has_image, app.ui_state.pending_capture_window, true)
+    } else {
+        clear_resume_session()
+    }
+    app.running = false
 }

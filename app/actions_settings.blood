@@ -1,0 +1,192 @@
+/// Settings, shortcuts, and permissions.
+namespace spattershot.app
+
+pub fn on_check_screen_permission(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let ok = spattershot.macos.check_screen_permission()
+    app.ui_state.screen_perm_ok = ok
+    if ok {
+        clear_resume_session()
+        app.ui_state.perm_banner_dismissed = false
+        let m = "Screen Recording enabled - ready to capture!"
+        app.ui_state.status_msg = m.clone()
+        app.ui_state.show_toast(m, std.perf.now_ns())
+        if app.ui_state.has_image { app.redraw_view() }
+    } else {
+        let m = "Still blocked - enable in System Settings, then click Restart App"
+        app.ui_state.status_msg = m.clone()
+        app.ui_state.show_toast(m, std.perf.now_ns())
+    }
+}
+
+pub fn on_toggle_privacy_shield(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.privacy_shield = !app.ui_state.privacy_shield
+    let _ = app.sh.set_screen_share_private(app.ui_state.privacy_shield)
+    app.ui_state.quick_menu.set_shield(app.ui_state.privacy_shield)
+    // Linux has no per-window exclusion, so there the shield only covers our own captures.
+    let m = if !app.ui_state.privacy_shield {
+        "Screen-share Privacy Shield OFF"
+    } else if std.os.target() is .Linux {
+        "Shield ON: pins stay out of SpatterShot captures; other apps can still see them"
+    } else {
+        "Screen-share Privacy Shield ON"
+    }
+    app.ui_state.status_msg = m.clone()
+    app.ui_state.show_toast(m, std.perf.now_ns())
+}
+
+pub fn on_toggle_settings(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let was_open = app.ui_state.settings_open
+    close_all_popovers(mut app.ui_state)
+    app.ui_state.drag = DragPreview {}
+    app.ui_state.edit_drag = EditDrag {}
+    app.ui_state.pan_drag = PanDrag {}
+    app.ui_state.settings_open = !was_open
+    spattershot.macos.set_cursor_hidden(false)
+    app.ui_state.last_cursor_hidden = false
+    let _ = app.sh.set_cursor(.Default)
+    app.ui_state.last_cursor_pointer = false
+}
+
+pub fn on_begin_custom_hotkey(slot_id: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.custom_hk_editing == slot_id && !app.ui_state.custom_hk_recording {
+        app.ui_state.custom_hk_editing = 0u32
+        app.ui_state.custom_hk_text = ""
+        app.ui_state.custom_hk_recording = false
+    } else {
+        app.ui_state.custom_hk_editing = slot_id
+        app.ui_state.custom_hk_recording = false
+        let cur_lbl = effective_hotkey_label(slot_id, app.ui_state.settings)
+        app.ui_state.custom_hk_text = if cur_lbl == "Disabled" { "" } else { cur_lbl }
+    }
+}
+
+pub fn on_toggle_record_hotkey(slot_id: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.custom_hk_editing == slot_id && app.ui_state.custom_hk_recording {
+        app.ui_state.custom_hk_recording = false
+        app.ui_state.custom_hk_editing = 0u32
+        app.ui_state.custom_hk_text = ""
+    } else {
+        app.ui_state.custom_hk_editing = slot_id
+        app.ui_state.custom_hk_recording = true
+        app.ui_state.custom_hk_text = ""
+        app.ui_state.status_msg = "Press shortcut key or combo (Esc cancels, Del clears)"
+    }
+}
+
+pub fn on_clear_custom_hotkey(slot_id: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cur = app.ui_state.settings
+    app.ui_state.settings = match slot_id {
+        HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .None, ..cur }
+        HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .None, ..cur }
+        HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .None, ..cur }
+        HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .None, ..cur }
+        HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .None, ..cur }
+        HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .None, ..cur }
+        HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .None, ..cur }
+        _ => cur
+    }
+    persist_settings_or_toast(mut app.ui_state)
+    let ok = apply_slot_hotkey(mut app.sh, slot_id, app.ui_state.settings)
+    if slot_id == HOTKEY_CAPTURE_AREA { app.ui_state.hotkey_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { app.ui_state.hotkey_full_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_PREV { app.ui_state.hotkey_prev_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_SCROLL { app.ui_state.hotkey_scroll_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_OCR { app.ui_state.hotkey_ocr_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_COPY { app.ui_state.hotkey_copy_conflict = !ok }
+    else if slot_id == HOTKEY_CAPTURE_PIN { app.ui_state.hotkey_pin_conflict = !ok }
+    app.ui_state.custom_hk_editing = 0u32
+    app.ui_state.custom_hk_text = ""
+    app.ui_state.show_toast("Shortcut reset to preset: ${effective_hotkey_label(slot_id, app.ui_state.settings)}", std.perf.now_ns())
+}
+
+pub fn on_apply_custom_hotkey(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let slot_id = app.ui_state.custom_hk_editing
+    if slot_id == 0u32 { return }
+    let parsed_opt = spattershot.core.CustomHotkey.parse(app.ui_state.custom_hk_text)
+    let .Some(hk) = parsed_opt else {
+        app.ui_state.show_toast("Invalid shortcut. Example: Ctrl+Shift+S, Alt+4, PrintScreen", std.perf.now_ns())
+        return
+    }
+    if hk.key_ch == 1099u32 && !is_windows_env() {
+        app.ui_state.show_toast("PrintScreen is only supported on Windows", std.perf.now_ns())
+        return
+    }
+    if check_custom_hotkey_conflict(slot_id, hk, app.ui_state.settings) is .Some(other_name) {
+        app.ui_state.show_toast("Shortcut already used by ${other_name}", std.perf.now_ns())
+        return
+    }
+    let prev = app.ui_state.settings
+    let candidate = match slot_id {
+        HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..prev }
+        HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..prev }
+        _ => prev
+    }
+    let ok = apply_slot_hotkey(mut app.sh, slot_id, candidate)
+    let lbl = hk.label(is_windows_env())
+    if !ok {
+        // Revert OS registration and keep previous setting persisted so broken keys never lock in.
+        let _ = apply_slot_hotkey(mut app.sh, slot_id, prev)
+        if slot_id == HOTKEY_CAPTURE_AREA { app.ui_state.hotkey_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { app.ui_state.hotkey_full_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_PREV { app.ui_state.hotkey_prev_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_SCROLL { app.ui_state.hotkey_scroll_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_OCR { app.ui_state.hotkey_ocr_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_COPY { app.ui_state.hotkey_copy_conflict = true }
+        else if slot_id == HOTKEY_CAPTURE_PIN { app.ui_state.hotkey_pin_conflict = true }
+        app.ui_state.show_toast("Could not register ${lbl} (in use by another app)", std.perf.now_ns())
+        return
+    }
+    app.ui_state.settings = candidate
+    persist_settings_or_toast(mut app.ui_state)
+    if slot_id == HOTKEY_CAPTURE_AREA { app.ui_state.hotkey_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_FULLSCREEN { app.ui_state.hotkey_full_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_PREV { app.ui_state.hotkey_prev_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_SCROLL { app.ui_state.hotkey_scroll_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_OCR { app.ui_state.hotkey_ocr_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_COPY { app.ui_state.hotkey_copy_conflict = false }
+    else if slot_id == HOTKEY_CAPTURE_PIN { app.ui_state.hotkey_pin_conflict = false }
+    app.ui_state.custom_hk_editing = 0u32
+    app.ui_state.custom_hk_text = ""
+    app.ui_state.show_toast("Shortcut saved: ${lbl}", std.perf.now_ns())
+}
+
+pub fn on_toggle_launch_at_login(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let target = !app.ui_state.launch_at_login
+    let ok = spattershot.macos.set_launch_at_login(target)
+    app.ui_state.launch_at_login = spattershot.macos.get_launch_at_login()
+    if ok {
+        app.ui_state.show_toast(if target { "Launch at Login enabled" } else { "Launch at Login disabled" }, std.perf.now_ns())
+    } else {
+        let msg = if std.os.target() is .Windows {
+            "Could not update Launch at Login"
+        } else {
+            "Could not update Launch at Login (move to /Applications)"
+        }
+        app.ui_state.show_toast(msg, std.perf.now_ns())
+    }
+}
+
+pub fn on_reset_settings(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let def = default_settings_for_os()
+    app.ui_state.settings = def
+    app.ui_state.active_color_idx = def.annotation_color_idx
+    app.ui_state.stroke_width = def.stroke_thickness
+    app.ui_state.redact_style = def.default_redact_style
+    app.ui_state.privacy_shield = def.privacy_shield_default
+    let _ = app.sh.set_screen_share_private(def.privacy_shield_default)
+    app.ui_state.quick_menu.set_shield(def.privacy_shield_default)
+    app.ui_state.hotkey_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_AREA, def)
+    app.ui_state.hotkey_full_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_FULLSCREEN, def)
+    app.ui_state.hotkey_prev_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_PREV, def)
+    app.ui_state.hotkey_scroll_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_SCROLL, def)
+    app.ui_state.hotkey_ocr_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_OCR, def)
+    app.ui_state.hotkey_copy_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_COPY, def)
+    app.ui_state.hotkey_pin_conflict = !apply_slot_hotkey(mut app.sh, HOTKEY_CAPTURE_PIN, def)
+    apply_settings_change(true, mut app)
+    app.ui_state.show_toast("Settings reset to defaults", std.perf.now_ns())
+}

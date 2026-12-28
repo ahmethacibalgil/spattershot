@@ -1,0 +1,377 @@
+/// One round of the main loop: window events, the tray menu, the small windows, and finished work.
+namespace spattershot.app
+
+/// Continues where the app stopped to let macOS grant Screen Recording.
+fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, persisted: spattershot.core.AppSettings, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if snap.had_image && move img_opt is .Some(base_img) {
+        app.doc = restore_document_from_session(move base_img, snap, persisted)
+        app.ui_state.has_image = true
+        app.ui_state.tool = snap.tool
+        app.ui_state.zoom = snap.zoom
+        app.ui_state.redact_style = snap.redact_style
+        app.ui_state.active_color_idx = snap.active_color_idx
+        app.ui_state.stroke_width = snap.stroke_width
+        app.ui_state.privacy_shield = snap.privacy_shield
+        if app.ui_state.privacy_shield { let _ = app.sh.set_screen_share_private(true) }
+        app.redraw()
+        app.sh.set_visible(true)
+        app.ui_state.window_visible = true
+        let msg = if snap.waiting_permission && app.ui_state.screen_perm_ok {
+            "Screen Recording granted - session restored"
+        } else {
+            "Session restored where you left off"
+        }
+        app.ui_state.status_msg = msg.clone()
+        app.ui_state.show_toast(msg, std.perf.now_ns())
+    } else if snap.pending_capture {
+        if app.ui_state.screen_perm_ok {
+            app.sh.set_visible(false)
+            app.ui_state.window_visible = false
+            if run_screencapture(snap.pending_window_capture) is .Some(img) {
+                open_document_from_image(move img, mut app)
+                app.ui_state.show_toast("Screen Recording enabled!", std.perf.now_ns())
+            } else {
+                app.sh.set_visible(true)
+                app.ui_state.window_visible = true
+                let msg = "Screen Recording enabled - press New or hotkey"
+                app.ui_state.status_msg = msg.clone()
+                app.ui_state.show_toast(msg, std.perf.now_ns())
+            }
+        } else {
+            app.sh.set_visible(true)
+            app.ui_state.window_visible = true
+            app.ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
+        }
+    } else {
+        app.sh.set_visible(true)
+        app.ui_state.window_visible = true
+    }
+}
+
+/// Checks every two seconds whether the missing Screen Recording permission has been granted.
+fn tick_permission(now: u64, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.screen_perm_ok || now < app.ui_state.next_perm_poll_ns { return false }
+    app.ui_state.next_perm_poll_ns = now + 2_000_000_000u64
+    if !spattershot.macos.check_screen_permission() { return false }
+    app.ui_state.screen_perm_ok = true
+    app.ui_state.perm_banner_dismissed = false
+    clear_resume_session()
+    let m = "Screen Recording enabled - ready to capture!"
+    app.ui_state.status_msg = m.clone()
+    app.ui_state.show_everywhere(m, .Success, "", 2600u32)
+    if app.ui_state.has_image { app.redraw_view() }
+    true
+}
+
+/// Repeats a new editor message on the desktop while the editor is hidden, and ends an old one.
+fn tick_messages(now: u64, mut app: AppState) -> bool {
+    if app.ui_state.toast_msg.is_empty() { return false }
+    if !app.ui_state.window_visible && app.ui_state.toast_msg != app.ui_state.last_hud_toast_msg {
+        app.ui_state.last_hud_toast_msg = app.ui_state.toast_msg.clone()
+        let mirrored = app.ui_state.toast_msg.clone()
+        app.ui_state.hud_toast.show(mirrored, .Info, "", 2400u32)
+    }
+    if now < app.ui_state.toast_until_ns { return false }
+    app.ui_state.toast_msg = ""
+    app.ui_state.last_hud_toast_msg = ""
+    true
+}
+
+/// What the main loop learns from the events of one round.
+pub struct LoopInput {
+    pub ptr_x: f32 = 0.0
+    pub ptr_y: f32 = 0.0
+    /// The editor must be drawn again.
+    pub dirty: bool = false
+    pub resized: bool = false
+    pub tray_woke: bool = false
+    pub ocr_woke: bool = false
+}
+
+fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut input: LoopInput, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if ev.kind == ui.engine.EV_QUIT {
+        if (ev.mods & ui.QUIT_APP) != 0u32 {
+            on_quit_app(mut app)
+            return
+        }
+        on_hide_window(mut app)
+        input.dirty = true
+        return
+    }
+    if ev.kind == ui.engine.EV_RESIZE {
+        app.ui_state.win_w = ev.a.to_f32() / 16.0
+        app.ui_state.win_h = ev.b.to_f32() / 16.0
+        app.ui_state.backing_scale = query_backing_scale(app.sh)
+        scene.set_pixel_scale(app.ui_state.backing_scale)
+        input.resized = true
+        input.dirty = true
+    }
+    if ev.kind == ui.engine.EV_SCROLL && app.ui_state.has_image && !app.ui_state.settings_open && !app.ui_state.color_palette_open && !app.ui_state.capture_menu_open && !app.ui_state.frame_menu_open {
+        if ui.engine.mac_mods(ev.mods).cmd { // Cmd on macOS, Ctrl on Windows and Linux
+            let dy = ev.b.to_f32() / 16.0
+            if dy != 0.0 {
+                let goal = zoom_wheel_goal(app.ui_state.zoom_goal_pct(), dy)
+                let focus: Option<(f32, f32)> = match scene.rect_of(stage_key()) {
+                    .Some(r) => .Some((input.ptr_x - r.x - STAGE_PAD_PT, input.ptr_y - r.y - STAGE_PAD_PT))
+                    .None => .None
+                }
+                app.ui_state.zoom_to(.Some(goal), focus, std.perf.now_ns())
+            }
+            return
+        }
+        if app.ui_state.view_tx.can_pan {
+            let dx = ev.a.to_f32() / 16.0
+            let dy = ev.b.to_f32() / 16.0
+            let scale = if app.ui_state.view_tx.pt_per_px > 0.01 { app.ui_state.view_tx.pt_per_px } else { 1.0 }
+            app.ui_state.pan_x -= (dx / scale).to_i32()
+            app.ui_state.pan_y -= (dy / scale).to_i32()
+            app.redraw_view()
+            input.dirty = true
+            return
+        }
+    }
+    if ev.kind == ui.engine.EV_DOWN && app.ui_state.tip.visible {
+        app.ui_state.tip_dismiss(std.perf.now_ns())
+        input.dirty = true
+    }
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        input.ptr_x = ev.a.to_f32() / 16.0
+        input.ptr_y = ev.b.to_f32() / 16.0
+        let (consumed, need_inv) = handle_canvas_pointer(ev, scene, mut app)
+        if need_inv { input.dirty = true }
+        if consumed { return }
+    }
+    if ev.kind == ui.engine.EV_HOTKEY {
+        if press_global_shortcut(ev.a.to_u32(), mut app) {
+            input.dirty = true
+            return
+        }
+    }
+    if ev.kind == EV_TRAY_WAKE { input.tray_woke = true; return }
+    if ev.kind == EV_OCR_DONE { input.ocr_woke = true; return }
+    if app.sh.event_input(ev, input.ptr_x, input.ptr_y) is .Some(inp) {
+        if inp is ui.Input.Key { key, mods } {
+            if record_shortcut(key, mods, mut app) || press_editor_shortcut(key, mods, mut app) {
+                input.dirty = true
+                return
+            }
+        }
+        scene.input_with(mut app.ui_state, inp, draw_editor, handle_msg)
+    }
+}
+
+/// Runs the action of a system-wide shortcut.
+fn press_global_shortcut(id: u32, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if id == HOTKEY_CAPTURE_AREA { on_capture_area(mut app) }
+    else if id == HOTKEY_CAPTURE_FULLSCREEN { on_capture_fullscreen(mut app) }
+    else if id == HOTKEY_CAPTURE_PREV { on_capture_previous_area(mut app) }
+    else if id == HOTKEY_CAPTURE_SCROLL { on_capture_scrolling(mut app) }
+    else if id == HOTKEY_CAPTURE_OCR { on_capture_area_ocr(mut app) }
+    else if id == HOTKEY_CAPTURE_COPY { on_capture_area_copy(mut app) }
+    else if id == HOTKEY_CAPTURE_PIN { on_capture_area_pin(mut app) }
+    else { return false }
+    true
+}
+
+/// Ctrl+C and Ctrl+S (Cmd on macOS) in the editor. The other shortcuts belong to `draw_editor`.
+fn press_editor_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !app.ui_state.has_image || app.ui_state.text_ed.open || !is_primary_only(mods) { return false }
+    if app.ui_state.custom_hk_recording || app.ui_state.custom_hk_editing != 0u32 { return false }
+    if key is ui.KeyIn.Char { ch } {
+        if ch == 99u32 || ch == 67u32 {
+            on_copy_png(mut app)
+            return true
+        }
+        if ch == 115u32 || ch == 83u32 {
+            on_save_png(mut app)
+            return true
+        }
+    }
+    false
+}
+
+/// Takes the key pressed for a new shortcut in the settings.
+fn record_shortcut(key: ui.KeyIn, mods: ui.Mods, mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !app.ui_state.settings_open || !app.ui_state.custom_hk_recording || app.ui_state.custom_hk_editing == 0u32 { return false }
+    let key_ch: u32 = match key {
+        .Escape => {
+            app.ui_state.custom_hk_recording = false
+            app.ui_state.custom_hk_editing = 0u32
+            app.ui_state.custom_hk_text = ""
+            app.ui_state.status_msg = "Shortcut recording cancelled"
+            return true
+        }
+        .Backspace | .Delete => {
+            app.ui_state.custom_hk_recording = false
+            on_clear_custom_hotkey(app.ui_state.custom_hk_editing, mut app)
+            return true
+        }
+        .F { n } => {
+            if n < 1u8 || n > 12u8 { return false }
+            1000u32 + n.to_u32()
+        }
+        .Char { ch } => {
+            let up = if ch >= 97u32 && ch <= 122u32 { ch - 32u32 } else { ch }
+            if !((up >= 65u32 && up <= 90u32) || (up >= 48u32 && up <= 57u32)) { return false }
+            if !(mods.ctrl || mods.opt || mods.shift || mods.cmd) {
+                app.ui_state.show_toast("Hold Ctrl/Alt/Shift + key (or press F1-F12)", std.perf.now_ns())
+                return true
+            }
+            up
+        }
+        _ => return false
+    }
+    let hk = spattershot.core.CustomHotkey { enabled: true, ctrl: mods.ctrl, alt: mods.opt, shift: mods.shift, meta: mods.cmd, key_ch }
+    app.ui_state.custom_hk_text = hk.label(is_windows_env())
+    app.ui_state.custom_hk_recording = false
+    on_apply_custom_hotkey(mut app)
+    true
+}
+
+/// Runs what the user picked in the menu of the tray icon.
+fn run_tray_commands(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let any = false
+    while app.running {
+        let code = spattershot.macos.tray_poll()
+        if code == spattershot.macos.TRAY_NONE { break }
+        any = true
+        if code == spattershot.macos.TRAY_CAPTURE_AREA { on_capture_area(mut app) }
+        else if code == spattershot.macos.TRAY_CAPTURE_WINDOW { on_capture_window(mut app) }
+        else if code == spattershot.macos.TRAY_CAPTURE_FULLSCREEN { on_capture_fullscreen(mut app) }
+        else if code == spattershot.macos.TRAY_CAPTURE_PREV_AREA { on_capture_previous_area(mut app) }
+        else if code == spattershot.macos.TRAY_TIMER_3S_AREA { on_capture_timer_area(3u32, mut app) }
+        else if code == spattershot.macos.TRAY_TIMER_5S_AREA { on_capture_timer_area(5u32, mut app) }
+        else if code == spattershot.macos.TRAY_TIMER_3S_FULLSCREEN { on_capture_timer_fullscreen(3u32, mut app) }
+        else if code == spattershot.macos.TRAY_SCROLL_CAPTURE { on_capture_scrolling(mut app) }
+        else if code == spattershot.macos.TRAY_OPEN_CLIPBOARD { on_open_clipboard(mut app) }
+        else if code == spattershot.macos.TRAY_SHOW_EDITOR { show_editor_window(mut app) }
+        else if code == spattershot.macos.TRAY_QUIT { on_quit_app(mut app) }
+        else if code == spattershot.macos.TRAY_OPEN_FILE {
+            if spattershot.macos.poll_opened_file() is .Some(path) { open_document_from_path(path, mut app) }
+            else { on_open_file(mut app) }
+        }
+    }
+    any
+}
+
+/// Draws the small windows and runs what the user picked in them.
+fn tick_panels(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let changed = false
+    if app.running {
+        // Before the menu, which opens above the pins.
+        if tick_pins(mut app.pins, app.sh, app.ui_state.privacy_shield, app.scroll.active) is .Some((pi, msg)) {
+            handle_pin_action(pi, msg, mut app)
+            changed = true
+        }
+        if app.ui_state.quick_menu.tick(app.sh, app.ui_state.settings.quick_access_timeout_s, app.ui_state.ocr_scanning) is .Some(act) {
+            handle_quick_key(act, mut app)
+            changed = true
+        }
+        app.ui_state.hud_toast.tick(app.sh)
+    }
+    changed
+}
+
+/// Counts down and takes the capture at the end.
+fn tick_timer(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let changed = false
+    // Non-blocking Countdown Timer tick
+    if app.running && app.timer.active {
+        let t_now = std.perf.now_ns()
+        if t_now >= app.timer.fire_at_ns {
+            app.timer.active = false
+            app.timer.close_panel()
+            app.ui_state.hud_toast.close()
+            conceal_pins(mut app.pins)
+            spattershot.macos.sleep_ms(60u32)
+            let cap_img: Option<image.Image> = match app.timer.target {
+                .Area | .PreviousArea => match app.timer.rect {
+                    .Some(r) => run_screencapture_rect(r)
+                    .None => .None
+                }
+                .Fullscreen => run_screencapture_fullscreen(app.timer.display_idx)
+            }
+            if move cap_img is .Some(img) {
+                clear_resume_session()
+                open_captured_document(move img, true, mut app)
+            } else if app.ui_state.has_image {
+                show_editor_window(mut app)
+            }
+            changed = true
+        } else {
+            let rem_ns = app.timer.fire_at_ns - t_now
+            let rem_s = ((rem_ns + 999_999_999u64) / 1_000_000_000u64).to_u32()
+            if app.timer.pump_panel(rem_s) {
+                app.timer.active = false
+                app.timer.close_panel()
+                app.ui_state.status_msg = "Timer cancelled"
+                if app.ui_state.has_image {
+                    show_editor_window(mut app)
+                }
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+/// Moves the scrolling capture on.
+fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let changed = false
+    if app.running && app.scroll.active {
+        match app.scroll.tick() {
+            .Running => {}
+            .Finish => {
+                let stitched = app.scroll.finish()
+                open_captured_document(move stitched, true, mut app)
+                changed = true
+            }
+            .Cancel => {
+                app.scroll.close()
+                app.ui_state.status_msg = "Scrolling capture cancelled"
+                if app.ui_state.has_image {
+                    show_editor_window(mut app)
+                }
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+/// Applies the result of the text recognition when it is there.
+fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let changed = false
+    let ready_job = spattershot.macos.ocr_poll_result_job()
+    if ready_job > 0u64 {
+        let json_opt = spattershot.macos.ocr_take_result()
+        if ready_job == app.active_ocr_job && app.ui_state.has_image {
+            app.ui_state.ocr_scanning = false
+            app.active_ocr_job = 0u64
+            match json_opt {
+                .Some(json) => {
+                    let lines = spattershot.core.parse_ocr_lines(json)
+                    app.doc.set_ocr_lines_and_apply(move lines, app.ui_state.settings.filter)
+                    if app.ui_state.window_visible {
+                        app.redraw()
+                    } else {
+                        app.ui_state.sync_from_doc(app.doc, app.doc.base.w, app.doc.base.h)
+                    }
+                    let hc = app.doc.auto_redacts.len()
+                    app.ui_state.status_msg = if hc > 0u64 {
+                        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
+                    } else {
+                        "Ready (${app.doc.base.w}x${app.doc.base.h}) - no secrets detected"
+                    }
+                    quick_scan_done(hc, mut app)
+                }
+                .None => {
+                    app.ui_state.status_msg = "Ready (${app.doc.base.w}x${app.doc.base.h})"
+                    quick_scan_done(0u64, mut app)
+                }
+            }
+            changed = true
+        }
+    }
+    changed
+}

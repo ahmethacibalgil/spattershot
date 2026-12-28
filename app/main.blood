@@ -121,512 +121,120 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let ev_buf: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(
             64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
         )
-        let active_ocr_job: u64 = 0u64
-        let boot_running = true
         let timer = TimerState {}
         let scroll = ScrollSession.inactive()
         let pins: Vec<PinEntry> = []
+        let app = AppState {
+            doc: move doc, history: move history, cache: move cache, ui_state: move ui_state,
+            sh: move sh, slot, running: true, active_ocr_job: 0u64,
+            timer: move timer, scroll: move scroll, pins: move pins,
+        }
 
         if open_file is .Some(path) {
-            open_document_from_path(path, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+            open_document_from_path(path, mut app)
         } else if start_clipboard {
-            handle_editor_action(.OpenClipboard, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut boot_running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+            on_open_clipboard(mut app)
         } else if start_capture {
-            handle_editor_action(.CaptureArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut boot_running, mut active_ocr_job, mut timer, mut scroll, mut pins)
+            on_capture_area(mut app)
         } else if move resume_opt is .Some((snap, img_opt)) {
-            if snap.had_image && move img_opt is .Some(base_img) {
-                doc = restore_document_from_session(move base_img, snap, persisted)
-                ui_state.has_image = true
-                ui_state.tool = snap.tool
-                ui_state.zoom = snap.zoom
-                ui_state.redact_style = snap.redact_style
-                ui_state.active_color_idx = snap.active_color_idx
-                ui_state.stroke_width = snap.stroke_width
-                ui_state.privacy_shield = snap.privacy_shield
-                if ui_state.privacy_shield { let _ = sh.set_screen_share_private(true) }
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                sh.set_visible(true)
-                ui_state.window_visible = true
-                let msg = if snap.waiting_permission && ui_state.screen_perm_ok {
-                    "Screen Recording granted - session restored"
-                } else {
-                    "Session restored where you left off"
-                }
-                ui_state.status_msg = msg.clone()
-                ui_state.show_toast(msg, std.perf.now_ns())
-            } else if snap.pending_capture {
-                if ui_state.screen_perm_ok {
-                    sh.set_visible(false)
-                    ui_state.window_visible = false
-                    if run_screencapture(snap.pending_window_capture) is .Some(img) {
-                        open_document_from_image(move img, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                        ui_state.show_toast("Screen Recording enabled!", std.perf.now_ns())
-                    } else {
-                        sh.set_visible(true)
-                        ui_state.window_visible = true
-                        let msg = "Screen Recording enabled - press New or hotkey"
-                        ui_state.status_msg = msg.clone()
-                        ui_state.show_toast(msg, std.perf.now_ns())
-                    }
-                } else {
-                    sh.set_visible(true)
-                    ui_state.window_visible = true
-                    ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
-                }
-            } else {
-                sh.set_visible(true)
-                ui_state.window_visible = true
-            }
+            resume_session(snap, move img_opt, persisted, mut app)
         } else {
             let tray_lbl = if std.os.target() is .MacOs { "Menu Bar" } else { "System Tray" }
             std.sys.Stdio.eprintln("SpatterShot ${spattershot.core.VERSION} running in ${tray_lbl} (${effective_hotkey_label(HOTKEY_CAPTURE_AREA, persisted)})")
         }
 
         scene.invalidate()
-        scene.input_with(mut ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
-        let first_kind = scene.step_host_with(ui_state, mut sh, draw_editor)
+        scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
+        let first_kind = scene.step_host_with(app.ui_state, mut app.sh, draw_editor)
         if !(first_kind is ui.engine.FrameKind.Idle) {
-            let _ = sh.present(mut scene, first_kind, scene.wants_frame())
+            let _ = app.sh.present(mut scene, first_kind, scene.wants_frame())
         }
 
-        let running = boot_running
-        let ptr_x: f32 = 0.0
-        let ptr_y: f32 = 0.0
-        while running {
-            let wait_ms = if ui_state.drag.active || ui_state.edit_drag.active || ui_state.pan_drag.active || ui_state.zoom_anim.active || timer.active || scroll.active || scene.wants_frame() { 4u64 } else { 16u64 }
+        let input = LoopInput {}
+        while app.running {
+            let wait_ms = if app.ui_state.drag.active || app.ui_state.edit_drag.active || app.ui_state.pan_drag.active || app.ui_state.zoom_anim.active || app.timer.active || app.scroll.active || scene.wants_frame() { 4u64 } else { 16u64 }
             let n = {
                 let dst: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev_buf, 0u64, 64u64)
-                sh.poll(wait_ms, mut dst)
+                app.sh.poll(wait_ms, mut dst)
             }
-            let dirty = false
-            let resized = false
-            let tray_woke = false
-            let ocr_woke = false
+            input.dirty = false
+            input.resized = false
+            input.tray_woke = false
+            input.ocr_woke = false
             let now = std.perf.now_ns()
 
-            // Live Screen Recording permission polling (every 2s while missing) so banner clears automatically once granted.
-            if !ui_state.screen_perm_ok && now >= ui_state.next_perm_poll_ns {
-                ui_state.next_perm_poll_ns = now + 2_000_000_000u64
-                if spattershot.macos.check_screen_permission() {
-                    ui_state.screen_perm_ok = true
-                    ui_state.perm_banner_dismissed = false
-                    clear_resume_session()
-                    let m = "Screen Recording enabled - ready to capture!"
-                    ui_state.status_msg = m.clone()
-                    ui_state.show_everywhere(m, .Success, "", 2600u32)
-                    if ui_state.has_image { refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot) }
-                    dirty = true
-                }
-            }
-
-            // Mirror newly triggered toasts to the desktop whenever the editor window is hidden.
-            if !ui_state.toast_msg.is_empty() && !ui_state.window_visible && ui_state.toast_msg != ui_state.last_hud_toast_msg {
-                ui_state.last_hud_toast_msg = ui_state.toast_msg.clone()
-                let mirrored = ui_state.toast_msg.clone()
-                ui_state.hud_toast.show(mirrored, .Info, "", 2400u32)
-            }
-
-            // Auto-expire floating toast notification cleanly
-            if !ui_state.toast_msg.is_empty() && now >= ui_state.toast_until_ns {
-                ui_state.toast_msg = ""
-                ui_state.last_hud_toast_msg = ""
-                dirty = true
-            }
+            if tick_permission(now, mut app) { input.dirty = true }
+            if tick_messages(now, mut app) { input.dirty = true }
 
             for idx in 0..n {
-                let ev = ev_buf.get(idx)
-                if ev.kind == ui.engine.EV_QUIT {
-                    if (ev.mods & ui.QUIT_APP) != 0u32 {
-                        // Only write one-shot resume snapshot during macOS "Quit & Reopen" Screen Recording grant flow;
-                        // normal quits stay instant and never write unredacted 5K PNGs to disk.
-                        if !ui_state.screen_perm_ok {
-                            let _ = save_resume_session(
-                                doc, ui_state,
-                                !ui_state.has_image,
-                                ui_state.pending_capture_window,
-                                true,
-                            )
-                        } else {
-                            clear_resume_session()
-                        }
-                        running = false
-                        break
-                    }
-                    handle_editor_action(.HideWindow, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                    continue
-                }
-                if ev.kind == ui.engine.EV_RESIZE {
-                    ui_state.win_w = ev.a.to_f32() / 16.0
-                    ui_state.win_h = ev.b.to_f32() / 16.0
-                    ui_state.backing_scale = query_backing_scale(sh)
-                    scene.set_pixel_scale(ui_state.backing_scale)
-                    resized = true
-                    dirty = true
-                }
-                if ev.kind == ui.engine.EV_SCROLL && ui_state.has_image && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.capture_menu_open && !ui_state.frame_menu_open {
-                    if ui.engine.mac_mods(ev.mods).cmd { // Cmd on macOS, Ctrl on Windows and Linux
-                        let dy = ev.b.to_f32() / 16.0
-                        if dy != 0.0 {
-                            let goal = zoom_wheel_goal(ui_state.zoom_goal_pct(), dy)
-                            let focus: Option<(f32, f32)> = match scene.rect_of(stage_key()) {
-                                .Some(r) => .Some((ptr_x - r.x - STAGE_PAD_PT, ptr_y - r.y - STAGE_PAD_PT))
-                                .None => .None
-                            }
-                            ui_state.zoom_to(.Some(goal), focus, std.perf.now_ns())
-                        }
-                        continue
-                    }
-                    if ui_state.view_tx.can_pan {
-                        let dx = ev.a.to_f32() / 16.0
-                        let dy = ev.b.to_f32() / 16.0
-                        let scale = if ui_state.view_tx.pt_per_px > 0.01 { ui_state.view_tx.pt_per_px } else { 1.0 }
-                        ui_state.pan_x -= (dx / scale).to_i32()
-                        ui_state.pan_y -= (dy / scale).to_i32()
-                        refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-                        dirty = true
-                        continue
-                    }
-                }
-                if ev.kind == ui.engine.EV_DOWN && ui_state.tip.visible {
-                    ui_state.tip_dismiss(std.perf.now_ns())
-                    dirty = true
-                }
-                if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
-                    ptr_x = ev.a.to_f32() / 16.0
-                    ptr_y = ev.b.to_f32() / 16.0
-                    let (consumed, need_inv) = handle_canvas_pointer(ev, scene, mut doc, mut cache, mut ui_state, mut sh, slot)
-                    if need_inv { dirty = true }
-                    if consumed { continue }
-                }
-                if ev.kind == ui.engine.EV_HOTKEY {
-                    let hk_id = ev.a.to_u32()
-                    if hk_id == HOTKEY_CAPTURE_AREA {
-                        handle_editor_action(.CaptureArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_FULLSCREEN {
-                        handle_editor_action(.CaptureFullscreen, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_PREV {
-                        handle_editor_action(.CapturePreviousArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_SCROLL {
-                        handle_editor_action(.CaptureScrolling, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_OCR {
-                        handle_editor_action(.CaptureAreaOcr, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_COPY {
-                        handle_editor_action(.CaptureAreaCopy, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    } else if hk_id == HOTKEY_CAPTURE_PIN {
-                        handle_editor_action(.CaptureAreaPin, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
-                        continue
-                    }
-                }
-                if ev.kind == EV_TRAY_WAKE { tray_woke = true; continue }
-                if ev.kind == EV_OCR_DONE { ocr_woke = true; continue }
-                if sh.event_input(ev, ptr_x, ptr_y) is .Some(inp) {
-                    if ui_state.settings_open && ui_state.custom_hk_recording && ui_state.custom_hk_editing != 0u32 {
-                        if inp is ui.Input.Key { key, mods } {
-                            match key {
-                                .Escape => {
-                                    ui_state.custom_hk_recording = false
-                                    ui_state.custom_hk_editing = 0u32
-                                    ui_state.custom_hk_text = ""
-                                    ui_state.status_msg = "Shortcut recording cancelled"
-                                    dirty = true
-                                    continue
-                                }
-                                .Backspace | .Delete => {
-                                    let slot_clr = ui_state.custom_hk_editing
-                                    ui_state.custom_hk_recording = false
-                                    handle_editor_action(.ClearCustomHotkey(slot_clr), mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                                    dirty = true
-                                    continue
-                                }
-                                .F { n } => {
-                                    if n >= 1u8 && n <= 12u8 {
-                                        let hk = spattershot.core.CustomHotkey {
-                                            enabled: true,
-                                            ctrl: mods.ctrl,
-                                            alt: mods.opt,
-                                            shift: mods.shift,
-                                            meta: mods.cmd,
-                                            key_ch: 1000u32 + n.to_u32(),
-                                        }
-                                        ui_state.custom_hk_text = hk.label(is_windows_env())
-                                        ui_state.custom_hk_recording = false
-                                        handle_editor_action(.ApplyCustomHotkey, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                                        dirty = true
-                                        continue
-                                    }
-                                }
-                                .Char { ch } => {
-                                    let up = if ch >= 97u32 && ch <= 122u32 { ch - 32u32 } else { ch }
-                                    let is_alnum = (up >= 65u32 && up <= 90u32) || (up >= 48u32 && up <= 57u32)
-                                    let has_m = mods.ctrl || mods.opt || mods.shift || mods.cmd
-                                    if is_alnum && has_m {
-                                        let hk = spattershot.core.CustomHotkey {
-                                            enabled: true,
-                                            ctrl: mods.ctrl,
-                                            alt: mods.opt,
-                                            shift: mods.shift,
-                                            meta: mods.cmd,
-                                            key_ch: up,
-                                        }
-                                        ui_state.custom_hk_text = hk.label(is_windows_env())
-                                        ui_state.custom_hk_recording = false
-                                        handle_editor_action(.ApplyCustomHotkey, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                                        dirty = true
-                                        continue
-                                    } else if is_alnum && !has_m {
-                                        ui_state.show_toast("Hold Ctrl/Alt/Shift + key (or press F1-F12)", std.perf.now_ns())
-                                        dirty = true
-                                        continue
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    if !ui_state.text_ed.open && !ui_state.custom_hk_recording && ui_state.custom_hk_editing == 0u32 && ui_state.has_image {
-                        if inp is ui.Input.Key { key, mods } {
-                            if is_primary_only(mods) {
-                                if key is ui.KeyIn.Char { ch } {
-                                    if ch == 99u32 || ch == 67u32 { // Ctrl+C / Cmd+C
-                                        handle_editor_action(.CopyPng, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                                        dirty = true
-                                        continue
-                                    }
-                                    if ch == 115u32 || ch == 83u32 { // Ctrl+S / Cmd+S
-                                        handle_editor_action(.SavePng, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                                        dirty = true
-                                        continue
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    scene.input_with(mut ui_state, inp, draw_editor, handle_msg)
-                }
+                handle_window_event(ev_buf.get(idx), mut scene, mut input, mut app)
+                if !app.running { break }
             }
 
-            if resized && ui_state.has_image {
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
+            if input.resized && app.ui_state.has_image {
+                app.redraw_view()
             }
 
-            while running {
-                let code = spattershot.macos.tray_poll()
-                if code == spattershot.macos.TRAY_NONE { break }
-                if code == spattershot.macos.TRAY_CAPTURE_AREA {
-                    handle_editor_action(.CaptureArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_CAPTURE_WINDOW {
-                    handle_editor_action(.CaptureWindow, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_CAPTURE_FULLSCREEN {
-                    handle_editor_action(.CaptureFullscreen, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_CAPTURE_PREV_AREA {
-                    handle_editor_action(.CapturePreviousArea, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_TIMER_3S_AREA {
-                    handle_editor_action(.CaptureTimerArea(3u32), mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_TIMER_5S_AREA {
-                    handle_editor_action(.CaptureTimerArea(5u32), mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_TIMER_3S_FULLSCREEN {
-                    handle_editor_action(.CaptureTimerFullscreen(3u32), mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_SCROLL_CAPTURE {
-                    handle_editor_action(.CaptureScrolling, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_OPEN_CLIPBOARD {
-                    handle_editor_action(.OpenClipboard, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_OPEN_FILE {
-                    if spattershot.macos.poll_opened_file() is .Some(path) {
-                        open_document_from_path(path, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                    } else {
-                        handle_editor_action(.OpenFile, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                    }
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_SHOW_EDITOR {
-                    show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                    dirty = true
-                } else if code == spattershot.macos.TRAY_QUIT {
-                    if !ui_state.screen_perm_ok {
-                        let _ = save_resume_session(doc, ui_state, !ui_state.has_image, ui_state.pending_capture_window, true)
-                    } else {
-                        clear_resume_session()
-                    }
-                    running = false
-                }
-            }
-            if tray_woke {
+            if run_tray_commands(mut app) { input.dirty = true }
+            if input.tray_woke {
                 if tray_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
-            if running {
-                // Before the menu, which opens above the pins.
-                if tick_pins(mut pins, sh, ui_state.privacy_shield, scroll.active) is .Some((pi, msg)) {
-                    handle_pin_action(pi, msg, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job, mut pins)
-                    dirty = true
-                }
-                if ui_state.quick_menu.tick(sh, ui_state.settings.quick_access_timeout_s, ui_state.ocr_scanning) is .Some(act) {
-                    handle_quick_key(act, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job, mut pins)
-                    dirty = true
-                }
-                ui_state.hud_toast.tick(sh)
-            }
+            if tick_panels(mut app) { input.dirty = true }
+            if tick_timer(mut app) { input.dirty = true }
+            if tick_scrolling(mut app) { input.dirty = true }
 
-            // Non-blocking Countdown Timer tick
-            if running && timer.active {
-                let t_now = std.perf.now_ns()
-                if t_now >= timer.fire_at_ns {
-                    timer.active = false
-                    timer.close_panel()
-                    ui_state.hud_toast.close()
-                    conceal_pins(mut pins)
-                    spattershot.macos.sleep_ms(60u32)
-                    let cap_img: Option<image.Image> = match timer.target {
-                        .Area | .PreviousArea => match timer.rect {
-                            .Some(r) => run_screencapture_rect(r)
-                            .None => .None
-                        }
-                        .Fullscreen => run_screencapture_fullscreen(timer.display_idx)
-                    }
-                    if move cap_img is .Some(img) {
-                        clear_resume_session()
-                        open_captured_document(move img, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                    } else if ui_state.has_image {
-                        show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                    }
-                    dirty = true
-                } else {
-                    let rem_ns = timer.fire_at_ns - t_now
-                    let rem_s = ((rem_ns + 999_999_999u64) / 1_000_000_000u64).to_u32()
-                    if timer.pump_panel(rem_s) {
-                        timer.active = false
-                        timer.close_panel()
-                        ui_state.status_msg = "Timer cancelled"
-                        if ui_state.has_image {
-                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                        }
-                        dirty = true
-                    }
-                }
-            }
-
-            if running && scroll.active {
-                match scroll.tick() {
-                    .Running => {}
-                    .Finish => {
-                        let stitched = scroll.finish()
-                        open_captured_document(move stitched, true, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
-                        dirty = true
-                    }
-                    .Cancel => {
-                        scroll.close()
-                        ui_state.status_msg = "Scrolling capture cancelled"
-                        if ui_state.has_image {
-                            show_editor_window(doc, mut cache, mut ui_state, mut sh, slot)
-                        }
-                        dirty = true
-                    }
-                }
-            }
-
-            if ocr_woke || ui_state.ocr_scanning {
-                let ready_job = spattershot.macos.ocr_poll_result_job()
-                if ready_job > 0u64 {
-                    let json_opt = spattershot.macos.ocr_take_result()
-                    if ready_job == active_ocr_job && ui_state.has_image {
-                        ui_state.ocr_scanning = false
-                        active_ocr_job = 0u64
-                        match json_opt {
-                            .Some(json) => {
-                                let lines = spattershot.core.parse_ocr_lines(json)
-                                doc.set_ocr_lines_and_apply(move lines, ui_state.settings.filter)
-                                if ui_state.window_visible {
-                                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-                                } else {
-                                    ui_state.sync_from_doc(doc, doc.base.w, doc.base.h)
-                                }
-                                let hc = doc.auto_redacts.len()
-                                ui_state.status_msg = if hc > 0u64 {
-                                    "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
-                                } else {
-                                    "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
-                                }
-                                quick_scan_done(hc, mut doc, mut cache, mut ui_state, mut pins)
-                            }
-                            .None => {
-                                ui_state.status_msg = "Ready (${doc.base.w}x${doc.base.h})"
-                                quick_scan_done(0u64, mut doc, mut cache, mut ui_state, mut pins)
-                            }
-                        }
-                        dirty = true
-                    }
-                }
-                if ocr_woke {
+            if input.ocr_woke || app.ui_state.ocr_scanning {
+                if take_ocr_result(mut app) { input.dirty = true }
+                if input.ocr_woke {
                     if ocr_wake is .Some(wfd) { let _ = wfd.rearm() }
                 }
             }
 
-            if !ui_state.pending_msgs.is_empty() {
-                let queued = std.mem.replace(mut ui_state.pending_msgs, [])
+            if !app.ui_state.pending_msgs.is_empty() {
+                let queued = std.mem.replace(mut app.ui_state.pending_msgs, [])
                 queued.drain_with(|move m| {
-                    if running {
-                        handle_editor_action(move m, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, true, mut running, mut active_ocr_job, mut timer, mut scroll, mut pins)
-                        dirty = true
+                    if app.running {
+                        handle_editor_action(move m, mut app)
+                        input.dirty = true
                     } else {
                         let _ = move m
                     }
                 })
             }
 
-            if ui_state.zoom_anim.active {
-                let _ = ui_state.zoom_tick(std.perf.now_ns())
-                refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-                dirty = true
+            if app.ui_state.zoom_anim.active {
+                let _ = app.ui_state.zoom_tick(std.perf.now_ns())
+                app.redraw_view()
+                input.dirty = true
             }
-            if ui_state.tip_tick(scene, std.perf.now_ns()) { dirty = true }
+            if app.ui_state.tip_tick(scene, std.perf.now_ns()) { input.dirty = true }
 
-            if running {
-                if dirty {
+            if app.running {
+                if input.dirty {
                     scene.invalidate()
-                    scene.input_with(mut ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
+                    scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
                 }
-                let kind = scene.step_host_with(ui_state, mut sh, draw_editor)
+                let kind = scene.step_host_with(app.ui_state, mut app.sh, draw_editor)
                 if !(kind is ui.engine.FrameKind.Idle) {
-                    let _ = sh.present(mut scene, kind, scene.wants_frame())
+                    let _ = app.sh.present(mut scene, kind, scene.wants_frame())
                 }
             }
         }
 
         spattershot.macos.set_cursor_hidden(false)
-        ui_state.quick_menu.close()
-        timer.close_panel()
-        ui_state.hud_toast.close()
-        scroll.close()
-        close_all_pins(mut pins)
-        unregister_all_hotkeys(mut sh)
+        app.ui_state.quick_menu.close()
+        app.timer.close_panel()
+        app.ui_state.hud_toast.close()
+        app.scroll.close()
+        close_all_pins(mut app.pins)
+        unregister_all_hotkeys(mut app.sh)
         match move ocr_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
         spattershot.macos.ocr_destroy()
         match move tray_wake { .Some(wfd) => { let w = wfd; w.close() }, .None => {} }
         spattershot.macos.tray_destroy()
         spattershot.macos.single_instance_release()
-        sh.close()
+        app.sh.close()
         0u8
     }
 }

@@ -200,6 +200,7 @@ static HWND open_menu(void) {
     drag_area();
     HWND menu = wait_window(NULL, L"SpatterShot Quick Menu", 8000, false);
     Sleep(900);
+    typed(); // the Shift of the shortcut above is still waiting in this window's queue
     return menu;
 }
 

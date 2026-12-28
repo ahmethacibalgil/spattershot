@@ -11,149 +11,114 @@ pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: U
 
 /// Opens a captured/loaded image INSTANTLY (<40ms), saves prior doc into CaptureHistory, and starts async Vision OCR.
 /// When `allow_qa && settings.quick_access_enabled`, shows the Quick Access Overlay without forcing open the editor.
-pub fn open_captured_document(
-    move img: image.Image,
-    allow_qa: bool,
-    mut doc: spattershot.core.Document,
-    mut history: CaptureHistory,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-    mut active_ocr_job: u64,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
-    cancel_ocr_and_qa_pending(mut active_ocr_job, mut ui_state)
+pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+    cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
     let w = img.w
     let h = img.h
     let new_doc = spattershot.core.Document.new(move img)
-    new_doc.redact_style = ui_state.settings.default_redact_style
-    new_doc.apply_settings(ui_state.settings)
-    new_doc.auto_redact_active = ui_state.settings.auto_redact_on_capture
+    new_doc.redact_style = app.ui_state.settings.default_redact_style
+    new_doc.apply_settings(app.ui_state.settings)
+    new_doc.auto_redact_active = app.ui_state.settings.auto_redact_on_capture
 
-    let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
-    doc = history.push_new(ui_state.has_image, move prev, move new_doc)
+    let prev = std.mem.replace(mut app.doc, spattershot.core.Document.empty())
+    app.doc = app.history.push_new(app.ui_state.has_image, move prev, move new_doc)
 
-    cache.has_pixels = false
-    ui_state.has_image = true
-    ui_state.history_count = history.len()
-    ui_state.history_idx = history.active_idx
-    ui_state.reset_zoom()
-    ui_state.selected = .None
-    ui_state.sel_overlay = SelectedOverlay {}
-    ui_state.sel_label = ""
-    ui_state.edit_drag = EditDrag {}
-    ui_state.drag = DragPreview {}
-    ui_state.freehand_pts = []
-    ui_state.sel_freehand_pts = []
-    ui_state.capture_menu_open = false
-    ui_state.frame_menu_open = false
-    ui_state.text_ed = TextEditorState {}
-    ui_state.hover = HoverState {}
-    ui_state.hover_label = ""
-    ui_state.backing_scale = query_backing_scale(sh)
+    app.cache.has_pixels = false
+    app.ui_state.has_image = true
+    app.ui_state.history_count = app.history.len()
+    app.ui_state.history_idx = app.history.active_idx
+    app.ui_state.reset_zoom()
+    app.ui_state.selected = .None
+    app.ui_state.sel_overlay = SelectedOverlay {}
+    app.ui_state.sel_label = ""
+    app.ui_state.edit_drag = EditDrag {}
+    app.ui_state.drag = DragPreview {}
+    app.ui_state.freehand_pts = []
+    app.ui_state.sel_freehand_pts = []
+    app.ui_state.capture_menu_open = false
+    app.ui_state.frame_menu_open = false
+    app.ui_state.text_ed = TextEditorState {}
+    app.ui_state.hover = HoverState {}
+    app.ui_state.hover_label = ""
+    app.ui_state.backing_scale = query_backing_scale(app.sh)
 
-    let use_qa = allow_qa && ui_state.settings.quick_access_enabled
+    let use_qa = allow_qa && app.ui_state.settings.quick_access_enabled
     if use_qa {
-        if ui_state.window_visible {
-            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+        if app.ui_state.window_visible {
+            app.redraw()
         } else {
-            ui_state.sync_from_doc(doc, w, h)
+            app.ui_state.sync_from_doc(app.doc, w, h)
         }
-        if ui_state.settings.auto_redact_on_capture {
+        if app.ui_state.settings.auto_redact_on_capture {
             let jid = spattershot.macos.ocr_start_async(
-                doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), ui_state.settings.ocr_accurate,
+                app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
-            active_ocr_job = jid
-            ui_state.ocr_scanning = jid > 0u64
+            app.active_ocr_job = jid
+            app.ui_state.ocr_scanning = jid > 0u64
         }
-        ui_state.quick_menu.show(
-            render_qa_thumbnail(doc), if ui_state.ocr_scanning { .Scanning } else { .Clean },
-            ui_state.settings.quick_access_style == .Radial, ui_state.privacy_shield,
+        app.ui_state.quick_menu.show(
+            render_qa_thumbnail(app.doc), if app.ui_state.ocr_scanning { .Scanning } else { .Clean },
+            app.ui_state.settings.quick_access_style == .Radial, app.ui_state.privacy_shield,
         )
-        ui_state.status_msg = if ui_state.ocr_scanning {
+        app.ui_state.status_msg = if app.ui_state.ocr_scanning {
             "Quick Access (${w}x${h}) - scanning secrets locally..."
         } else {
             "Quick Access (${w}x${h})"
         }
     } else {
-        ui_state.quick_menu.close()
-        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-        if ui_state.settings.auto_redact_on_capture {
+        app.ui_state.quick_menu.close()
+        app.redraw()
+        if app.ui_state.settings.auto_redact_on_capture {
             let jid = spattershot.macos.ocr_start_async(
-                doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), ui_state.settings.ocr_accurate,
+                app.doc.base.pixels.view_of(), w.to_u64(), h.to_u64(), app.ui_state.settings.ocr_accurate,
             )
-            active_ocr_job = jid
-            ui_state.ocr_scanning = jid > 0u64
-            ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
+            app.active_ocr_job = jid
+            app.ui_state.ocr_scanning = jid > 0u64
+            app.ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
         } else {
-            active_ocr_job = 0u64
-            ui_state.ocr_scanning = false
-            ui_state.status_msg = "Loaded ${w}x${h}"
+            app.active_ocr_job = 0u64
+            app.ui_state.ocr_scanning = false
+            app.ui_state.status_msg = "Loaded ${w}x${h}"
         }
-        sh.set_visible(true)
-        ui_state.window_visible = true
+        app.sh.set_visible(true)
+        app.ui_state.window_visible = true
     }
 }
 
-pub fn open_document_from_image(
-    move img: image.Image,
-    mut doc: spattershot.core.Document,
-    mut history: CaptureHistory,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-    mut active_ocr_job: u64,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
-    open_captured_document(move img, false, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+pub fn open_document_from_image(move img: image.Image, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+    open_captured_document(move img, false, mut app)
 }
 
-pub fn open_document_from_path(
-    path: str,
-    mut doc: spattershot.core.Document,
-    mut history: CaptureHistory,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-    mut active_ocr_job: u64,
-) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs } {
+pub fn open_document_from_path(path: str, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs } {
     match try std.sys.Fs.read(path) {
         .Ok(bytes) => {
             if load_image_from_bytes(bytes.view_of()) is .Some(img) {
-                open_document_from_image(move img, mut doc, mut history, mut cache, mut ui_state, mut sh, slot, mut active_ocr_job)
+                open_document_from_image(move img, mut app)
             } else {
-                ui_state.status_msg = "Could not decode image: ${path}"
-                sh.set_visible(true)
-                ui_state.window_visible = true
+                app.ui_state.status_msg = "Could not decode image: ${path}"
+                app.sh.set_visible(true)
+                app.ui_state.window_visible = true
             }
         }
         .Err(_) => {
-            ui_state.status_msg = "Could not read file: ${path}"
-            sh.set_visible(true)
-            ui_state.window_visible = true
+            app.ui_state.status_msg = "Could not read file: ${path}"
+            app.sh.set_visible(true)
+            app.ui_state.window_visible = true
         }
     }
 }
 
-pub fn apply_settings_change(
-    mut doc: spattershot.core.Document,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-    re_filter_ocr: bool,
-) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
-    ui_state.settings = ui_state.settings.sanitized()
-    if !save_persisted_settings(ui_state.settings) {
-        ui_state.show_toast("Failed to save settings", std.perf.now_ns())
+pub fn apply_settings_change(re_filter_ocr: bool, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys, std.sys.Fs, std.sys.Env } {
+    app.ui_state.settings = app.ui_state.settings.sanitized()
+    if !save_persisted_settings(app.ui_state.settings) {
+        app.ui_state.show_toast("Failed to save settings", std.perf.now_ns())
     }
-    if ui_state.has_image {
-        doc.apply_settings(ui_state.settings)
-        if re_filter_ocr && !doc.ocr_lines.is_empty() {
-            doc.reapply_filter(ui_state.settings.filter)
+    if app.ui_state.has_image {
+        app.doc.apply_settings(app.ui_state.settings)
+        if re_filter_ocr && !app.doc.ocr_lines.is_empty() {
+            app.doc.reapply_filter(app.ui_state.settings.filter)
         }
-        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+        app.redraw()
     }
 }
 
@@ -352,71 +317,51 @@ pub fn mutate_selected_text_style(
     }
 }
 
-pub fn switch_history_slot(
-    target_idx: u64,
-    mut doc: spattershot.core.Document,
-    mut history: CaptureHistory,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
-    if target_idx >= history.len() || target_idx == history.active_idx { return }
-    let prev = std.mem.replace(mut doc, spattershot.core.Document.empty())
-    doc = history.switch_to(move prev, target_idx)
-    cache.has_pixels = false
-    ui_state.history_idx = history.active_idx
-    ui_state.history_count = history.len()
-    ui_state.selected = .None
-    ui_state.edit_drag = EditDrag {}
-    ui_state.drag = DragPreview {}
-    ui_state.text_ed = TextEditorState {}
-    ui_state.reset_zoom()
-    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-    ui_state.show_toast("Capture ${target_idx + 1u64}/${history.len()}", std.perf.now_ns())
+pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if target_idx >= app.history.len() || target_idx == app.history.active_idx { return }
+    let prev = std.mem.replace(mut app.doc, spattershot.core.Document.empty())
+    app.doc = app.history.switch_to(move prev, target_idx)
+    app.cache.has_pixels = false
+    app.ui_state.history_idx = app.history.active_idx
+    app.ui_state.history_count = app.history.len()
+    app.ui_state.selected = .None
+    app.ui_state.edit_drag = EditDrag {}
+    app.ui_state.drag = DragPreview {}
+    app.ui_state.text_ed = TextEditorState {}
+    app.ui_state.reset_zoom()
+    app.redraw()
+    app.ui_state.show_toast("Capture ${target_idx + 1u64}/${app.history.len()}", std.perf.now_ns())
 }
 
-pub fn show_editor_window(
-    doc: spattershot.core.Document,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
-    if needs_texture_refresh(ui_state, cache) {
-        refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
-    } else if !ui_state.has_image {
-        ui_state.tex = ui.ImageId.none()
+pub fn show_editor_window(mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if needs_texture_refresh(app.ui_state, app.cache) {
+        app.redraw()
+    } else if !app.ui_state.has_image {
+        app.ui_state.tex = ui.ImageId.none()
     }
-    sh.set_visible(true)
-    ui_state.window_visible = true
+    app.sh.set_visible(true)
+    app.ui_state.window_visible = true
 }
 
-pub fn prepare_for_capture(
-    mut ui_state: UiState,
-    mut timer: TimerState,
-    mut scroll: ScrollSession,
-    mut sh: ui.Window,
-    mut pins: Vec<PinEntry>,
-) needs { ui.WindowHost, spattershot.macos.Sys } {
-    ui_state.hud_toast.close()
-    conceal_pins(mut pins)
-    scroll.close()
-    let (had_timer, _) = cancel_active_timer_and_scroll(mut timer, mut scroll)
-    if had_timer { timer.close_panel() }
+pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot.macos.Sys } {
+    app.ui_state.hud_toast.close()
+    conceal_pins(mut app.pins)
+    app.scroll.close()
+    let (had_timer, _) = cancel_active_timer_and_scroll(mut app.timer, mut app.scroll)
+    if had_timer { app.timer.close_panel() }
     spattershot.macos.set_cursor_hidden(false)
-    ui_state.last_cursor_hidden = false
-    let _ = sh.set_cursor(.Default)
-    ui_state.last_cursor_pointer = false
-    ui_state.settings_open = false
-    ui_state.color_palette_open = false
-    ui_state.capture_menu_open = false
-    ui_state.frame_menu_open = false
-    ui_state.text_ed.open = false
-    ui_state.drag = DragPreview {}
-    ui_state.edit_drag = EditDrag {}
-    ui_state.freehand_pts = []
-    ui_state.sel_freehand_pts = []
-    ui_state.quick_menu.close()
+    app.ui_state.last_cursor_hidden = false
+    let _ = app.sh.set_cursor(.Default)
+    app.ui_state.last_cursor_pointer = false
+    app.ui_state.settings_open = false
+    app.ui_state.color_palette_open = false
+    app.ui_state.capture_menu_open = false
+    app.ui_state.frame_menu_open = false
+    app.ui_state.text_ed.open = false
+    app.ui_state.drag = DragPreview {}
+    app.ui_state.edit_drag = EditDrag {}
+    app.ui_state.freehand_pts = []
+    app.ui_state.sel_freehand_pts = []
+    app.ui_state.quick_menu.close()
 }
 

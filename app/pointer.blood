@@ -4,152 +4,144 @@
 /// Canvas pointer interaction handler (select, drag, resize, freehand, crop, pan).
 namespace spattershot.app
 
-pub fn handle_canvas_pointer(
-    ev: ui.engine.HostEvent,
-    scene: ui.Scene<Msg>,
-    mut doc: spattershot.core.Document,
-    mut cache: RenderCache,
-    mut ui_state: UiState,
-    mut sh: ui.Window,
-    slot: ui.ExternalSlot,
-) -> (bool, bool) needs { ui.WindowHost, spattershot.macos.Sys } {
-    if !ui_state.has_image || ui_state.settings_open || ui_state.color_palette_open || ui_state.capture_menu_open || ui_state.frame_menu_open {
+pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut app: AppState) -> (bool, bool) needs { ui.WindowHost, spattershot.macos.Sys } {
+    if !app.ui_state.has_image || app.ui_state.settings_open || app.ui_state.color_palette_open || app.ui_state.capture_menu_open || app.ui_state.frame_menu_open {
         return (false, false)
     }
     let img_key = ui.key("root").child("main").child("stage_stack").child("stage").child("stage_row").child("frame").child("canvas_img")
     let .Some(img_rect) = scene.rect_of(img_key) else { return (false, false) }
     let px = ev.a.to_f32() / 16.0
     let py = ev.b.to_f32() / 16.0
-    let vt = ui_state.view_tx
+    let vt = app.ui_state.view_tx
     let btn = (ev.mods & ui.engine.BUTTON_MASK) >> ui.engine.BUTTON_SHIFT
     let handle_tol_px = (10.0 / (if vt.pt_per_px > 0.05 { vt.pt_per_px } else { 0.5 })).to_f64()
     let hit_tol_px = (8.0 / (if vt.pt_per_px > 0.05 { vt.pt_per_px } else { 0.5 })).to_f64()
 
     if ev.kind == ui.engine.EV_DOWN {
         if btn == 2u32 && vt.can_pan && px >= img_rect.x && py >= img_rect.y && px <= img_rect.x + img_rect.w && py <= img_rect.y + img_rect.h {
-            ui_state.pan_drag = PanDrag { active: true, start_px: px, start_py: py, start_pan_x: ui_state.pan_x, start_pan_y: ui_state.pan_y }
+            app.ui_state.pan_drag = PanDrag { active: true, start_px: px, start_py: py, start_pan_x: app.ui_state.pan_x, start_pan_y: app.ui_state.pan_y }
             return (true, false)
         }
         if btn != 0u32 { return (false, false) }
         let .Some((bx, by)) = screen_to_base_image(vt, px, py, img_rect) else { return (false, false) }
 
         // Priority 1: Direct manipulation of already-selected object (hides old pixels on drag start!)
-        if ui_state.tool != .Crop && !ui_state.text_ed.open {
-            if ui_state.selected is .Some(sel) {
-                if doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(handle) {
-                    ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
-                    ui_state.sync_selection_overlay(doc)
+        if app.ui_state.tool != .Crop && !app.ui_state.text_ed.open {
+            if app.ui_state.selected is .Some(sel) {
+                if app.doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(handle) {
+                    app.ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
+                    app.ui_state.sync_selection_overlay(app.doc)
                     return (true, true)
                 }
             }
         }
 
         // Priority 2: Select tool clicks any object (manual or OCR auto-redact)
-        if ui_state.tool == .AutoToggle {
-            if doc.hit_test(bx, by, hit_tol_px) is .Some(hit_sel) {
-                ui_state.selected = .Some(hit_sel)
-                let handle = doc.hit_test_selection_handle(hit_sel, bx, by, handle_tol_px) ?? .Body
-                ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
-                ui_state.sync_selection_overlay(doc)
-                ui_state.status_msg = "Selected ${ui_state.sel_label} (drag to move/resize, Ctrl/Cmd+D dup, Del remove)"
+        if app.ui_state.tool == .AutoToggle {
+            if app.doc.hit_test(bx, by, hit_tol_px) is .Some(hit_sel) {
+                app.ui_state.selected = .Some(hit_sel)
+                let handle = app.doc.hit_test_selection_handle(hit_sel, bx, by, handle_tol_px) ?? .Body
+                app.ui_state.edit_drag = EditDrag { active: true, handle, start_bx: bx, start_by: by, curr_bx: bx, curr_by: by, moved: false }
+                app.ui_state.sync_selection_overlay(app.doc)
+                app.ui_state.status_msg = "Selected ${app.ui_state.sel_label} (drag to move/resize, Ctrl/Cmd+D dup, Del remove)"
                 return (true, true)
             }
-            if ui_state.selected is .Some(_) {
-                ui_state.selected = .None
-                ui_state.sync_selection_overlay(doc)
+            if app.ui_state.selected is .Some(_) {
+                app.ui_state.selected = .None
+                app.ui_state.sync_selection_overlay(app.doc)
                 return (true, true)
             }
             return (true, false)
         }
 
         // Priority 3: Drawing tool outside selected object
-        ui_state.selected = .None
-        ui_state.sync_selection_overlay(doc)
+        app.ui_state.selected = .None
+        app.ui_state.sync_selection_overlay(app.doc)
 
-        if ui_state.tool == .Text {
+        if app.ui_state.tool == .Text {
             let lx = px - img_rect.x
             let ly = py - img_rect.y
-            ui_state.text_ed = TextEditorState {
+            app.ui_state.text_ed = TextEditorState {
                 open: true, editing_idx: .None,
                 anchor_bx: bx, anchor_by: by, anchor_lx: lx, anchor_ly: ly,
-                draft: "", font_size: ui_state.text_ed.font_size, with_bg: ui_state.text_ed.with_bg,
+                draft: "", font_size: app.ui_state.text_ed.font_size, with_bg: app.ui_state.text_ed.with_bg,
             }
-            refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
-            ui_state.status_msg = "Type text above and press Enter to place"
+            app.redraw_view()
+            app.ui_state.status_msg = "Type text above and press Enter to place"
             return (true, true)
         }
 
-        if ui_state.tool == .Step {
-            let n = doc.next_step
-            let rad = effective_badge_radius_px(doc.base.w, doc.base.h)
-            let col = spattershot.core.annotation_color(ui_state.active_color_idx)
-            doc.push_annotation(.StepBadge { cx: bx, cy: by, number: n, color: col, radius: rad })
-            ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-            ui_state.status_msg = "Placed step #${n}"
-            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+        if app.ui_state.tool == .Step {
+            let n = app.doc.next_step
+            let rad = effective_badge_radius_px(app.doc.base.w, app.doc.base.h)
+            let col = spattershot.core.annotation_color(app.ui_state.active_color_idx)
+            app.doc.push_annotation(.StepBadge { cx: bx, cy: by, number: n, color: col, radius: rad })
+            app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+            app.ui_state.status_msg = "Placed step #${n}"
+            app.redraw()
             return (true, true)
         }
 
         let lx = px - img_rect.x
         let ly = py - img_rect.y
-        ui_state.drag = DragPreview { active: true, start_x: lx, start_y: ly, curr_x: lx, curr_y: ly, img_start_x: bx, img_start_y: by, img_curr_x: bx, img_curr_y: by }
-        if ui_state.tool == .Freehand {
-            ui_state.freehand_pts = [spattershot.core.StrokePt { x: bx, y: by }]
+        app.ui_state.drag = DragPreview { active: true, start_x: lx, start_y: ly, curr_x: lx, curr_y: ly, img_start_x: bx, img_start_y: by, img_curr_x: bx, img_curr_y: by }
+        if app.ui_state.tool == .Freehand {
+            app.ui_state.freehand_pts = [spattershot.core.StrokePt { x: bx, y: by }]
         } else {
-            ui_state.freehand_pts = []
+            app.ui_state.freehand_pts = []
         }
         return (true, true)
     }
 
     if ev.kind == ui.engine.EV_MOVE {
-        if ui_state.pan_drag.active {
-            let dx_pt = px - ui_state.pan_drag.start_px
-            let dy_pt = py - ui_state.pan_drag.start_py
+        if app.ui_state.pan_drag.active {
+            let dx_pt = px - app.ui_state.pan_drag.start_px
+            let dy_pt = py - app.ui_state.pan_drag.start_py
             let scale = if vt.pt_per_px > 0.01 { vt.pt_per_px } else { 1.0 }
-            ui_state.pan_x = ui_state.pan_drag.start_pan_x - (dx_pt / scale).to_i32()
-            ui_state.pan_y = ui_state.pan_drag.start_pan_y - (dy_pt / scale).to_i32()
-            refresh_viewport_only(doc, mut cache, mut ui_state, mut sh, slot)
+            app.ui_state.pan_x = app.ui_state.pan_drag.start_pan_x - (dx_pt / scale).to_i32()
+            app.ui_state.pan_y = app.ui_state.pan_drag.start_pan_y - (dy_pt / scale).to_i32()
+            app.redraw_view()
             return (true, true)
         }
 
-        if ui_state.edit_drag.active {
+        if app.ui_state.edit_drag.active {
             let clamped_x = if px < img_rect.x { img_rect.x } else if px > img_rect.x + img_rect.w { img_rect.x + img_rect.w } else { px }
             let clamped_y = if py < img_rect.y { img_rect.y } else if py > img_rect.y + img_rect.h { img_rect.y + img_rect.h } else { py }
             if screen_to_base_image(vt, clamped_x, clamped_y, img_rect) is .Some((bx, by)) {
-                let dx = bx - ui_state.edit_drag.start_bx
-                let dy = by - ui_state.edit_drag.start_by
-                let was_moved = ui_state.edit_drag.moved
+                let dx = bx - app.ui_state.edit_drag.start_bx
+                let dy = by - app.ui_state.edit_drag.start_by
+                let was_moved = app.ui_state.edit_drag.moved
                 let did_move = was_moved || (dx * dx + dy * dy >= 9)
-                ui_state.edit_drag = EditDrag { curr_bx: bx, curr_by: by, moved: did_move, ..ui_state.edit_drag }
+                app.ui_state.edit_drag = EditDrag { curr_bx: bx, curr_by: by, moved: did_move, ..app.ui_state.edit_drag }
                 // The first instant the user actually drags (>3px), hide the old pixels from the background texture once!
                 // Zero double-object illusion, and 120fps pure GPU movement for the rest of the drag!
                 if did_move && !was_moved {
-                    if ui_state.selected is .Some(sel) {
-                        refresh_texture_with_skip(doc, .Some(sel), mut cache, mut ui_state, mut sh, slot)
+                    if app.ui_state.selected is .Some(sel) {
+                        refresh_texture_with_skip(app.doc, .Some(sel), mut app.cache, mut app.ui_state, mut app.sh, app.slot)
                     }
                 }
-                ui_state.sync_selection_overlay(doc)
+                app.ui_state.sync_selection_overlay(app.doc)
             }
             return (true, true)
         }
 
-        if ui_state.drag.active {
+        if app.ui_state.drag.active {
             let clamped_x = if px < img_rect.x { img_rect.x } else if px > img_rect.x + img_rect.w { img_rect.x + img_rect.w } else { px }
             let clamped_y = if py < img_rect.y { img_rect.y } else if py > img_rect.y + img_rect.h { img_rect.y + img_rect.h } else { py }
             let (bx, by) = match screen_to_base_image(vt, clamped_x, clamped_y, img_rect) {
                 .Some(pt) => pt
-                .None => (ui_state.drag.img_curr_x, ui_state.drag.img_curr_y)
+                .None => (app.ui_state.drag.img_curr_x, app.ui_state.drag.img_curr_y)
             }
-            ui_state.drag = DragPreview { curr_x: clamped_x - img_rect.x, curr_y: clamped_y - img_rect.y, img_curr_x: bx, img_curr_y: by, ..ui_state.drag }
-            if ui_state.tool == .Freehand {
-                if ui_state.freehand_pts.is_empty() {
-                    ui_state.freehand_pts.push(spattershot.core.StrokePt { x: bx, y: by })
+            app.ui_state.drag = DragPreview { curr_x: clamped_x - img_rect.x, curr_y: clamped_y - img_rect.y, img_curr_x: bx, img_curr_y: by, ..app.ui_state.drag }
+            if app.ui_state.tool == .Freehand {
+                if app.ui_state.freehand_pts.is_empty() {
+                    app.ui_state.freehand_pts.push(spattershot.core.StrokePt { x: bx, y: by })
                 } else {
-                    let last = ui_state.freehand_pts[ui_state.freehand_pts.len() - 1u64]
+                    let last = app.ui_state.freehand_pts[app.ui_state.freehand_pts.len() - 1u64]
                     let sdx = bx - last.x
                     let sdy = by - last.y
                     if sdx * sdx + sdy * sdy >= 9 {
-                        ui_state.freehand_pts.push(spattershot.core.StrokePt { x: bx, y: by })
+                        app.ui_state.freehand_pts.push(spattershot.core.StrokePt { x: bx, y: by })
                     }
                 }
             }
@@ -158,33 +150,33 @@ pub fn handle_canvas_pointer(
 
         let inside = px >= img_rect.x && py >= img_rect.y && px <= img_rect.x + img_rect.w && py <= img_rect.y + img_rect.h
         if inside {
-            let prev_in = ui_state.hover.in_canvas
-            let prev_auto = ui_state.hover.hovered_auto_idx
+            let prev_in = app.ui_state.hover.in_canvas
+            let prev_auto = app.ui_state.hover.hovered_auto_idx
             let next_auto: Option<u64> = match screen_to_base_image(vt, px, py, img_rect) {
-                .Some((bx, by)) => doc.auto_at(bx.to_u32(), by.to_u32())
+                .Some((bx, by)) => app.doc.auto_at(bx.to_u32(), by.to_u32())
                 .None => .None
             }
             let over_interactive = match screen_to_base_image(vt, px, py, img_rect) {
                 .Some((bx, by)) => {
-                    let over_sel = match ui_state.selected {
-                        .Some(sel) => doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(_)
+                    let over_sel = match app.ui_state.selected {
+                        .Some(sel) => app.doc.hit_test_selection_handle(sel, bx, by, handle_tol_px) is .Some(_)
                         .None => false
                     }
-                    over_sel || (ui_state.tool == .AutoToggle && doc.hit_test(bx, by, hit_tol_px) is .Some(_))
+                    over_sel || (app.ui_state.tool == .AutoToggle && app.doc.hit_test(bx, by, hit_tol_px) is .Some(_))
                 }
                 .None => false
             }
-            let use_custom_reticle = ui_state.tool != .AutoToggle && !over_interactive && !ui_state.settings_open && !ui_state.color_palette_open && !ui_state.text_ed.open
-            if use_custom_reticle != ui_state.last_cursor_hidden {
+            let use_custom_reticle = app.ui_state.tool != .AutoToggle && !over_interactive && !app.ui_state.settings_open && !app.ui_state.color_palette_open && !app.ui_state.text_ed.open
+            if use_custom_reticle != app.ui_state.last_cursor_hidden {
                 spattershot.macos.set_cursor_hidden(use_custom_reticle)
-                ui_state.last_cursor_hidden = use_custom_reticle
+                app.ui_state.last_cursor_hidden = use_custom_reticle
             }
-            if !use_custom_reticle && over_interactive != ui_state.last_cursor_pointer {
-                let _ = sh.set_cursor(if over_interactive { .Pointer } else { .Default })
-                ui_state.last_cursor_pointer = over_interactive
+            if !use_custom_reticle && over_interactive != app.ui_state.last_cursor_pointer {
+                let _ = app.sh.set_cursor(if over_interactive { .Pointer } else { .Default })
+                app.ui_state.last_cursor_pointer = over_interactive
             }
 
-            ui_state.hover = HoverState {
+            app.ui_state.hover = HoverState {
                 in_canvas: true,
                 x: px - img_rect.x,
                 y: py - img_rect.y,
@@ -192,24 +184,24 @@ pub fn handle_canvas_pointer(
                 hovered_auto_idx: next_auto,
             }
             if next_auto != prev_auto {
-                ui_state.sync_auto_boxes(doc)
+                app.ui_state.sync_auto_boxes(app.doc)
                 match next_auto {
-                    .Some(idx) => { ui_state.hover_label = "Click to select: ${doc.auto_redacts[idx].preview}" }
-                    .None => { ui_state.hover_label = "" }
+                    .Some(idx) => { app.ui_state.hover_label = "Click to select: ${app.doc.auto_redacts[idx].preview}" }
+                    .None => { app.ui_state.hover_label = "" }
                 }
             }
             return (false, use_custom_reticle || !prev_in || next_auto != prev_auto)
-        } else if ui_state.hover.in_canvas {
-            ui_state.hover = HoverState {}
-            ui_state.hover_label = ""
-            ui_state.sync_auto_boxes(doc)
-            if ui_state.last_cursor_hidden {
+        } else if app.ui_state.hover.in_canvas {
+            app.ui_state.hover = HoverState {}
+            app.ui_state.hover_label = ""
+            app.ui_state.sync_auto_boxes(app.doc)
+            if app.ui_state.last_cursor_hidden {
                 spattershot.macos.set_cursor_hidden(false)
-                ui_state.last_cursor_hidden = false
+                app.ui_state.last_cursor_hidden = false
             }
-            if ui_state.last_cursor_pointer {
-                let _ = sh.set_cursor(.Default)
-                ui_state.last_cursor_pointer = false
+            if app.ui_state.last_cursor_pointer {
+                let _ = app.sh.set_cursor(.Default)
+                app.ui_state.last_cursor_pointer = false
             }
             return (false, true)
         }
@@ -217,122 +209,122 @@ pub fn handle_canvas_pointer(
     }
 
     if ev.kind == ui.engine.EV_UP {
-        if ui_state.pan_drag.active {
-            ui_state.pan_drag = PanDrag {}
+        if app.ui_state.pan_drag.active {
+            app.ui_state.pan_drag = PanDrag {}
             return (true, false)
         }
-        if ui_state.edit_drag.active {
-            let ed = ui_state.edit_drag
-            ui_state.edit_drag = EditDrag {}
+        if app.ui_state.edit_drag.active {
+            let ed = app.ui_state.edit_drag
+            app.ui_state.edit_drag = EditDrag {}
             let dx = ed.curr_bx - ed.start_bx
             let dy = ed.curr_by - ed.start_by
             if ed.moved && (dx != 0 || dy != 0) {
-                if ui_state.selected is .Some(sel) {
+                if app.ui_state.selected is .Some(sel) {
                     match sel {
                         .Manual { idx } => {
-                            if idx < doc.annotations.len() {
-                                let orig = spattershot.core.clone_annotation(doc.annotations[idx])
-                                let updated = spattershot.core.transform_annotation(move orig, ed.handle, dx, dy, doc.base.w, doc.base.h)
-                                let _ = doc.update_annotation(idx, move updated)
-                                ui_state.status_msg = "Updated ${ui_state.sel_label}"
+                            if idx < app.doc.annotations.len() {
+                                let orig = spattershot.core.clone_annotation(app.doc.annotations[idx])
+                                let updated = spattershot.core.transform_annotation(move orig, ed.handle, dx, dy, app.doc.base.w, app.doc.base.h)
+                                let _ = app.doc.update_annotation(idx, move updated)
+                                app.ui_state.status_msg = "Updated ${app.ui_state.sel_label}"
                             }
                         }
                         .Auto { idx } => {
-                            if idx < doc.auto_redacts.len() {
-                                let cur = doc.auto_redacts[idx]
-                                let nr = spattershot.core.transform_rect(cur.rect, ed.handle, dx, dy, doc.base.w, doc.base.h)
+                            if idx < app.doc.auto_redacts.len() {
+                                let cur = app.doc.auto_redacts[idx]
+                                let nr = spattershot.core.transform_rect(cur.rect, ed.handle, dx, dy, app.doc.base.w, app.doc.base.h)
                                 let next = spattershot.core.AutoRedactItem {
                                     rect: nr, kind: cur.kind, preview: cur.preview.clone(),
                                     enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
                                     blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
                                 }
-                                let _ = doc.update_auto_item(idx, move next)
-                                ui_state.status_msg = "Updated ${ui_state.sel_label}"
+                                let _ = app.doc.update_auto_item(idx, move next)
+                                app.ui_state.status_msg = "Updated ${app.ui_state.sel_label}"
                             }
                         }
                     }
                 }
-                refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+                app.redraw()
             } else {
-                if cache.skipped_sel is .Some(_) {
-                    refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+                if app.cache.skipped_sel is .Some(_) {
+                    app.redraw()
                 } else {
-                    ui_state.sync_selection_overlay(doc)
+                    app.ui_state.sync_selection_overlay(app.doc)
                 }
             }
             return (true, true)
         }
-        if ui_state.drag.active {
-            let d = ui_state.drag
-            ui_state.drag = DragPreview {}
-            let bw = doc.base.w
-            let bh = doc.base.h
+        if app.ui_state.drag.active {
+            let d = app.ui_state.drag
+            app.ui_state.drag = DragPreview {}
+            let bw = app.doc.base.w
+            let bh = app.doc.base.h
             let rect = spattershot.core.PxRect.from_points(d.img_start_x, d.img_start_y, d.img_curr_x, d.img_curr_y, bw, bh)
-            let col = spattershot.core.annotation_color(ui_state.active_color_idx)
-            let thick = effective_stroke_px(ui_state.stroke_width, bw, bh)
+            let col = spattershot.core.annotation_color(app.ui_state.active_color_idx)
+            let thick = effective_stroke_px(app.ui_state.stroke_width, bw, bh)
 
-            match ui_state.tool {
+            match app.ui_state.tool {
                 .ManualRedact => {
                     if rect.w >= 4u32 && rect.h >= 4u32 {
-                        let style = doc.redact_style
-                        doc.push_annotation(.ManualRedact {
+                        let style = app.doc.redact_style
+                        app.doc.push_annotation(.ManualRedact {
                             rect, style, color: spattershot.core.default_solid_redact_color(),
-                            blur_radius: ui_state.settings.blur_radius, pixelate_block: ui_state.settings.pixelate_block,
+                            blur_radius: app.ui_state.settings.blur_radius, pixelate_block: app.ui_state.settings.pixelate_block,
                         })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added ${style.label()} redaction (${rect.w}x${rect.h})"
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added ${style.label()} redaction (${rect.w}x${rect.h})"
                     }
                 }
                 .Highlight => {
                     if rect.w >= 4u32 && rect.h >= 4u32 {
-                        doc.push_annotation(.Highlight { rect, color: col, opacity: 96u8 })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added highlight (${rect.w}x${rect.h})"
+                        app.doc.push_annotation(.Highlight { rect, color: col, opacity: 96u8 })
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added highlight (${rect.w}x${rect.h})"
                     }
                 }
                 .Arrow => {
                     let dx = d.img_curr_x - d.img_start_x
                     let dy = d.img_curr_y - d.img_start_y
                     if dx * dx + dy * dy >= 36 {
-                        doc.push_annotation(.Arrow { x0: d.img_start_x, y0: d.img_start_y, x1: d.img_curr_x, y1: d.img_curr_y, color: col, thickness: thick })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added arrow"
+                        app.doc.push_annotation(.Arrow { x0: d.img_start_x, y0: d.img_start_y, x1: d.img_curr_x, y1: d.img_curr_y, color: col, thickness: thick })
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added arrow"
                     }
                 }
                 .Rect => {
                     if rect.w >= 4u32 && rect.h >= 4u32 {
-                        doc.push_annotation(.RectOutline { rect, color: col, thickness: thick })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added box (${rect.w}x${rect.h})"
+                        app.doc.push_annotation(.RectOutline { rect, color: col, thickness: thick })
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added box (${rect.w}x${rect.h})"
                     }
                 }
                 .Spotlight => {
                     if rect.w >= 8u32 && rect.h >= 8u32 {
-                        doc.push_annotation(.Spotlight { rect, dim_opacity: ui_state.spotlight_dim })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added spotlight (${rect.w}x${rect.h})"
+                        app.doc.push_annotation(.Spotlight { rect, dim_opacity: app.ui_state.spotlight_dim })
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added spotlight (${rect.w}x${rect.h})"
                     }
                 }
                 .Freehand => {
-                    let pts = std.mem.replace(mut ui_state.freehand_pts, [])
+                    let pts = std.mem.replace(mut app.ui_state.freehand_pts, [])
                     if !pts.is_empty() {
-                        doc.push_annotation(.Freehand { points: move pts, color: col, thickness: thick })
-                        ui_state.selected = .Some(.Manual { idx: doc.annotations.len() - 1u64 })
-                        ui_state.status_msg = "Added freehand stroke"
+                        app.doc.push_annotation(.Freehand { points: move pts, color: col, thickness: thick })
+                        app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+                        app.ui_state.status_msg = "Added freehand stroke"
                     }
                 }
                 .Crop => {
                     if rect.w >= 16u32 && rect.h >= 16u32 {
-                        doc.set_crop(rect)
-                        ui_state.tool = .AutoToggle
-                        ui_state.reset_zoom()
-                        ui_state.selected = .None
-                        ui_state.status_msg = "Cropped to ${rect.w}x${rect.h} (Ctrl/Cmd+Z to undo)"
+                        app.doc.set_crop(rect)
+                        app.ui_state.tool = .AutoToggle
+                        app.ui_state.reset_zoom()
+                        app.ui_state.selected = .None
+                        app.ui_state.status_msg = "Cropped to ${rect.w}x${rect.h} (Ctrl/Cmd+Z to undo)"
                     }
                 }
                 _ => {}
             }
-            refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
+            app.redraw()
             return (true, true)
         }
     }

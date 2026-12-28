@@ -1,0 +1,380 @@
+/// Tools, annotations, redaction, and the frame around the image.
+namespace spattershot.app
+
+pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.tool = t
+    app.ui_state.color_palette_open = false
+    app.ui_state.drag = DragPreview {}
+    app.ui_state.edit_drag = EditDrag {}
+    if t == .AutoToggle {
+        spattershot.macos.set_cursor_hidden(false)
+        app.ui_state.last_cursor_hidden = false
+        let _ = app.sh.set_cursor(.Default)
+        app.ui_state.last_cursor_pointer = false
+    }
+    if t != .Text { app.ui_state.text_ed.open = false }
+    if t == .Crop {
+        app.ui_state.selected = .None
+        app.ui_state.sel_overlay = SelectedOverlay {}
+        app.ui_state.sel_label = ""
+    }
+    if t == .Highlight && app.ui_state.active_color_idx == 9u32 {
+        app.ui_state.active_color_idx = 2u32 // Amber highlighter looks much better than Ink
+    }
+    app.ui_state.status_msg = "Tool: ${t.label()}"
+    if app.ui_state.has_image { app.redraw_view() }
+}
+
+pub fn on_select_color(idx: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let c = idx % spattershot.core.ANNOTATION_COLOR_COUNT
+    app.ui_state.color_palette_open = false
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        let col = spattershot.core.annotation_color(c)
+        if mutate_selected_color(mut app.doc, sel, col) {
+            app.redraw()
+            app.ui_state.status_msg = "Updated color: ${spattershot.core.annotation_color_name(c)}"
+        }
+        return
+    }
+    if c == app.ui_state.active_color_idx { return }
+    app.ui_state.active_color_idx = c
+    app.ui_state.settings = spattershot.core.AppSettings { annotation_color_idx: c, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    app.ui_state.status_msg = "Color: ${spattershot.core.annotation_color_name(c)}"
+}
+
+pub fn on_set_stroke_width(w: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let cw = if w < 2u32 { 2u32 } else if w > 10u32 { 10u32 } else { w }
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        if mutate_selected_stroke(mut app.doc, sel, cw) {
+            app.redraw()
+            app.ui_state.status_msg = "Updated stroke width: ${cw}"
+        }
+        return
+    }
+    if cw == app.ui_state.stroke_width { return }
+    app.ui_state.stroke_width = cw
+    app.ui_state.settings = spattershot.core.AppSettings { stroke_thickness: cw, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    app.ui_state.status_msg = "Stroke width: ${cw}"
+}
+
+pub fn on_set_spotlight_dim(dim: u8, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) && app.ui_state.sel_overlay.kind == .Spotlight {
+        if mutate_selected_spotlight_dim(mut app.doc, sel, dim) {
+            app.redraw()
+            app.ui_state.status_msg = "Updated spotlight dim"
+        }
+        return
+    }
+    app.ui_state.spotlight_dim = dim
+    app.ui_state.status_msg = "Spotlight dim updated"
+}
+
+pub fn on_set_text_font_size(fs: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) && app.ui_state.sel_overlay.kind == .Text {
+        if mutate_selected_text_style(mut app.doc, sel, .Some(fs), false) {
+            app.redraw()
+            app.ui_state.status_msg = "Updated text size"
+        }
+        return
+    }
+    app.ui_state.text_ed.font_size = fs
+}
+
+pub fn on_toggle_text_pill_bg(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) && app.ui_state.sel_overlay.kind == .Text {
+        if mutate_selected_text_style(mut app.doc, sel, .None, true) {
+            app.redraw()
+            app.ui_state.status_msg = "Toggled text pill background"
+        }
+        return
+    }
+    app.ui_state.text_ed.with_bg = !app.ui_state.text_ed.with_bg
+}
+
+pub fn on_commit_text_callout(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !app.ui_state.has_image || !app.ui_state.text_ed.open { return }
+    let txt = app.ui_state.text_ed.draft.clone()
+    app.ui_state.text_ed.open = false
+    app.ui_state.text_ed.draft = ""
+    if txt.is_empty() {
+        app.redraw_view()
+        return
+    }
+    let fpx = effective_font_px(app.ui_state.text_ed.font_size, app.doc.base.w, app.doc.base.h)
+    let with_bg = app.ui_state.text_ed.with_bg
+    let (mw, mh) = spattershot.macos.measure_text_px(txt, fpx, with_bg)
+
+    match app.ui_state.text_ed.editing_idx {
+        .Some(idx) => {
+            app.ui_state.text_ed.editing_idx = .None
+            if idx < app.doc.annotations.len() {
+                match app.doc.annotations[idx] {
+                    .TextCallout { x, y, color, font_size, with_bg: wb, .. } => {
+                        let (ew, eh) = spattershot.macos.measure_text_px(txt, font_size, wb)
+                        if app.doc.update_annotation(idx, .TextCallout { x, y, w: ew, h: eh, text: txt, color, font_size, with_bg: wb }) {
+                            app.ui_state.selected = .Some(.Manual { idx })
+                            app.ui_state.status_msg = "Updated text callout"
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        .None => {
+            let col = spattershot.core.annotation_color(app.ui_state.active_color_idx)
+            let max_x = if app.doc.base.w > mw { (app.doc.base.w - mw).to_i32() } else { 0 }
+            let max_y = if app.doc.base.h > mh { (app.doc.base.h - mh).to_i32() } else { 0 }
+            let ax = if app.ui_state.text_ed.anchor_bx < 0 { 0 } else if app.ui_state.text_ed.anchor_bx > max_x { max_x } else { app.ui_state.text_ed.anchor_bx }
+            let ay = if app.ui_state.text_ed.anchor_by < 0 { 0 } else if app.ui_state.text_ed.anchor_by > max_y { max_y } else { app.ui_state.text_ed.anchor_by }
+            app.doc.push_annotation(.TextCallout { x: ax, y: ay, w: mw, h: mh, text: txt, color: col, font_size: fpx, with_bg })
+            app.ui_state.selected = .Some(.Manual { idx: app.doc.annotations.len() - 1u64 })
+            app.ui_state.status_msg = "Placed text callout"
+        }
+    }
+    app.redraw()
+}
+
+pub fn on_begin_edit_selected_text(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(.Manual { idx }) && idx < app.doc.annotations.len() {
+        match app.doc.annotations[idx] {
+            .TextCallout { x, y, text, font_size, with_bg, .. } => {
+                let (lx, ly) = base_to_canvas_local(app.ui_state.view_tx, x.to_f32(), y.to_f32())
+                app.ui_state.text_ed = TextEditorState {
+                    open: true,
+                    editing_idx: .Some(idx),
+                    anchor_bx: x,
+                    anchor_by: y,
+                    anchor_lx: lx,
+                    anchor_ly: ly,
+                    draft: text.clone(),
+                    font_size: font_px_to_setting(font_size, app.doc.base.w, app.doc.base.h),
+                    with_bg,
+                }
+                app.redraw_view()
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn on_step_blur_radius(delta: i32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        if mutate_selected_blur(mut app.doc, sel, delta) is .Some(nr) {
+            app.redraw()
+            app.ui_state.status_msg = "Selected blur radius: ${nr}px"
+        }
+        return
+    }
+    let cur = app.ui_state.settings.blur_radius.to_i32() + delta
+    let cr = if cur < 16 { 16u32 } else if cur > 32 { 32u32 } else { cur.to_u32() }
+    if cr == app.ui_state.settings.blur_radius { return }
+    app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings }
+    apply_settings_change(false, mut app)
+}
+
+pub fn on_step_pixelate_block(delta: i32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        if mutate_selected_pixelate(mut app.doc, sel, delta) is .Some(nb) {
+            app.redraw()
+            app.ui_state.status_msg = "Selected mosaic block: ${nb}px"
+        }
+        return
+    }
+    let cur = app.ui_state.settings.pixelate_block.to_i32() + delta
+    let cb = if cur < 16 { 16u32 } else if cur > 40 { 40u32 } else { cur.to_u32() }
+    if cb == app.ui_state.settings.pixelate_block { return }
+    app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings }
+    apply_settings_change(false, mut app)
+}
+
+pub fn on_toggle_auto_redact(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image {
+        app.doc.push_undo_snapshot()
+        app.doc.auto_redact_active = !app.doc.auto_redact_active
+        app.doc.bump_gen()
+        if !app.doc.auto_redact_active && app.ui_state.selected is .Some(.Auto { .. }) { app.ui_state.selected = .None }
+        let active_label = if app.doc.auto_redact_active { "ON" } else { "OFF" }
+        app.ui_state.status_msg = "Auto-Redact ${active_label}"
+        app.redraw()
+    }
+}
+
+pub fn on_delete_selected(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && !app.ui_state.settings_open && !app.ui_state.color_palette_open && !app.ui_state.text_ed.open {
+        if app.ui_state.selected is .Some(sel) {
+            if app.doc.delete_selection(sel) {
+                app.ui_state.selected = .None
+                app.ui_state.edit_drag = EditDrag {}
+                app.ui_state.status_msg = "Deleted (${mod_key_label()}+Z to undo)"
+                app.redraw()
+            }
+        }
+    }
+}
+
+pub fn on_duplicate_selected(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && !app.ui_state.settings_open && !app.ui_state.text_ed.open {
+        if app.ui_state.selected is .Some(sel) {
+            if app.doc.duplicate_selection(sel) is .Some(new_sel) {
+                app.ui_state.selected = .Some(new_sel)
+                app.redraw()
+                app.ui_state.status_msg = "Duplicated item"
+            }
+        }
+    }
+}
+
+pub fn on_bring_forward_selected(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(.Manual { idx }) {
+        if app.doc.bring_forward(idx) is .Some(new_idx) {
+            app.ui_state.selected = .Some(.Manual { idx: new_idx })
+            app.redraw()
+            app.ui_state.status_msg = "Brought layer forward"
+        }
+    }
+}
+
+pub fn on_send_backward_selected(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(.Manual { idx }) {
+        if app.doc.send_backward(idx) is .Some(new_idx) {
+            app.ui_state.selected = .Some(.Manual { idx: new_idx })
+            app.redraw()
+            app.ui_state.status_msg = "Sent layer backward"
+        }
+    }
+}
+
+pub fn on_cycle_redact_style(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        let next_st = app.ui_state.sel_overlay.redact_style.next()
+        if mutate_selected_redact_style(mut app.doc, sel, next_st) {
+            app.redraw()
+            app.ui_state.status_msg = "Selected style: ${next_st.label()}"
+            return
+        }
+    }
+    let next_st = app.ui_state.redact_style.next()
+    app.ui_state.redact_style = next_st
+    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: next_st, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.redact_style = next_st
+        app.doc.bump_gen()
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Redaction style: ${next_st.label()}"
+}
+
+pub fn on_set_redact_style(st: spattershot.core.RedactStyle, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image && app.ui_state.selected is .Some(sel) {
+        if mutate_selected_redact_style(mut app.doc, sel, st) {
+            app.redraw()
+            app.ui_state.status_msg = "Selected style: ${st.label()}"
+        }
+        return
+    }
+    if st == app.ui_state.redact_style && st == app.ui_state.settings.default_redact_style { return }
+    app.ui_state.redact_style = st
+    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: st, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.redact_style = st
+        app.doc.bump_gen()
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Redaction style: ${st.label()}"
+}
+
+pub fn on_cycle_beautify_preset(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let next_p = app.ui_state.settings.beautify_preset.next()
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: next_p, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.set_beautify_preset(next_p, true)
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Frame theme: ${next_p.label()}"
+}
+
+pub fn on_set_beautify_preset(p: spattershot.core.BeautifyPreset, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if p == app.ui_state.settings.beautify_preset && p == app.doc.beautify.preset { return }
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: p, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.set_beautify_preset(p, false)
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Frame theme: ${p.label()}"
+}
+
+pub fn on_cycle_beautify_aspect(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let next_a = app.ui_state.settings.beautify_aspect.next()
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: next_a, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.set_beautify_aspect(next_a, true)
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Frame aspect: ${next_a.label()}"
+}
+
+pub fn on_set_beautify_aspect(a: spattershot.core.BeautifyAspect, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: a, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        app.doc.set_beautify_aspect(a, true)
+        app.redraw()
+    }
+    app.ui_state.status_msg = "Frame aspect: ${a.label()}"
+}
+
+pub fn on_pick_beautify_bg(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.frame_menu_open = false
+    if !app.ui_state.has_image { return }
+    if spattershot.macos.pick_image_file() is .Some(path) {
+        match try std.sys.Fs.read(path) {
+            .Ok(bytes) => {
+                if load_image_from_bytes(bytes.view_of()) is .Some(bg_img) {
+                    app.doc.set_beautify_bg(move bg_img)
+                    app.redraw()
+                    app.ui_state.status_msg = "Applied custom background image"
+                } else {
+                    app.ui_state.show_toast("Could not decode background image", std.perf.now_ns())
+                }
+            }
+            .Err(_) => { app.ui_state.show_toast("Could not read background image", std.perf.now_ns()) }
+        }
+    }
+}
+
+pub fn on_clear_beautify_bg(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image {
+        app.doc.clear_beautify_bg()
+        app.ui_state.beautify_has_bg = false
+        app.ui_state.beautify_bg_mode = .Gradient
+        app.redraw()
+        app.ui_state.status_msg = "Cleared custom background"
+    }
+}
+
+pub fn on_set_beautify_bg_mode(mode: spattershot.core.BeautifyBgMode, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if app.ui_state.has_image {
+        app.doc.set_beautify_bg_mode(mode)
+        app.ui_state.beautify_enabled = true
+        app.ui_state.beautify_bg_mode = mode
+        app.redraw()
+        app.ui_state.status_msg = "Frame background: ${mode.label()}"
+    }
+}
+
+pub fn on_toggle_high_quality_preview(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.macos.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    app.ui_state.settings = spattershot.core.AppSettings { high_quality_preview: !app.ui_state.settings.high_quality_preview, ..app.ui_state.settings }
+    persist_settings_or_toast(mut app.ui_state)
+    if app.ui_state.has_image {
+        let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(app.cache, mut app.ui_state, mut app.sh, app.slot, true)
+        app.cache.tex_src_x = sx; app.cache.tex_src_y = sy; app.cache.tex_src_w = sw
+        app.cache.tex_src_h = sh_px; app.cache.tex_dst_w = dw; app.cache.tex_dst_h = dh
+    }
+}
