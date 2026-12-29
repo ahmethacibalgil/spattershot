@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.3 - 2026-12-29
+
+### Changed
+- Built with Blood 0.0.26.
+
+### Fixed
+- macOS: opening an image with SpatterShot from Finder ("Open With") works while the app is already running. Before, it said that it cannot open files in the "Image" format.
+- Linux: a click on the message after a save opens the folder without going through a shell.
+
 ## 1.1.2 - 2026-12-28
 
 ### Added

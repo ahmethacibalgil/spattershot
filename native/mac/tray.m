@@ -197,9 +197,25 @@ static void tray_emit(uint8_t code) {
 
 static SpatterTrayTarget *g_tray_target = nil;
 
+// One target for the menu, the notifications, and the "Open With" event. None of them retains it,
+// so replacing it would silently disconnect whatever was registered first.
+static void ensure_tray_target(void) {
+    if (!g_tray_target) g_tray_target = [[SpatterTrayTarget alloc] init];
+}
+
+static void register_open_documents_handler(void) {
+    [[NSAppleEventManager sharedAppleEventManager]
+        setEventHandler:g_tray_target
+            andSelector:@selector(handleOpenDocumentsEvent:withReplyEvent:)
+          forEventClass:kCoreEventClass
+             andEventID:kAEOpenDocuments];
+}
+
 static void setup_status_item_on_main(void) {
     if (g_status_item != nil) return;
-    g_tray_target = [[SpatterTrayTarget alloc] init];
+    ensure_tray_target();
+    // AppKit installs its own "open documents" handler while the app finishes launching, so take it back here.
+    if (g_open_event_installed) register_open_documents_handler();
     g_status_item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
 
     NSStatusBarButton *btn = g_status_item.button;
@@ -432,12 +448,8 @@ void spatter_single_instance_release(void) {
 void spatter_install_open_file_handler(void) {
     if (g_open_event_installed) return;
     void (^work)(void) = ^{
-        if (!g_tray_target) g_tray_target = [[SpatterTrayTarget alloc] init];
-        [[NSAppleEventManager sharedAppleEventManager]
-            setEventHandler:g_tray_target
-                andSelector:@selector(handleOpenDocumentsEvent:withReplyEvent:)
-              forEventClass:kCoreEventClass
-                 andEventID:kAEOpenDocuments];
+        ensure_tray_target();
+        register_open_documents_handler();
         [[NSDistributedNotificationCenter defaultCenter]
             addObserver:g_tray_target
                selector:@selector(onReopenNotification:)

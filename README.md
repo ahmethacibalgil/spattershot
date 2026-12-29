@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ahmethacibalgil/spattershot/releases/latest"><img src="assets/badges/release.svg" alt="Release v1.1.2" /></a>
+  <a href="https://github.com/ahmethacibalgil/spattershot/releases/latest"><img src="assets/badges/release.svg" alt="Release v1.1.3" /></a>
   <a href="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml"><img src="https://github.com/ahmethacibalgil/spattershot/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="assets/badges/network.svg" alt="0-Network" />
   <img src="assets/badges/blood.svg" alt="Written in Blood (71%)" />
@@ -49,7 +49,7 @@ brew install --cask spattershot
 
 **Manual DMG:**
 
-1. Download `SpatterShot-1.1.2-arm64.dmg` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) and verify with `.sha256`.
+1. Download `SpatterShot-1.1.3-arm64.dmg` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) and verify with `.sha256`.
 2. Drag `SpatterShot.app` into `/Applications`.
 3. For ad-hoc signed releases (before Apple notarization), clear the quarantine attribute once:
 
@@ -72,8 +72,8 @@ scoop install spattershot
 
 **Installer or Portable ZIP:**
 
-- **Installer:** Download `SpatterShot-1.1.2-windows-x86_64-setup.exe` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) (includes `SpatterShotOcr.dll`, Start Menu shortcut, optional auto-start at sign-in, and **Open With** image integration).
-- **Portable:** Extract `SpatterShot-1.1.2-windows-x86_64.zip` and keep `SpatterShotOcr.dll` beside `SpatterShot.exe` for local WinRT OCR.
+- **Installer:** Download `SpatterShot-1.1.3-windows-x86_64-setup.exe` from [GitHub Releases](https://github.com/ahmethacibalgil/spattershot/releases/latest) (includes `SpatterShotOcr.dll`, Start Menu shortcut, optional auto-start at sign-in, and **Open With** image integration).
+- **Portable:** Extract `SpatterShot-1.1.3-windows-x86_64.zip` and keep `SpatterShotOcr.dll` beside `SpatterShot.exe` for local WinRT OCR.
 - Unsigned executables trigger Microsoft Defender SmartScreen until code-signed; verify downloads using the accompanying `.sha256`.
 - On Turkish-Q keyboards, prefer `Ctrl+Shift+4`, `Ctrl+Shift+S`, or `PrintScreen` instead of `Ctrl+Alt+<key>` (AltGr).
 
@@ -82,19 +82,19 @@ scoop install spattershot
 **Debian / Ubuntu (`.deb`):**
 
 ```bash
-sudo apt install ./spattershot_1.1.2_amd64.deb
+sudo apt install ./spattershot_1.1.3_amd64.deb
 ```
 
 **Fedora / RHEL (`.rpm`):**
 
 ```bash
-sudo dnf install ./spattershot-1.1.2-1.*.rpm
+sudo dnf install ./spattershot-1.1.3-1.*.rpm
 ```
 
 **Arch Linux (`.pkg.tar.zst`):**
 
 ```bash
-sudo pacman -U ./spattershot-1.1.2-1-*.pkg.tar.zst
+sudo pacman -U ./spattershot-1.1.3-1-*.pkg.tar.zst
 ```
 
 - Works on both **Wayland** (`xdg-desktop-portal` / `grim`+`slurp`, `wl-clipboard`, optional `gtk-layer-shell`) and **X11** (GTK3 overlay picker, `xclip`, `xdotool`).
@@ -144,9 +144,9 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 | Platform | Status | Graphics & OCR | Packaging |
 |---|---|---|---|
-| **macOS 13+ (`arm64`)** | Ready (v1.1.2) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
-| **Windows 10/11 (`x86_64`)** | Ready (v1.1.2) | Native GPU + WinRT `SpatterShotOcr.dll` | Portable `.zip`, Inno Setup `.exe`, Scoop |
-| **Linux (Wayland & X11)** | Ready (v1.1.2) | Vulkan GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
+| **macOS 13+ (`arm64`)** | Ready (v1.1.3) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
+| **Windows 10/11 (`x86_64`)** | Ready (v1.1.3) | Native GPU + WinRT `SpatterShotOcr.dll` | Portable `.zip`, Inno Setup `.exe`, Scoop |
+| **Linux (Wayland & X11)** | Ready (v1.1.3) | Vulkan GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
 
 ---
 
