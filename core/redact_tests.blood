@@ -1,0 +1,246 @@
+/// Regression tests for Pixelate and Blur: nothing of the covered pixels may reach the output.
+namespace spattershot.core
+
+const CODE_W: u32 = 170u32
+const CODE_H: u32 = 40u32
+
+/// 5x7 digits, five bits per row, top row first.
+priv fn digit_row(digit: u8, row: u64) -> u8 {
+    let glyphs: [str] = [
+        "01110100011001110101110011000101110",
+        "00100011000010000100001000010001110",
+        "01110100010000100010001000100011111",
+        "11111000100010000010000011000101110",
+        "00010001100101010010111110001000010",
+        "11111100001111000001000011000101110",
+        "00110010001000011110100011000101110",
+        "11111000010001000100010000100001000",
+        "01110100011000101110100011000101110",
+        "01110100011000101111000010001001100",
+    ]
+    let g = glyphs[digit.to_u64()]
+    let bits = 0u8
+    for i in 0u64..5u64 { bits = bits * 2u8 + (g.byte(row * 5u64 + i) - 48u8) }
+    bits
+}
+
+/// Dark digits on white: digit `i` starts at x = 10 + 19 * i, y = 10, with 3 px per dot.
+priv fn draw_digits(digits: [u8]) -> Vec<u8> {
+    let px = Vec<u8>.filled(CODE_W.to_u64() * CODE_H.to_u64() * 4u64, 255u8)
+    for i in 0u64..digits.len() {
+        for y in 0u64..21u64 {
+            let bits = digit_row(digits[i], y / 3u64)
+            for x in 0u64..15u64 {
+                if (bits >> (4u64 - x / 3u64).to_u8()) & 1u8 == 1u8 {
+                    let o = ((10u64 + y) * CODE_W.to_u64() + 10u64 + 19u64 * i + x) * 4u64
+                    for k in 0u64..3u64 { px[o + k] = 20u8 }
+                }
+            }
+        }
+    }
+    px
+}
+
+priv fn code_box() -> PxRect { PxRect.new(6u32, 6u32, 158u32, 29u32) }
+
+priv fn redacted_digits(digits: [u8], style: RedactStyle, size: u32) -> Vec<u8> {
+    let px = draw_digits(digits)
+    apply_redact_with(mut px, CODE_W, CODE_H, code_box(), style, size, size)
+    px
+}
+
+/// The attack: the font, the place, and the settings are known. Every digit is guessed by redacting
+/// each candidate the same way and keeping the closest one. A tie tells the attacker nothing.
+priv fn digits_read_back(secret: [u8], style: RedactStyle, size: u32) -> u64 {
+    let seen = redacted_digits(secret, style, size)
+    let guess: Vec<u8> = Vec.filled<u8>(secret.len(), 8u8)
+    let sure: Vec<u8> = Vec.filled<u8>(secret.len(), 0u8)
+    for _pass in 0..3 {
+        for i in 0u64..secret.len() {
+            let best: u64 = 0xffff_ffff_ffffu64
+            let best_digit = 0u8
+            let ties = 0u64
+            for d in 0u8..10u8 {
+                guess[i] = d
+                let tried = redacted_digits(guess.view_of(), style, size)
+                let err = 0u64
+                for o in 0u64..seen.len() {
+                    let a = seen[o].to_u64()
+                    let b = tried[o].to_u64()
+                    let diff = if a > b { a - b } else { b - a }
+                    err += diff * diff
+                }
+                if err < best {
+                    best = err
+                    best_digit = d
+                    ties = 1u64
+                } else if err == best {
+                    ties += 1u64
+                }
+            }
+            guess[i] = best_digit
+            sure[i] = if ties == 1u64 { 1u8 } else { 0u8 }
+        }
+    }
+    let read = 0u64
+    for i in 0u64..secret.len() {
+        if sure[i] == 1u8 && guess[i] == secret[i] { read += 1u64 }
+    }
+    read
+}
+
+/// An image without a single gray pixel the redaction could produce by chance.
+priv fn striped(w: u32, h: u32, seed: u32) -> Vec<u8> {
+    let px: Vec<u8> = Vec.with_capacity_u8(w.to_u64() * h.to_u64() * 4u64)
+    for y in 0u32..h {
+        for x in 0u32..w {
+            px.push(if (x + y + seed) % 2u32 == 0u32 { 255u8 } else { 0u8 })
+            px.push(((x * 7u32 + seed) % 90u32).to_u8())
+            px.push(((y * 13u32 + seed) % 90u32).to_u8())
+            px.push(255u8)
+        }
+    }
+    px
+}
+
+/// Pixels inside `r` where the two images are equal, and pixels outside `r` where they differ.
+priv fn same_inside_changed_outside(a: [u8], b: [u8], w: u32, h: u32, r: PxRect) -> (u64, u64) {
+    let same = 0u64
+    let changed = 0u64
+    for y in 0u32..h {
+        for x in 0u32..w {
+            let o = (y.to_u64() * w.to_u64() + x.to_u64()) * 4u64
+            let eq = a[o] == b[o] && a[o + 1] == b[o + 1] && a[o + 2] == b[o + 2] && a[o + 3] == b[o + 3]
+            if r.contains(x, y) {
+                if eq { same += 1u64 }
+            } else if !eq {
+                changed += 1u64
+            }
+        }
+    }
+    (same, changed)
+}
+
+test "a pixelated code cannot be recovered" {
+    let secret: [u8] = [4u8, 0u8, 7u8, 1u8, 9u8, 3u8, 6u8, 2u8]
+    assert digits_read_back(secret, .Pixelate, 16u32) == 0u64
+    assert digits_read_back(secret, .Pixelate, 40u32) == 0u64
+}
+
+test "a blurred code cannot be recovered" {
+    let secret: [u8] = [4u8, 0u8, 7u8, 1u8, 9u8, 3u8, 6u8, 2u8]
+    assert digits_read_back(secret, .Blur, 18u32) == 0u64
+    assert digits_read_back(secret, .Blur, 32u32) == 0u64
+}
+
+test "two codes give the same redacted bytes and cannot be recovered by comparing" {
+    let a: [u8] = [4u8, 0u8, 7u8, 1u8, 9u8, 3u8, 6u8, 2u8]
+    let b: [u8] = [1u8, 1u8, 1u8, 1u8, 8u8, 8u8, 8u8, 8u8]
+    for size in [0u32, 1u32, 14u32, 16u32, 18u32, 40u32, 4294967295u32] {
+        assert redacted_digits(a, .Pixelate, size) == redacted_digits(b, .Pixelate, size)
+        assert redacted_digits(a, .Blur, size) == redacted_digits(b, .Blur, size)
+    }
+}
+
+test "covered pixels cannot be recovered from a rendered document" {
+    let a: [u8] = [4u8, 0u8, 7u8, 1u8, 9u8, 3u8, 6u8, 2u8]
+    let b: [u8] = [1u8, 1u8, 1u8, 1u8, 8u8, 8u8, 8u8, 8u8]
+    for style in [RedactStyle.Pixelate, RedactStyle.Blur] {
+        let outs: Vec<image.Image> = Vec.new()
+        for digits in [a, b] {
+            let doc = Document.new(image.Image { w: CODE_W, h: CODE_H, pixels: draw_digits(digits) })
+            doc.redact_style = style
+            // Two boxes that overlap in the middle of the code: neither may carry what the other covers.
+            doc.set_suggestions([
+                RedactSuggestion { rect: PxRect.new(6u32, 6u32, 90u32, 29u32), kind: .ApiKey, preview: "" },
+                RedactSuggestion { rect: PxRect.new(80u32, 6u32, 84u32, 29u32), kind: .ApiKey, preview: "" },
+            ])
+            // The blurred frame is made from the picture, so it must start from the redacted one.
+            doc.beautify.enabled = true
+            doc.beautify.bg_mode = .BlurredImage
+            outs.push(render_document(doc, true))
+        }
+        assert outs[0].pixels == outs[1].pixels
+    }
+}
+
+test "redaction leaves no raw pixel in a partial block and does not touch the outside" {
+    let w = 64u32
+    let h = 48u32
+    let boxes: [PxRect] = [
+        PxRect.new(5u32, 7u32, 33u32, 17u32),
+        PxRect.new(0u32, 0u32, 64u32, 48u32),
+        PxRect.new(63u32, 47u32, 1u32, 1u32),
+        PxRect.new(50u32, 40u32, 100u32, 100u32),
+        PxRect { x: 60u32, y: 44u32, w: 4294967295u32, h: 4294967295u32 },
+    ]
+    for style in [RedactStyle.Pixelate, RedactStyle.Blur] {
+        for r in boxes {
+            let raw = striped(w, h, 0u32)
+            let other = striped(w, h, 1u32)
+            let a = clone_pixels(raw.view_of())
+            apply_redact_with(mut a, w, h, r, style, 16u32, 18u32)
+            let b = clone_pixels(other.view_of())
+            apply_redact_with(mut b, w, h, r, style, 16u32, 18u32)
+            let vis = PxRect { x: r.x, y: r.y, w: if r.w > w - r.x { w - r.x } else { r.w }, h: if r.h > h - r.y { h - r.y } else { r.h } }
+            let area = vis.w.to_u64() * vis.h.to_u64()
+            // No covered pixel keeps its value, and no pixel outside the box changes.
+            assert same_inside_changed_outside(a.view_of(), raw.view_of(), w, h, vis) == (0u64, 0u64)
+            // The picture around the box, such as half a letter, does not reach into it.
+            let (same, _) = same_inside_changed_outside(a.view_of(), b.view_of(), w, h, vis)
+            assert same == area
+            // Covering the same area again changes nothing.
+            let twice = clone_pixels(a.view_of())
+            apply_redact_with(mut twice, w, h, r, style, 16u32, 18u32)
+            assert twice == a
+        }
+        // Empty boxes and boxes outside the image are ignored.
+        let raw = striped(w, h, 0u32)
+        let a = clone_pixels(raw.view_of())
+        apply_redact_with(mut a, w, h, PxRect { x: 3u32, y: 3u32, w: 0u32, h: 9u32 }, style, 16u32, 18u32)
+        apply_redact_with(mut a, w, h, PxRect { x: 64u32, y: 0u32, w: 9u32, h: 9u32 }, style, 16u32, 18u32)
+        apply_redact_with(mut a, w, h, PxRect { x: 4294967295u32, y: 4294967295u32, w: 9u32, h: 9u32 }, style, 16u32, 18u32)
+        assert a == raw
+    }
+}
+
+test "redaction styles still look like a mosaic and a blur" {
+    let w = 160u32
+    let h = 64u32
+    let r = PxRect.new(0u32, 0u32, w, h)
+    let pix = striped(w, h, 0u32)
+    apply_redact_with(mut pix, w, h, r, .Pixelate, 16u32, 18u32)
+    let steps = 0u64
+    for y in 0u64..h.to_u64() {
+        for x in 1u64..w.to_u64() {
+            let o = (y * w.to_u64() + x) * 4u64
+            let differs = pix[o] != pix[o - 4u64]
+            // A cell is one flat color; the color changes only where a cell ends.
+            if differs { assert x % 16u64 == 0u64 }
+            if differs && y % 16u64 == 0u64 { steps += 1u64 }
+        }
+    }
+    // Most of the 36 borders between neighbors are visible.
+    assert steps >= 30u64
+
+    let blur = striped(w, h, 0u32)
+    apply_redact_with(mut blur, w, h, r, .Blur, 16u32, 18u32)
+    let lo = 255u8
+    let hi = 0u8
+    let row = w.to_u64() * 4u64
+    for o in 0u64..blur.len() {
+        if o % 4u64 != 0u64 { continue }
+        if blur[o] < lo { lo = blur[o] }
+        if blur[o] > hi { hi = blur[o] }
+        if o % row != 0u64 {
+            let d = blur[o].to_i32() - blur[o - 4u64].to_i32()
+            assert d >= -5 && d <= 5
+        }
+        if o >= row {
+            let d = blur[o].to_i32() - blur[o - row].to_i32()
+            assert d >= -5 && d <= 5
+        }
+    }
+    // Soft, but not one flat color.
+    assert hi - lo >= 24u8
+}

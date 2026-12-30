@@ -135,3 +135,131 @@ test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
         assert ok_clip
     }
 }
+
+@derive(std.Json)
+struct ReadLine { text: str, x: f64, y: f64, w: f64, h: f64 }
+
+/// Draws `n` numbered lines of about the same length and reads the image. Two of them have the same text.
+fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.Sys } {
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8)
+    for i in 0u32..n {
+        let text = if i == 5u32 || i == n - 5u32 { "the same words appear twice here" } else { "server ${1000u32 + i * 37u32} is waiting for review" }
+        let drawn = spattershot.native.draw_text_rgba(mut px, w, h, 40, (10u32 + i * 21u32).to_i32(), text, 14u32, 28u8, 28u8, 28u8, false)
+        if !drawn { return "line ${i} was not drawn" }
+    }
+    match try spattershot.native.ocr_rgba_json(px.view_of(), w.to_u64(), h.to_u64()) {
+        .Ok(json) => json
+        .Err(e) => e.message
+    }
+}
+
+// Usually takes 2 seconds, but the first run of a new test program can exceed the default of 30.
+@target(os: "macos")
+@timeout(secs: 180)
+test "tall images of similar lines are read" {
+    provide { spattershot.native.Sys } {
+        for (h, n) in [(900u32, 42u32), (4000u32, 190u32)] {
+            let json = read_similar_lines(1440u32, h, n)
+            let none: Vec<ReadLine> = []
+            let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+            assert lines.len() * 100u64 >= n.to_u64() * 95u64
+            assert lines.len() <= n.to_u64()
+            // The two lines with the same text are both there, from top to bottom, where they were drawn.
+            let rows: Vec<u32> = [5u32, n - 5u32]
+            let seen: u64 = 0u64
+            for i in 0..lines.len() {
+                if lines[i].text != "the same words appear twice here" { continue }
+                assert seen < 2u64
+                let middle = (1.0 - lines[i].y - lines[i].h * 0.5) * h.to_f64()
+                let drawn = (10u32 + rows[seen] * 21u32).to_f64() + 10.0
+                assert middle > drawn - 8.0 && middle < drawn + 8.0
+                assert lines[i].x * 1440.0 > 32.0 && lines[i].x * 1440.0 < 48.0
+                seen += 1u64
+            }
+            assert seen == 2u64
+        }
+    }
+}
+
+@target(os: "linux")
+test "tile seam key is read whole" {
+    let key = "jane.roe@example.com"
+    let w: u32 = 5120u32
+    let h: u32 = 400u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8)
+    provide { spattershot.native.Sys } {
+        // Around x=3136..3200, where two parts of the image used to meet.
+        for i in 0i32..4i32 {
+            assert spattershot.native.draw_text_rgba(mut px, w, h, 2950 + 50 * i, 40 + 80 * i, key, 28u32, 28u8, 28u8, 28u8, false)
+        }
+        let json = match try spattershot.native.ocr_rgba_json(px.view_of(), w.to_u64(), h.to_u64()) {
+            .Ok(t) => t
+            .Err(e) => e.message
+        }
+        let none: Vec<ReadLine> = []
+        let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+        assert lines.len() == 4u64
+        for i in 0..lines.len() { assert lines[i].text == key }
+    }
+}
+
+@target(os: "linux")
+test "tile seam lines of a tall image are read once" {
+    let w: u32 = 1440u32
+    let h: u32 = 4200u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8)
+    // The image is read in two parts, from 0 to 3200 and from 1000 to 4200. Both show the second line.
+    let rows: Vec<(i32, str)> = [
+        (100, "the first line is near the top"),
+        (2000, "both parts show the second line"),
+        (4100, "the last line is near the end"),
+    ]
+    provide { spattershot.native.Sys } {
+        for (y, text) in rows {
+            assert spattershot.native.draw_text_rgba(mut px, w, h, 100, y, text, 28u32, 28u8, 28u8, 28u8, false)
+        }
+        let json = match try spattershot.native.ocr_rgba_json(px.view_of(), w.to_u64(), h.to_u64()) {
+            .Ok(t) => t
+            .Err(e) => e.message
+        }
+        let none: Vec<ReadLine> = []
+        let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+        assert lines.len() == 3u64
+        for (_, text) in rows {
+            let seen: u64 = 0u64
+            for i in 0..lines.len() { if lines[i].text == text { seen += 1u64 } }
+            assert seen == 1u64
+        }
+    }
+}
+
+@target(os: "linux")
+test "tile seam other reading of a line is kept" {
+    let w: u32 = 1440u32
+    let h: u32 = 4200u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, 255u8)
+    // The second part starts at 1000 and cuts the second line, so it reads another text there.
+    let rows: Vec<(i32, str)> = [
+        (100, "the first line is near the top"),
+        (980, "user=ops-team@example.net logged in"),
+        (4100, "the last line is near the end"),
+    ]
+    provide { spattershot.native.Sys } {
+        for (y, text) in rows {
+            assert spattershot.native.draw_text_rgba(mut px, w, h, 100, y, text, 28u32, 28u8, 28u8, 28u8, false)
+        }
+        let json = match try spattershot.native.ocr_rgba_json(px.view_of(), w.to_u64(), h.to_u64()) {
+            .Ok(t) => t
+            .Err(e) => e.message
+        }
+        let none: Vec<ReadLine> = []
+        let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+        for (_, text) in rows {
+            let seen = false
+            for i in 0..lines.len() { if lines[i].text == text { seen = true } }
+            assert seen
+        }
+        // What the cut line reads as depends on the version of Tesseract. It only must not be dropped.
+        assert lines.len() > 3u64
+    }
+}

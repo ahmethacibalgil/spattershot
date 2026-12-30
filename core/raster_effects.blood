@@ -172,7 +172,7 @@ pub fn apply_beautify_with_bg_slice(
         // Keep fully transparent alpha background (0,0,0,0) for clean cutout exports
     } else if config.bg_mode == .BlurredImage {
         fill_cover_background(mut out, nw, nh, src.w, src.h, src.pixels.view_of())
-        apply_blur(mut out, nw, nh, PxRect { x: 0u32, y: 0u32, w: nw, h: nh }, 28u32)
+        blur_backdrop(mut out, nw, nh, PxRect { x: 0u32, y: 0u32, w: nw, h: nh }, 28u32)
     } else if has_custom {
         fill_cover_background(mut out, nw, nh, bg_w, bg_h, bg_px)
     } else {

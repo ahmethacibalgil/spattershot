@@ -29,6 +29,8 @@
 #include <string>
 #include <vector>
 
+#include "../ocr_tiles.h"
+
 #ifdef SPATTER_BUILD_OCR_DLL
 #define SPATTER_OCR_API __declspec(dllexport)
 #else
@@ -145,6 +147,7 @@ struct OcrTokenOut {
 };
 
 struct OcrLineOut {
+    winrt::hstring wide;
     std::string text;
     double x, y, w, h;
     std::vector<OcrTokenOut> tokens;
@@ -289,20 +292,6 @@ static std::vector<uint8_t> preprocess_ocr_tile(
     return out_rgba;
 }
 
-static void append_dedup_line(std::vector<OcrLineOut> &all, OcrLineOut &&cand) {
-    double cy = cand.y + cand.h * 0.5;
-    for (auto const &ex : all) {
-        if (ex.text == cand.text) {
-            double ecy = ex.y + ex.h * 0.5;
-            double tol = 0.5 * std::max(0.002, std::min(ex.h, cand.h));
-            if (std::fabs(cy - ecy) <= tol && std::fabs(ex.x - cand.x) <= 0.05) {
-                return;
-            }
-        }
-    }
-    all.push_back(std::move(cand));
-}
-
 static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint64_t w, uint64_t h) {
     if (!rgba_ptr || w == 0 || h == 0 || w > 16384u || h > 16384u) {
         return nullptr;
@@ -327,93 +316,103 @@ static char *run_winrt_ocr_body(const uint8_t *rgba_ptr, uint64_t rgba_len, uint
         uint32_t max_dim = OcrEngine::MaxImageDimension();
         if (max_dim < 512u) max_dim = 4096u;
 
-        // Single tile fast path when full image fits inside MaxImageDimension;
-        // otherwise split into overlapping tiles (64px overlap) so tall scrolling / 5K images never drop text.
+        // An image with a side over MaxImageDimension is read in overlapping areas (ocr_tiles.c).
         uint32_t full_w = static_cast<uint32_t>(w);
         uint32_t full_h = static_cast<uint32_t>(h);
-        uint32_t tile_cap = std::min(max_dim, 3200u);
-        uint32_t overlap = 64u;
-        bool use_tiling = (full_w > max_dim || full_h > max_dim);
+        uint32_t areas = spatter_ocr_area_count(full_w, full_h, max_dim, max_dim);
 
         double inv_full_w = 1.0 / static_cast<double>(full_w);
         double inv_full_h = 1.0 / static_cast<double>(full_h);
 
         std::vector<OcrLineOut> lines_out;
+        std::vector<OcrReading> readings;  // of `lines_out`, when there is more than one area
 
-        uint32_t step_y = use_tiling ? (tile_cap > overlap ? tile_cap - overlap : tile_cap) : full_h;
-        uint32_t step_x = use_tiling ? (tile_cap > overlap ? tile_cap - overlap : tile_cap) : full_w;
+        for (uint32_t i = 0; i < areas; ++i) {
+            OcrArea area = spatter_ocr_area_at(full_w, full_h, max_dim, max_dim, i);
+            uint32_t proc_w = 0, proc_h = 0;
+            std::vector<uint8_t> tile_rgba = preprocess_ocr_tile(
+                rgba_ptr, w, area.left, area.top, area.width, area.height, max_dim, proc_w, proc_h
+            );
+            if (tile_rgba.empty() || proc_w == 0 || proc_h == 0) return nullptr;
 
-        for (uint32_t ty = 0; ty < full_h; ty += step_y) {
-            uint32_t th = use_tiling ? std::min(tile_cap, full_h - ty) : full_h;
-            for (uint32_t tx = 0; tx < full_w; tx += step_x) {
-                uint32_t tw = use_tiling ? std::min(tile_cap, full_w - tx) : full_w;
+            auto ibuf = CryptographicBuffer::CreateFromByteArray(
+                winrt::array_view<uint8_t const>(tile_rgba.data(), static_cast<uint32_t>(tile_rgba.size()))
+            );
 
-                uint32_t proc_w = 0, proc_h = 0;
-                std::vector<uint8_t> tile_rgba = preprocess_ocr_tile(
-                    rgba_ptr, w, tx, ty, tw, th, max_dim, proc_w, proc_h
-                );
-                if (tile_rgba.empty() || proc_w == 0 || proc_h == 0) return nullptr;
+            SoftwareBitmap bmp = SoftwareBitmap::CreateCopyFromBuffer(
+                ibuf,
+                BitmapPixelFormat::Rgba8,
+                static_cast<int32_t>(proc_w),
+                static_cast<int32_t>(proc_h),
+                BitmapAlphaMode::Straight
+            );
 
-                auto ibuf = CryptographicBuffer::CreateFromByteArray(
-                    winrt::array_view<uint8_t const>(tile_rgba.data(), static_cast<uint32_t>(tile_rgba.size()))
-                );
+            OcrResult result = engine.RecognizeAsync(bmp).get();
+            double sx_to_tile = static_cast<double>(area.width) / static_cast<double>(proc_w);
+            double sy_to_tile = static_cast<double>(area.height) / static_cast<double>(proc_h);
 
-                SoftwareBitmap bmp = SoftwareBitmap::CreateCopyFromBuffer(
-                    ibuf,
-                    BitmapPixelFormat::Rgba8,
-                    static_cast<int32_t>(proc_w),
-                    static_cast<int32_t>(proc_h),
-                    BitmapAlphaMode::Straight
-                );
+            for (auto const &line : result.Lines()) {
+                OcrLineOut lout;
+                lout.wide = line.Text();
+                lout.text = wide_to_utf8(lout.wide);
+                double lx = 1.0, ly = 1.0, rx = 0.0, ry = 0.0;
+                bool has_box = false;
 
-                OcrResult result = engine.RecognizeAsync(bmp).get();
-                double sx_to_tile = static_cast<double>(tw) / static_cast<double>(proc_w);
-                double sy_to_tile = static_cast<double>(th) / static_cast<double>(proc_h);
+                for (auto const &word : line.Words()) {
+                    auto r = word.BoundingRect();
+                    double full_x = static_cast<double>(area.left) + r.X * sx_to_tile;
+                    double full_y = static_cast<double>(area.top) + r.Y * sy_to_tile;
+                    double full_ww = r.Width * sx_to_tile;
+                    double full_hh = r.Height * sy_to_tile;
 
-                for (auto const &line : result.Lines()) {
-                    OcrLineOut lout;
-                    lout.text = wide_to_utf8(line.Text());
-                    double lx = 1.0, ly = 1.0, rx = 0.0, ry = 0.0;
-                    bool has_box = false;
+                    double wx = full_x * inv_full_w;
+                    double wy = 1.0 - ((full_y + full_hh) * inv_full_h); // Apple Vision bottom-left origin
+                    double ww = full_ww * inv_full_w;
+                    double wh = full_hh * inv_full_h;
 
-                    for (auto const &word : line.Words()) {
-                        auto r = word.BoundingRect();
-                        double full_x = static_cast<double>(tx) + r.X * sx_to_tile;
-                        double full_y = static_cast<double>(ty) + r.Y * sy_to_tile;
-                        double full_ww = r.Width * sx_to_tile;
-                        double full_hh = r.Height * sy_to_tile;
-
-                        double wx = full_x * inv_full_w;
-                        double wy = 1.0 - ((full_y + full_hh) * inv_full_h); // Apple Vision bottom-left origin
-                        double ww = full_ww * inv_full_w;
-                        double wh = full_hh * inv_full_h;
-
-                        if (!has_box) {
-                            lx = wx; ly = wy; rx = wx + ww; ry = wy + wh;
-                            has_box = true;
-                        } else {
-                            if (wx < lx) lx = wx;
-                            if (wy < ly) ly = wy;
-                            if (wx + ww > rx) rx = wx + ww;
-                            if (wy + wh > ry) ry = wy + wh;
-                        }
-
-                        lout.tokens.push_back(OcrTokenOut{ wide_to_utf8(word.Text()), wx, wy, ww, wh });
-                    }
-                    if (!has_box) { lx = ly = 0.0; rx = ry = 0.0; }
-                    lout.x = lx;
-                    lout.y = ly;
-                    lout.w = rx - lx;
-                    lout.h = ry - ly;
-                    if (use_tiling) {
-                        append_dedup_line(lines_out, std::move(lout));
+                    if (!has_box) {
+                        lx = wx; ly = wy; rx = wx + ww; ry = wy + wh;
+                        has_box = true;
                     } else {
-                        lines_out.push_back(std::move(lout));
+                        if (wx < lx) lx = wx;
+                        if (wy < ly) ly = wy;
+                        if (wx + ww > rx) rx = wx + ww;
+                        if (wy + wh > ry) ry = wy + wh;
                     }
+
+                    lout.tokens.push_back(OcrTokenOut{ wide_to_utf8(word.Text()), wx, wy, ww, wh });
                 }
-                if (!use_tiling || tx + tw >= full_w) break;
+                if (!has_box) { lx = ly = 0.0; rx = ry = 0.0; }
+                lout.x = lx;
+                lout.y = ly;
+                lout.w = rx - lx;
+                lout.h = ry - ly;
+                if (areas > 1) {
+                    OcrReading reading = spatter_ocr_area_reading(
+                        area, full_w, lout.x * full_w, (1.0 - lout.y - lout.h) * full_h, lout.w * full_w, lout.h * full_h
+                    );
+                    reading.request = i;
+                    readings.push_back(reading);
+                }
+                lines_out.push_back(std::move(lout));
             }
-            if (!use_tiling || ty + th >= full_h) break;
+        }
+
+        if (areas > 1) {
+            // Set last, when no line is added any more. The lines own the text.
+            static_assert(sizeof(wchar_t) == sizeof(uint16_t));
+            for (size_t i = 0; i < readings.size(); ++i) {
+                readings[i].text = reinterpret_cast<const uint16_t *>(lines_out[i].wide.c_str());
+                readings[i].text_len = lines_out[i].wide.size();
+            }
+            std::vector<size_t> keep(readings.size());
+            size_t kept = 0;
+            if (!spatter_ocr_merge(readings.data(), readings.size(), full_h, keep.data(), &kept)) return nullptr;
+            if (!spatter_ocr_keep_other_texts(readings.data(), readings.size(), keep.data(), &kept)) return nullptr;
+            std::vector<OcrLineOut> merged;
+            merged.reserve(kept);
+            for (size_t i = 0; i < kept; ++i) merged.push_back(std::move(lines_out[keep[i]]));
+            lines_out = std::move(merged);
         }
 
         std::string out;

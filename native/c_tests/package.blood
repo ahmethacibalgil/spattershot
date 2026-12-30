@@ -1,0 +1,35 @@
+/// Tests for the C code that needs no system libraries: the Linux scan result and the tiles of a
+/// large image. They run on macOS, where the Turkish and German locales are always installed. The
+/// app does not depend on this package.
+Package {
+    name: "spattershot.native_c_tests"
+    version: "1.1.3"
+    src: "."
+    caps: []
+    test_caps: [.Stdio]
+    ffi: Ffi {
+        symbols: [
+            "ocr_json_in_locale",
+            "ocr_tiles_cover",
+            "ocr_tiles_halve",
+            "ocr_tiles_two_readings",
+            "ocr_tiles_whole_line",
+            "ocr_tiles_neither",
+            "ocr_tiles_same_text",
+            "ocr_tiles_order",
+            "ocr_tiles_loser",
+            "ocr_tiles_not_finite",
+            "ocr_tiles_slanted",
+            "ocr_tiles_indirect",
+            "ocr_tiles_seam_areas",
+            "ocr_tiles_seam_whole_keys",
+            "ocr_tiles_seam_pieces",
+            "ocr_tiles_seam_last_letter",
+            "ocr_tiles_seam_other_texts",
+        ]
+        macos: Link {
+            c_sources: ["ocr_json_locale.c", "ocr_tiles_check.c"]
+            c_flags: ["-std=c17", "-Wall", "-Wextra", "-Werror"]
+        }
+    }
+}

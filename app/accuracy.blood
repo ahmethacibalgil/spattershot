@@ -4,6 +4,8 @@ namespace spattershot.app
 
 const ACC_W: u32 = 1700u32
 const ACC_ROWS: u64 = 8u64
+const OCR_FAILED: str = "text recognition failed"
+const OCR_UNREADABLE: str = "the result of text recognition could not be read"
 
 struct AccLine {
     text: str
@@ -13,6 +15,33 @@ struct AccLine {
 }
 
 struct AccStyle { name: str, font: u32, dark: bool }
+
+/// Text lines on an image: `columns` side by side, filled one after the other from top to bottom.
+@derive(Copy)
+struct AccGrid { w: u32, h: u32, font: u32, row: u32, columns: u32, left: u32 }
+
+fn AccGrid.cells(g: AccGrid) -> u64 { ((g.h - g.row) / g.row * g.columns).to_u64() }
+
+fn AccGrid.cell(g: AccGrid, i: u64) -> spattershot.core.PxRect {
+    let rows = (g.h - g.row) / g.row
+    let n = i.to_u32()
+    let w = g.w / g.columns
+    spattershot.core.PxRect.new(n / rows * w, g.row / 2u32 + n % rows * g.row, w, g.row)
+}
+
+struct LargeImage { name: str, grid: AccGrid }
+
+struct LargeScore {
+    covered: u64 = 0u64
+    secrets: u64 = 0u64
+    ordinary: u64 = 0u64
+    /// Lines that text recognition returned, out of `lines` drawn.
+    read: u64 = 0u64
+    lines: u64 = 0u64
+    false_alarms: Vec<str> = []
+}
+
+struct AccReading { lines: Vec<spattershot.core.OcrLine>, found: Vec<spattershot.core.RedactSuggestion> }
 
 struct AccScore { seen: u64 = 0u64, rules: u64 = 0u64, runs: u64 = 0u64, covered: u64 = 0u64 }
 
@@ -28,10 +57,9 @@ pub fn run_accuracy(show_held_out: bool) -> u8 needs { std.sys.Stdio, spattersho
         let lines: Vec<AccLine> = []
         let cases = secret_cases()
         for i in 0..cases.len() {
-            let c = cases[i]
-            if c.held_out != held_out { continue }
-            kinds.push(c.kind.clone())
-            lines.push(AccLine { text: "${c.before}${c.secret}${c.after}", from: c.before.len(), to: c.before.len() + c.secret.len() })
+            if cases[i].held_out != held_out { continue }
+            kinds.push(cases[i].kind.clone())
+            lines.push(secret_line(cases[i]))
         }
         let secrets = lines.len()
         let plain_lines = ordinary_lines()
@@ -95,7 +123,97 @@ pub fn run_accuracy(show_held_out: bool) -> u8 needs { std.sys.Stdio, spattersho
         write_line("  On images ${total.covered} of ${total.runs} are fully covered")
         write_line("  False alarms: rules ${false_rules} of ${lines.len() - secrets} ordinary lines, images ${false_runs} of ${(lines.len() - secrets) * styles.len()}")
     }
-    0u8
+
+    write_line("")
+    write_line("== Large images: text of the first group, light and dark")
+    let code = 0u8
+    let images = large_images()
+    for i in 0..images.len() {
+        let score = check_large(images[i].grid)
+        write_line(large_result(images[i].name, score))
+        match score {
+            .Ok(s) => { for f in 0..s.false_alarms.len() { write_line("  false alarm: ${s.false_alarms[f]}") } }
+            .Err(_) => { code = 1u8 }
+        }
+    }
+    code
+}
+
+fn secret_line(c: SecretCase) -> AccLine {
+    AccLine { text: "${c.before}${c.secret}${c.after}", from: c.before.len(), to: c.before.len() + c.secret.len() }
+}
+
+/// Do not change this layout to get a better result: the numbers would no longer be comparable.
+fn large_images() -> Vec<LargeImage> {
+    let out: Vec<LargeImage> = []
+    for (w, h, font, columns) in [(1440u32, 4000u32, 14u32, 1u32), (2880u32, 12000u32, 28u32, 1u32), (5120u32, 2880u32, 28u32, 3u32)] {
+        for (name, row) in [("sparse", font * 6u32), ("dense", font * 3u32 / 2u32)] {
+            out.push(LargeImage { name: "${w}x${h} ${name}", grid: AccGrid { w, h, font, row, columns, left: w / columns / 36u32 } })
+        }
+    }
+    out
+}
+
+/// `n` lines of the first group: a secret, an ordinary line, a secret, and so on, over and over.
+fn large_lines(n: u64) -> Vec<AccLine> {
+    let secrets: Vec<AccLine> = []
+    let cases = secret_cases()
+    for i in 0..cases.len() { if !cases[i].held_out { secrets.push(secret_line(cases[i])) } }
+    let ordinary: Vec<str> = []
+    let plain_lines = ordinary_lines()
+    for i in 0..plain_lines.len() {
+        let (held_out, text) = plain_lines[i]
+        if !held_out { ordinary.push(text.clone()) }
+    }
+    let out: Vec<AccLine> = []
+    for i in 0..n {
+        if i % 2u64 == 1u64 {
+            out.push(AccLine { text: ordinary[i / 2u64 % ordinary.len()].clone(), from: 0u64, to: 0u64 })
+            continue
+        }
+        let s = secrets[i / 2u64 % secrets.len()]
+        out.push(AccLine { text: s.text.clone(), from: s.from, to: s.to })
+    }
+    out
+}
+
+/// Both themes of one large image together, or why there is no result.
+fn check_large(g: AccGrid) -> Result<LargeScore, str> needs { spattershot.native.Sys } {
+    let lines = large_lines(g.cells())
+    let score = LargeScore {}
+    for dark in [false, true] {
+        let got = match read_screen(g, lines, dark) {
+            .Ok(r) => r
+            .Err(why) => return .Err(why)
+        }
+        score.read += got.lines.len()
+        score.lines += lines.len()
+        for i in 0..lines.len() {
+            if lines[i].from == lines[i].to { score.ordinary += 1u64; continue }
+            score.secrets += 1u64
+            if line_covered(g, i, lines[i], dark, got.found) { score.covered += 1u64 }
+        }
+        let wrong = false_alarms(g, lines, got.found)
+        for i in 0..wrong.len() { score.false_alarms.push(wrong[i].clone()) }
+    }
+    .Ok(move score)
+}
+
+/// scripts read this line.
+fn large_result(name: str, score: Result<LargeScore, str>) -> str {
+    match score {
+        .Ok(s) => "  Image ${name}: ${s.covered} of ${s.secrets} covered, false alarms ${s.false_alarms.len()} of ${s.ordinary}, lines read ${s.read} of ${s.lines}"
+        .Err(why) => "  Image ${name}: ${why}"
+    }
+}
+
+/// The ordinary lines in which something was redacted.
+fn false_alarms(g: AccGrid, lines: [AccLine], found: [spattershot.core.RedactSuggestion]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if lines[i].from == lines[i].to && redacted_in(g.cell(i), found) { out.push(lines[i].text.clone()) }
+    }
+    out
 }
 
 /// What the rules find in the text itself, without any reading errors.
@@ -129,66 +247,87 @@ fn rules_find(l: AccLine) -> bool {
 /// the redaction covers it; for an ordinary line, whether anything in it was redacted.
 fn check_screen(lines: [AccLine], style: AccStyle) -> Option<Vec<(bool, str)>> needs { spattershot.native.Sys } {
     let row = style.font * 3u32
-    let h = row * lines.len().to_u32() + row
-    let screen = acc_blank(h, style.dark)
-    for i in 0..lines.len() { acc_draw(mut screen, h, row, i, lines[i].text, style) }
-    let json = match try spattershot.native.ocr_rgba_json(screen.view_of(), ACC_W.to_u64(), h.to_u64()) {
-        .Ok(t) => t
+    let g = AccGrid { w: ACC_W, h: row * lines.len().to_u32() + row, font: style.font, row, columns: 1u32, left: 40u32 }
+    let got = match read_screen(g, lines, style.dark) {
+        .Ok(r) => r
         .Err(_) => return .None
-    }
-    let read = spattershot.core.parse_ocr_lines(json)
-    let found = spattershot.core.detect_redactions_from_lines_filtered(read, ACC_W, h, spattershot.core.SecretFilter {})
-    // The pixels of a secret are those that change when its line is drawn without it.
-    let until = acc_blank(h, style.dark)
-    let before = acc_blank(h, style.dark)
-    for i in 0..lines.len() {
-        acc_draw(mut until, h, row, i, lines[i].text[0u64..lines[i].to], style)
-        acc_draw(mut before, h, row, i, lines[i].text[0u64..lines[i].from], style)
     }
     let out: Vec<(bool, str)> = []
     for i in 0..lines.len() {
-        let top = row / 2u32 + row * i.to_u32()
+        let c = g.cell(i)
         let seen = ""
-        for n in 0..read.len() {
-            let mid = ((1.0 - read[n].y - read[n].h * 0.5) * h.to_f64()).to_u32()
-            if mid >= top && mid < top + row { seen = "${seen}${read[n].text} " }
+        for n in 0..got.lines.len() {
+            let l = got.lines[n]
+            let mid = ((1.0 - l.y - l.h * 0.5) * g.h.to_f64()).to_u32()
+            if mid >= c.y && mid < c.y + c.h { seen = "${seen}${l.text} " }
         }
-        if lines[i].from == lines[i].to {
-            let any = false
-            for f in 0..found.len() {
-                let mid = found[f].rect.y + found[f].rect.h / 2u32
-                if mid >= top && mid < top + row { any = true }
-            }
-            out.push((any, seen))
-            continue
-        }
-        let ink: u64 = 0u64
-        let hidden: u64 = 0u64
-        for y in top..(top + row) {
-            for x in 0u32..ACC_W {
-                let p = (y.to_u64() * ACC_W.to_u64() + x.to_u64()) * 4u64
-                let (a, b) = (until[p].to_i32(), before[p].to_i32())
-                if a - b < 40 && b - a < 40 { continue }
-                ink += 1u64
-                for f in 0..found.len() { if found[f].rect.contains(x, y) { hidden += 1u64; break } }
-            }
-        }
-        out.push((ink > 0u64 && hidden * 100u64 >= ink * 98u64, seen))
+        let hit = if lines[i].from == lines[i].to { redacted_in(c, got.found) } else { line_covered(g, i, lines[i], style.dark, got.found) }
+        out.push((hit, seen))
     }
     .Some(out)
 }
 
-fn acc_blank(h: u32, dark: bool) -> Vec<u8> {
+/// Draws all lines, reads the image, and looks for secrets in it. The image is freed on return.
+fn read_screen(g: AccGrid, lines: [AccLine], dark: bool) -> Result<AccReading, str> needs { spattershot.native.Sys } {
+    let screen = acc_blank(g.w, g.h, dark)
+    for i in 0..lines.len() {
+        let c = g.cell(i)
+        acc_draw(mut screen, g.w, g.h, c.x + g.left, c.y + (g.row - g.font) / 4u32, lines[i].text, g.font, dark)
+    }
+    let json = match try spattershot.native.ocr_rgba_json(screen.view_of(), g.w.to_u64(), g.h.to_u64()) {
+        .Ok(t) => t
+        .Err(_) => return .Err(OCR_FAILED)
+    }
+    let .Some(read) = spattershot.core.parse_ocr_lines(json) else { return .Err(OCR_UNREADABLE) }
+    let found = spattershot.core.detect_redactions_from_lines_filtered(read, g.w, g.h, spattershot.core.SecretFilter {})
+    .Ok(AccReading { lines: move read, found: move found })
+}
+
+fn redacted_in(cell: spattershot.core.PxRect, found: [spattershot.core.RedactSuggestion]) -> bool {
+    for f in 0..found.len() {
+        let r = found[f].rect
+        if cell.contains(r.x + r.w / 2u32, r.y + r.h / 2u32) { return true }
+    }
+    false
+}
+
+/// The pixels of a secret are those that change when its line is drawn without it.
+fn line_covered(g: AccGrid, i: u64, l: AccLine, dark: bool, found: [spattershot.core.RedactSuggestion]) -> bool needs { spattershot.native.Sys } {
+    let c = g.cell(i)
+    let until = acc_blank(c.w, c.h, dark)
+    let before = acc_blank(c.w, c.h, dark)
+    let y = (g.row - g.font) / 4u32
+    acc_draw(mut until, c.w, c.h, g.left, y, l.text[0u64..l.to], g.font, dark)
+    acc_draw(mut before, c.w, c.h, g.left, y, l.text[0u64..l.from], g.font, dark)
+    secret_covered(until, before, c, found)
+}
+
+/// Whether at least 98% of the pixels that differ between two drawings of a cell are redacted.
+fn secret_covered(until: [u8], before: [u8], cell: spattershot.core.PxRect, found: [spattershot.core.RedactSuggestion]) -> bool {
+    let ink: u64 = 0u64
+    let hidden: u64 = 0u64
+    for y in 0u32..cell.h {
+        for x in 0u32..cell.w {
+            let p = (y.to_u64() * cell.w.to_u64() + x.to_u64()) * 4u64
+            let (a, b) = (until[p].to_i32(), before[p].to_i32())
+            if a - b < 40 && b - a < 40 { continue }
+            ink += 1u64
+            for f in 0..found.len() { if found[f].rect.contains(cell.x + x, cell.y + y) { hidden += 1u64; break } }
+        }
+    }
+    ink > 0u64 && hidden * 100u64 >= ink * 98u64
+}
+
+fn acc_blank(w: u32, h: u32, dark: bool) -> Vec<u8> {
     let v = if dark { 24u8 } else { 255u8 }
-    let px: Vec<u8> = Vec.filled<u8>(ACC_W.to_u64() * h.to_u64() * 4u64, v)
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, v)
     let i: u64 = 3u64
     while i < px.len() { px[i] = 255u8; i += 4u64 }
     px
 }
 
-fn acc_draw(mut px: Vec<u8>, h: u32, row: u32, i: u64, text: str, style: AccStyle) needs { spattershot.native.Sys } {
+fn acc_draw(mut px: Vec<u8>, w: u32, h: u32, x: u32, y: u32, text: str, font: u32, dark: bool) needs { spattershot.native.Sys } {
     if text.is_empty() { return }
-    let c = if style.dark { 226u8 } else { 28u8 }
-    let y = (row / 2u32 + row * i.to_u32() + style.font / 2u32).to_i32()
-    let _ = spattershot.native.draw_text_rgba(mut px, ACC_W, h, 40, y, text, style.font, c, c, c, false)
+    let c = if dark { 226u8 } else { 28u8 }
+    let _ = spattershot.native.draw_text_rgba(mut px, w, h, x.to_i32(), y.to_i32(), text, font, c, c, c, false)
 }

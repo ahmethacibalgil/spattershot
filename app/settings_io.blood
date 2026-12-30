@@ -94,8 +94,7 @@ priv fn cache_root_dir() -> Option<(str, str)> needs { std.sys.Env } {
 
 pub fn has_persisted_settings() -> bool needs { std.sys.Fs, std.sys.Env } {
     let .Some((_, _, cfg_file)) = settings_paths() else { return false }
-    let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
-    raw_opt is .Some(_)
+    !(read_settings_file(cfg_file) is .Missing)
 }
 
 pub fn default_settings_for_os() -> spattershot.core.AppSettings {
@@ -117,19 +116,94 @@ pub fn default_settings_for_os() -> spattershot.core.AppSettings {
     }
 }
 
-pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
-    let .Some((_, _, cfg_file)) = settings_paths() else {
-        return default_settings_for_os()
+const SETTINGS_REPAIRED: str = "Damaged settings are back to their defaults. Your old file was kept as a .damaged copy in the settings folder."
+const SETTINGS_NOT_REPAIRED: str = "Some settings are damaged and could not be repaired, so changes will not be saved. Check the permissions of settings.json."
+const SETTINGS_UNREADABLE: str = "Your settings file could not be opened, so the defaults are in use and changes will not be saved. Check the permissions of settings.json."
+const MAX_DAMAGED_COPIES: u32 = 20u32
+
+/// The settings file as it is on disk.
+priv enum SettingsFile {
+    Missing
+    /// There is something at the path, but its bytes could not be read.
+    Unreadable
+    Found { bytes: Vec<u8>, read: spattershot.core.SettingsRead }
+}
+
+priv fn read_settings_file(cfg_file: str) -> SettingsFile needs { std.sys.Fs } {
+    let bytes = match try std.sys.Fs.read(cfg_file) {
+        .Ok(b) => move b
+        .Err(e) => return if e.kind is .NotFound { .Missing } else { .Unreadable }
     }
-    let raw_opt: Option<str> = try std.sys.Fs.read_text(cfg_file)
-    match raw_opt {
-        .Some(raw) => spattershot.core.AppSettings.from_json_or(raw, default_settings_for_os())
-        .None => default_settings_for_os()
+    let def = default_settings_for_os()
+    let read = try {
+        spattershot.core.AppSettings.read_json(std.text.from_utf8_slice(bytes.view_of())?, def)
+    } catch {
+        std.Malformed { .. } => spattershot.core.SettingsRead { settings: def, damaged: true }
+    }
+    .Found { bytes: move bytes, read }
+}
+
+/// Keeps the damaged file as `settings.json.damaged`, or `.damaged-2` and so on. An older copy is never replaced,
+/// and the same bytes are not kept twice.
+priv fn keep_damaged_copy(cfg_file: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    for n in 1u32..=MAX_DAMAGED_COPIES {
+        let path = if n == 1u32 { "${cfg_file}.damaged" } else { "${cfg_file}.damaged-${n}" }
+        match try std.sys.Fs.read(path) {
+            .Ok(old) => { if old == bytes { return true } }
+            .Err(e) => {
+                if e.kind is .NotFound { return (try std.sys.Fs.write(path, bytes.clone())) is .Ok(_) }
+            }
+        }
+    }
+    false
+}
+
+pub fn load_persisted_settings() -> spattershot.core.AppSettings needs { std.sys.Fs, std.sys.Env } {
+    let .Some((_, _, cfg_file)) = settings_paths() else { return default_settings_for_os() }
+    match read_settings_file(cfg_file) {
+        .Found { read, .. } => read.settings
+        _ => default_settings_for_os()
+    }
+}
+
+/// Replaces a damaged settings file with what could be read from it, after keeping a copy.
+/// Returns what the user has to know, or `.None` when the file is fine or missing.
+pub fn repair_persisted_settings() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let .Some((cfg_root, cfg_dir, cfg_file)) = settings_paths() else { return .None }
+    repair_settings_at(cfg_root, cfg_dir, cfg_file)
+}
+
+pub fn repair_settings_at(cfg_root: str, cfg_dir: str, cfg_file: str) -> Option<str> needs { std.sys.Fs } {
+    match read_settings_file(cfg_file) {
+        .Missing => .None
+        .Unreadable => .Some(SETTINGS_UNREADABLE)
+        .Found { read, .. } => {
+            if !read.damaged { return .None }
+            let repaired = save_settings_at(cfg_root, cfg_dir, cfg_file, read.settings)
+            .Some(if repaired { SETTINGS_REPAIRED } else { SETTINGS_NOT_REPAIRED })
+        }
     }
 }
 
 pub fn save_persisted_settings(s: spattershot.core.AppSettings) -> bool needs { std.sys.Fs, std.sys.Env } {
     let .Some((cfg_root, cfg_dir, cfg_file)) = settings_paths() else { return false }
+    save_settings_at(cfg_root, cfg_dir, cfg_file, s)
+}
+
+/// Never writes over a file that could not be read, or a damaged one that could not be copied first.
+pub fn save_settings_at(
+    cfg_root: str,
+    cfg_dir: str,
+    cfg_file: str,
+    s: spattershot.core.AppSettings,
+) -> bool needs { std.sys.Fs } {
+    match read_settings_file(cfg_file) {
+        .Missing => {}
+        .Unreadable => return false
+        .Found { bytes, read } => {
+            if read.damaged && !keep_damaged_copy(cfg_file, bytes) { return false }
+        }
+    }
     let _ = try std.sys.Fs.create_dir_mode(cfg_root, 448u32)
     let _ = try std.sys.Fs.create_dir_mode(cfg_dir, 448u32)
     let ts = std.perf.now_ns()

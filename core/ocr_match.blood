@@ -72,17 +72,12 @@ pub fn redact_preview(kind: SecretKind, raw: str) -> str {
     "${kind.label()} (${prefix}***)"
 }
 
-/// Parses raw Vision OCR JSON into reusable `OcrLine` records for instant category re-filtering.
-pub fn parse_ocr_lines(json_text: str) -> Vec<OcrLine> {
-    try { std.json.decode<Vec<OcrLine>>(json_text)? } catch {
-        std.json.Bad { .. } => []
+/// The lines in the JSON of the text recognition, or `.None` when it cannot be read.
+/// An image without text is `.Some` with no lines.
+pub fn parse_ocr_lines(json_text: str) -> Option<Vec<OcrLine>> {
+    try { .Some(std.json.decode<Vec<OcrLine>>(json_text)?) } catch {
+        std.json.Bad { .. } => .None
     }
-}
-
-/// Decodes Vision JSON and extracts pixel redaction suggestions using all categories.
-pub fn detect_redactions_from_ocr_json(json_text: str, img_w: u32, img_h: u32) -> Vec<RedactSuggestion> {
-    let lines = parse_ocr_lines(json_text)
-    detect_redactions_from_lines_filtered(lines, img_w, img_h, SecretFilter {})
 }
 
 pub fn detect_redactions_from_lines(lines: Vec<OcrLine>, img_w: u32, img_h: u32) -> Vec<RedactSuggestion> {
@@ -107,30 +102,84 @@ priv fn name_ending_at(toks: [OcrToken], at: u64) -> str {
     "${toks[at - 1u64].text}_${t}"
 }
 
-/// A key or URL that was read as several words: `ghp x9..`, `sk live x9..`, `postgres: //user:..`.
-priv fn joined_words(toks: [OcrToken], at: u64) -> Option<(SecretKind, u64)> {
-    if at + 1u64 >= toks.len() { return .None }
-    let next = toks[at + 1u64].text
-    if toks[at].text.ends_with(":") && next.starts_with("//") {
-        if classify_token("${toks[at].text}${next}") is .Some(k) { return .Some((k, 2u64)) }
+/// A key or URL that was read as several words: `ghp x9..`, `sk live x9..`, `gsk_x9 y8..`, `postgres: //user:..`.
+priv fn joined_words(words: [str], at: u64) -> Option<(SecretKind, u64)> {
+    if at + 1u64 >= words.len() { return .None }
+    let next = words[at + 1u64]
+    if words[at].ends_with(":") && next.starts_with("//") {
+        if classify_token("${words[at]}${next}") is .Some(k) { return .Some((k, 2u64)) }
     }
-    let text = toks[at].text.clone()
+    let text = words[at].clone()
     if classify_token(text) is .Some(_) { return .None }
+    if starts_like_token(text) && !ends_closed(text) {
+        // A space inside the token; what was read as spaces in its name is tried below.
+        let whole = text.clone()
+        for n in 2u64..5u64 {
+            if at + n > words.len() { break }
+            let part = words[at + n - 1u64]
+            if !completes_token(whole, part) && !looks_like_rest(part, true, .None) && !opaque_after(whole, part) { break }
+            whole = "${whole}${part}"
+            if classify_token(whole) is .Some(k) && (k == .ApiKey || k == .Jwt || k == .AuthToken) { return .Some((k, n)) }
+            if ends_closed(part) { break }
+        }
+    }
     for n in 2u64..4u64 {
-        if at + n > toks.len() { break }
-        let last = toks[at + n - 1u64].text
+        if at + n > words.len() { break }
+        let last = words[at + n - 1u64]
         text = "${text}_${last}"
         if last.len() >= 10u64 && classify_token(text) == .Some(.ApiKey) && classify_token(last) != .Some(.ApiKey) { return .Some((.ApiKey, n)) }
     }
     .None
 }
 
-/// 1 when the word after a long key looks like the rest of it, else 0.
-priv fn broken_off(toks: [OcrToken], at: u64, kind: SecretKind) -> u64 {
+/// Whether `next` may be the rest of the secret `text`, which is long enough to be sure of. Only what is
+/// clearly a file, a date, or an option stays visible: too much covered is better than an open part.
+priv fn opaque_after(text: str, next: str) -> bool {
+    text.len() >= 20u64 && looks_like_opaque_token(next) && !is_plain_name(next, text.contains("."))
+}
+
+/// How many of the words after the first `n` words of a secret at `at` are the rest of it.
+priv fn broken_off(words: [str], at: u64, n: u64, kind: SecretKind) -> u64 {
     if kind != .ApiKey && kind != .Jwt && kind != .AuthToken { return 0u64 }
-    if at + 1u64 >= toks.len() || toks[at].text.len() < 20u64 { return 0u64 }
-    let next = toks[at + 1u64].text
-    if classify_token(next) is .None && looks_like_opaque_token(next) { 1u64 } else { 0u64 }
+    let text = ""
+    for i in at..(at + n) { text = "${text}${words[i]}" }
+    if text.len() < 8u64 { return 0u64 }
+    let more: u64 = 0u64
+    while more < 3u64 && at + n + more < words.len() {
+        let next = words[at + n + more]
+        let opaque = opaque_after(text, next)
+        // A sign that ends a value can be misread too, so it does not stop an opaque word.
+        if ends_closed(words[at + n + more - 1u64]) && !opaque { break }
+        if !completes_token(text, next) && (classify_token(next) is .Some(_) || !(opaque || looks_like_rest(next, false, .None))) { break }
+        text = "${text}${next}"
+        more += 1u64
+    }
+    more
+}
+
+/// The secret that starts with word `at`, and the number of words it was read as.
+priv fn secret_words(words: [str], at: u64) -> Option<(SecretKind, u64)> {
+    let found = joined_words(words, at)
+    if found is .None {
+        if classify_token(words[at]) is .Some(kind) { found = .Some((kind, 1u64)) }
+    }
+    let .Some((kind, n)) = found else { return .None }
+    .Some((kind, n + broken_off(words, at, n, kind)))
+}
+
+/// Covers the first word of each line in `parts`, and the last word of line `at` when `with_start` is set.
+priv fn push_wrapped(lines: [OcrLine], at: u64, parts: [u64], kind: SecretKind, with_start: bool, img_w: u32, img_h: u32, pad: u32, mut out: Vec<RedactSuggestion>) {
+    let start = lines[at].tokens[lines[at].tokens.len() - 1u64]
+    let preview = redact_preview(kind, start.text)
+    if with_start {
+        let rect = vision_norm_to_px(start.x, start.y, start.w, start.h, img_w, img_h, pad)
+        if !rect.is_empty() { out.push(RedactSuggestion { rect, kind, preview: preview.clone() }) }
+    }
+    for i in 0..parts.len() {
+        let t = lines[parts[i]].tokens[0u64]
+        let rect = vision_norm_to_px(t.x, t.y, t.w, t.h, img_w, img_h, pad)
+        if !rect.is_empty() { out.push(RedactSuggestion { rect, kind, preview: preview.clone() }) }
+    }
 }
 
 /// The number of words from `at` that form one phone number, 0 when there is none.
@@ -164,9 +213,17 @@ pub fn detect_redactions_from_lines_filtered(
     // DPI-aware padding: 4px on 1x (<=1050px), ~8-10px on 2x Retina screenshots so glyph edges never peek out
     let pad: u32 = (4.0 * resolution_scale(img_w, img_h) + 0.5).to_u32()
 
+    // The kinds of secret that each line starts with a part of, and whether that part is covered
+    let walked: Vec<u8> = Vec.filled<u8>(lines.len(), 0u8)
+    let covered: Vec<bool> = Vec.filled<bool>(lines.len(), false)
+
     for li in 0..lines.len() {
         let line = lines[li]
         let toks = line.tokens
+        let words: Vec<str> = []
+        for k in 0..toks.len() { words.push(toks[k].text.clone()) }
+        // The kind of the secret that reaches the end of this line
+        let at_end: Option<SecretKind> = .None
         let i: u64 = 0
         while i < toks.len() {
             let t = toks[i]
@@ -260,9 +317,10 @@ pub fn detect_redactions_from_lines_filtered(
             let value_at = if spaced { i + 2 } else { i + 1 }
             if value_at < toks.len() && names_a_secret(name_ending_at(toks.view_of(), i), !spaced) && looks_like_secret_value(toks[value_at].text) {
                 let kind = classify_token(toks[value_at].text) ?? SecretKind.AuthToken
-                let words = 1u64 + broken_off(toks.view_of(), value_at, kind)
-                if filter.allows(kind) { out.push(suggest_words(toks.view_of(), value_at, words, kind, img_w, img_h, pad)) }
-                i = value_at + words
+                let n = 1u64 + broken_off(words.view_of(), value_at, 1u64, kind)
+                if filter.allows(kind) { out.push(suggest_words(toks.view_of(), value_at, n, kind, img_w, img_h, pad)) }
+                i = value_at + n
+                if i >= toks.len() { at_end = .Some(kind) }
                 continue
             }
 
@@ -274,41 +332,45 @@ pub fn detect_redactions_from_lines_filtered(
                         .Some(k) => k
                         .None => SecretKind.AuthToken
                     }
-                    if filter.allows(kind) {
-                        let rect = vision_norm_to_px(next_tok.x, next_tok.y, next_tok.w, next_tok.h, img_w, img_h, pad)
-                        out.push(RedactSuggestion {
-                            rect,
-                            kind,
-                            preview: redact_preview(kind, next_tok.text),
-                        })
-                    }
-                    i += 2
+                    let n = 1u64 + broken_off(words.view_of(), i + 1u64, 1u64, kind)
+                    if filter.allows(kind) { out.push(suggest_words(toks.view_of(), i + 1u64, n, kind, img_w, img_h, pad)) }
+                    i += 1u64 + n
+                    if i >= toks.len() { at_end = .Some(kind) }
                     continue
                 }
             }
 
             // Case 3: Single token match, also when text recognition cut the token in pieces
-            let pieces = joined_words(toks.view_of(), i)
-            let found: Option<(SecretKind, u64)> = if pieces is .Some(p) {
-                .Some(p)
-            } else if classify_token(t.text) is .Some(kind) {
-                .Some((kind, 1u64))
-            } else {
-                .None
-            }
-            if found is .Some((kind, n)) {
-                let words = n + broken_off(toks.view_of(), i + n - 1u64, kind)
+            if secret_words(words.view_of(), i) is .Some((kind, n)) {
                 if filter.allows(kind) {
-                    let hit = suggest_words(toks.view_of(), i, words, kind, img_w, img_h, pad)
+                    let hit = suggest_words(toks.view_of(), i, n, kind, img_w, img_h, pad)
                     if !hit.rect.is_empty() { out.push(move hit) }
                 }
-                i += words
+                i += n
+                if i >= toks.len() && (kind == .ApiKey || kind == .Jwt || kind == .AuthToken) { at_end = .Some(kind) }
                 continue
             }
             i += 1
         }
 
-        // Case 4: Line-wrapped secret split across end of line `li` and start of line `li + 1`
+        // Case 4: a secret that continues on the lines below
+        let start_covered = false
+        if wrapped_rest(lines.view_of(), li, at_end, walked.view_of(), img_w, img_h) is .Some((kind, parts)) {
+            let open: Vec<u64> = []
+            for p in 0..parts.len() {
+                walked[parts[p]] = walked[parts[p]] | kind_bit(kind)
+                if !filter.allows(kind) || covered[parts[p]] { continue }
+                covered[parts[p]] = true
+                open.push(parts[p])
+            }
+            let with_start = at_end is .None && !(toks.len() == 1u64 && covered[li])
+            if filter.allows(kind) {
+                push_wrapped(lines.view_of(), li, open.view_of(), kind, with_start, img_w, img_h, pad, mut out)
+                start_covered = true
+            }
+        }
+
+        // Case 5: a line-wrapped secret split across end of line `li` and start of line `li + 1`, wherever they are
         if li + 1u64 < lines.len() && !toks.is_empty() && !lines[li + 1u64].tokens.is_empty() {
             let tail_tok = toks[toks.len() - 1u64]
             let head_tok = lines[li + 1u64].tokens[0u64]
@@ -328,10 +390,10 @@ pub fn detect_redactions_from_lines_filtered(
                         let r_tail = vision_norm_to_px(tail_tok.x, tail_tok.y, tail_tok.w, tail_tok.h, img_w, img_h, pad)
                         let r_head = vision_norm_to_px(head_tok.x, head_tok.y, head_tok.w, head_tok.h, img_w, img_h, pad)
                         let prev_label = redact_preview(wrap_kind, joined_wrap)
-                        if !r_tail.is_empty() {
+                        if !r_tail.is_empty() && !start_covered {
                             out.push(RedactSuggestion { rect: r_tail, kind: wrap_kind, preview: prev_label.clone() })
                         }
-                        if !r_head.is_empty() {
+                        if !r_head.is_empty() && !covered[li + 1u64] {
                             out.push(RedactSuggestion { rect: r_head, kind: wrap_kind, preview: prev_label })
                         }
                     }
@@ -571,6 +633,8 @@ priv fn push_str_bytes(mut dst: std.bytes.Bytes, s: str) {
     }
 }
 
+priv fn is_blank(b: u8) -> bool { b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 }
+
 /// Replaces sensitive tokens (matching `filter`) inside extracted OCR text with `[REDACTED:<kind>]`.
 pub fn mask_sensitive_ocr_text(text: str, filter: SecretFilter) -> (str, u32) {
     let n = text.len()
@@ -578,46 +642,37 @@ pub fn mask_sensitive_ocr_text(text: str, filter: SecretFilter) -> (str, u32) {
     let out = std.bytes.Bytes.with_capacity(n + 32u64)
     let masked_count: u32 = 0u32
     let i: u64 = 0u64
-    let prev_tok = ""
-
     while i < n {
-        let b = text.byte(i)
-        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
-            out.push_byte(b)
-            if b == 10u8 || b == 13u8 {
-                prev_tok = ""
+        // The words of one line, and where each starts
+        let words: Vec<str> = []
+        let starts: Vec<u64> = []
+        let from = i
+        while i < n && text.byte(i) != 10u8 && text.byte(i) != 13u8 {
+            if text.byte(i) == 32u8 || text.byte(i) == 9u8 { i += 1u64; continue }
+            let start = i
+            while i < n && !is_blank(text.byte(i)) { i += 1u64 }
+            words.push(text[start..i].clone())
+            starts.push(start)
+        }
+        let copied = from
+        let w: u64 = 0u64
+        while w < words.len() {
+            let found = secret_words(words.view_of(), w)
+            if found is .None && w > 0u64 && is_auth_scheme_keyword(words[w - 1u64]) && looks_like_opaque_token(words[w]) {
+                found = .Some((.AuthToken, 1u64 + broken_off(words.view_of(), w, 1u64, .AuthToken)))
             }
-            i += 1u64
-            continue
-        }
-        let start = i
-        while i < n {
-            let c = text.byte(i)
-            if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 { break }
-            i += 1u64
-        }
-        let tok_buf = std.bytes.Bytes.with_capacity(i - start)
-        for j in start..i {
-            tok_buf.push_byte(text.byte(j))
-        }
-        let tok = try { std.text.from_utf8_slice(tok_buf.view_of())? } catch { std.Malformed { .. } => "" }
-        let kind_opt: Option<SecretKind> = match classify_token(tok) {
-            .Some(k) => .Some(k)
-            .None => {
-                if is_auth_scheme_keyword(prev_tok) && looks_like_opaque_token(tok) {
-                    .Some(.AuthToken)
-                } else {
-                    .None
-                }
+            let .Some((kind, count)) = found else { w += 1u64; continue }
+            if filter.allows(kind) {
+                push_str_bytes(mut out, text[copied..starts[w]])
+                push_str_bytes(mut out, "[REDACTED:${kind.label()}]")
+                copied = starts[w + count - 1u64] + words[w + count - 1u64].len()
+                masked_count += 1u32
             }
+            w += count
         }
-        if kind_opt is .Some(kind) && filter.allows(kind) {
-            push_str_bytes(mut out, "[REDACTED:${kind.label()}]")
-            masked_count += 1u32
-        } else {
-            push_str_bytes(mut out, tok)
-        }
-        prev_tok = tok
+        // The rest of the line with its end
+        if i < n { i += 1u64 }
+        push_str_bytes(mut out, text[copied..i])
     }
 
     let final_str = try { std.text.from_utf8_slice(out.view_of())? } catch { std.Malformed { .. } => text.clone() }

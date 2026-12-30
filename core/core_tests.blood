@@ -59,7 +59,7 @@ test "secret detector catches API keys, JWTs, emails, IPs, URL creds, and Luhn c
 test "Vision OCR JSON maps bottom-left normalized coords to top-left pixels and respects SecretFilter" {
     let sample_json = "[{\"text\":\"Authorization: Bearer tok_Live9988776655\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[{\"text\":\"Authorization:\",\"x\":0.1,\"y\":0.8,\"w\":0.15,\"h\":0.05},{\"text\":\"Bearer\",\"x\":0.26,\"y\":0.8,\"w\":0.1,\"h\":0.05},{\"text\":\"tok_Live9988776655\",\"x\":0.37,\"y\":0.8,\"w\":0.3,\"h\":0.05}]},{\"text\":\"4532 1488 0343 6464\",\"x\":0.1,\"y\":0.2,\"w\":0.4,\"h\":0.05,\"tokens\":[{\"text\":\"4532\",\"x\":0.1,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"1488\",\"x\":0.2,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"0343\",\"x\":0.3,\"y\":0.2,\"w\":0.08,\"h\":0.05},{\"text\":\"6464\",\"x\":0.4,\"y\":0.2,\"w\":0.08,\"h\":0.05}]}]"
 
-    let lines = parse_ocr_lines(sample_json)
+    let .Some(lines) = parse_ocr_lines(sample_json) else { assert false; return }
     let hits = detect_redactions_from_lines(lines, 1000u32, 1000u32)
     assert hits.len() == 2
     assert hits[0].kind == .AuthToken
@@ -140,7 +140,7 @@ test "solid, pixelate, O(W*H) blur, SDF arrow/badge, incremental stamp, undo/red
     assert pix_img.pixels[p0] == pix_img.pixels[p1]
     assert pix_img.pixels[p0 + 1] == pix_img.pixels[p1 + 1]
 
-    // O(W*H) Blur smooths pixels inside box while preserving untouched pixels outside
+    // Blur draws its fixed soft pattern inside the box while preserving untouched pixels outside
     doc.redact_style = .Blur
     let blur_img = render_document(doc, false)
     let outside_off = (70u64 * 120u64 + 100u64) * 4u64
@@ -282,7 +282,7 @@ test "IBAN Mod-97 rejects bogus codes, detects EU spaced IBAN, Amex 4-6-5, multi
 
     // Space-separated German IBAN + Amex 4-6-5 card in OCR line
     let ocr_json = "[{\"text\":\"DE89 3704 0044 0532 0130 00\",\"x\":0.1,\"y\":0.7,\"w\":0.5,\"h\":0.05,\"tokens\":[{\"text\":\"DE89\",\"x\":0.1,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"3704\",\"x\":0.19,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0044\",\"x\":0.28,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0532\",\"x\":0.37,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"0130\",\"x\":0.46,\"y\":0.7,\"w\":0.08,\"h\":0.05},{\"text\":\"00\",\"x\":0.55,\"y\":0.7,\"w\":0.04,\"h\":0.05}]},{\"text\":\"3782 822463 10005\",\"x\":0.1,\"y\":0.3,\"w\":0.4,\"h\":0.05,\"tokens\":[{\"text\":\"3782\",\"x\":0.1,\"y\":0.3,\"w\":0.08,\"h\":0.05},{\"text\":\"822463\",\"x\":0.19,\"y\":0.3,\"w\":0.12,\"h\":0.05},{\"text\":\"10005\",\"x\":0.32,\"y\":0.3,\"w\":0.1,\"h\":0.05}]}]"
-    let lines = parse_ocr_lines(ocr_json)
+    let .Some(lines) = parse_ocr_lines(ocr_json) else { assert false; return }
     let hits = detect_redactions_from_lines(lines, 1000u32, 1000u32)
     assert hits.len() == 2u64
     assert hits[0].kind == .Iban
@@ -332,7 +332,7 @@ test "AppSettings quick-access, beautify_aspect, and ScreenRect JSON round-trip 
 test "extract_ocr_plain_text sorts top-to-bottom, groups visual rows left-to-right, and converts Vision crop coords" {
     // Vision bottom-left coords: top row has larger y (0.85), bottom row has smaller y (0.15)
     let json = "[{\"text\":\"World\",\"x\":0.45,\"y\":0.848,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"Bottom\",\"x\":0.1,\"y\":0.15,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"Hello\",\"x\":0.1,\"y\":0.85,\"w\":0.2,\"h\":0.05,\"tokens\":[]},{\"text\":\"   \",\"x\":0.7,\"y\":0.5,\"w\":0.1,\"h\":0.05,\"tokens\":[]}]"
-    let lines = parse_ocr_lines(json)
+    let .Some(lines) = parse_ocr_lines(json) else { assert false; return }
 
     // Full image text: visual row 1 ("Hello World") then row 2 ("Bottom")
     let full = extract_ocr_plain_text(lines.view_of(), .None, 1000u32, 1000u32)
@@ -1011,3 +1011,40 @@ test "secrets survive the reading errors of Tesseract" {
 }
 
 fn word_at(text: str, x: f64) -> OcrToken { OcrToken { text: text.clone(), x, y: 0.5, w: 0.08, h: 0.1 } }
+
+test "an unreadable scan result is not the same as an image without text" {
+    let word = "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1}"
+    let line = "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[${word}]}"
+    let no_words = "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}"
+
+    for blank in ["[]", " [ ]\n"] {
+        let .Some(lines) = parse_ocr_lines(blank) else { assert false; return }
+        assert lines.is_empty()
+    }
+    // Vision may report a box that is a little outside the image; that text was still read.
+    let outside = "{\"text\":\"a\",\"x\":-0.01,\"y\":0.2,\"w\":1.02,\"h\":0.1,\"tokens\":[]}"
+    let extra = "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[],\"lang\":\"en\"}"
+    for good in [line.clone(), no_words, outside, extra] {
+        let .Some(lines) = parse_ocr_lines("[${good}]") else { assert false; return }
+        assert lines.len() == 1u64 && lines[0].text == "a"
+    }
+
+    for bad in ["", "  \n", "null", "{}", "[", "[${line}", "[${line}] x", "[${line}][]"] {
+        assert parse_ocr_lines(bad) is .None
+    }
+    // One bad line makes the whole result unreadable: a scan that lost a line is not finished.
+    let bad_lines = [
+        "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1}",
+        "{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[{\"text\":\"a\",\"x\":0.1,\"y\":0.2,\"w\":0.3}]}",
+        "{\"text\":7,\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+        "{\"text\":null,\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+        "{\"text\":\"a\",\"x\":1e999,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+        "{\"text\":\"a\",\"x\":NaN,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+        "{\"text\":\"a\",\"x\":inf,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+        "{\"text\":\"a\",\"x\":0,123456,\"y\":0.2,\"w\":0.3,\"h\":0.1,\"tokens\":[]}",
+    ]
+    for bad in bad_lines {
+        assert parse_ocr_lines("[${bad}]") is .None
+        assert parse_ocr_lines("[${line},${bad}]") is .None
+    }
+}

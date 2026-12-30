@@ -23,12 +23,8 @@ pub struct AppState {
 
 /// Renders the document again and shows it in the editor.
 pub fn AppState.redraw(mut a: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
-    // The text that is being edited is in the text field, not in the image below it.
-    if a.ui_state.text_ed.open && a.ui_state.text_ed.editing_idx is .Some(idx) {
-        refresh_texture_with_skip(a.doc, .Some(.Manual { idx }), mut a.cache, mut a.ui_state, mut a.sh, a.slot)
-        return
-    }
-    refresh_texture(a.doc, mut a.cache, mut a.ui_state, mut a.sh, a.slot)
+    let skip = preview_skip(a.doc, a.ui_state)
+    refresh_texture_with_skip(a.doc, skip, mut a.cache, mut a.ui_state, mut a.sh, a.slot)
 }
 
 /// Shows the already rendered document again, for example after a zoom.

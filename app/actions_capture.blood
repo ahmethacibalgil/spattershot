@@ -142,19 +142,17 @@ pub fn on_open_clipboard(mut app: AppState) needs { ui.WindowHost, ui.WaylandHos
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
     app.ui_state.drag = DragPreview {}
-    app.ui_state.edit_drag = EditDrag {}
+    cancel_edit_drag(mut app)
     if spattershot.native.clipboard_read_png() is .Some(png) {
         if load_image_from_bytes(png.view_of()) is .Some(img) {
             open_document_from_image(move img, mut app)
         } else {
             app.ui_state.status_msg = "Clipboard image could not be decoded"
-            app.sh.set_visible(true)
-            app.ui_state.window_visible = true
+            show_editor_window(mut app)
         }
     } else {
         app.ui_state.status_msg = "No PNG/TIFF image in clipboard"
-        app.sh.set_visible(true)
-        app.ui_state.window_visible = true
+        show_editor_window(mut app)
     }
 }
 
@@ -162,7 +160,7 @@ pub fn on_open_file(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, sp
     app.ui_state.settings_open = false
     app.ui_state.color_palette_open = false
     app.ui_state.drag = DragPreview {}
-    app.ui_state.edit_drag = EditDrag {}
+    cancel_edit_drag(mut app)
     if spattershot.native.pick_image_file() is .Some(path) {
         open_document_from_path(path, mut app)
     }
@@ -250,6 +248,7 @@ pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
 }
 
 pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    cancel_edit_drag(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
@@ -268,6 +267,7 @@ pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandH
 }
 
 pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    cancel_edit_drag(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }
@@ -286,6 +286,7 @@ pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.Wayland
 }
 
 pub fn on_capture_area_pin(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    cancel_edit_drag(mut app)
     if !ensure_screen_permission_or_prompt(mut app.ui_state) {
         return
     }

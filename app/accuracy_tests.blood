@@ -1,0 +1,95 @@
+/// Layout and counting of the large images in `--accuracy`, without drawing or text recognition.
+namespace spattershot.app
+
+test "large image names, order, and cell counts stay fixed" {
+    let names = ["1440x4000 sparse", "1440x4000 dense", "2880x12000 sparse", "2880x12000 dense", "5120x2880 sparse", "5120x2880 dense"]
+    let cells: Vec<u64> = [46u64, 189u64, 70u64, 284u64, 48u64, 201u64]
+    let images = large_images()
+    assert images.len() == 6u64
+    for i in 0..images.len() {
+        assert images[i].name == names[i]
+        assert images[i].grid.cells() == cells[i]
+    }
+}
+
+test "large image cells stay inside the image and do not overlap" {
+    let images = large_images()
+    for i in 0..images.len() {
+        let g = images[i].grid
+        for n in 0..g.cells() {
+            let c = g.cell(n)
+            assert c.w == g.w / g.columns && c.h == g.row
+            assert c.x + c.w <= g.w && c.y + c.h <= g.h
+            if n == 0u64 { continue }
+            // Cells run down one column, then down the next.
+            let p = g.cell(n - 1u64)
+            assert (c.x == p.x && c.y == p.y + p.h) || (c.x == p.x + p.w && c.y == g.cell(0u64).y)
+        }
+    }
+}
+
+test "large image lines alternate and start over, without the second group" {
+    let lines = large_lines(80u64)
+    assert lines.len() == 80u64
+    let cases = secret_cases()
+    assert lines[0].text == "${cases[0].before}${cases[0].secret}${cases[0].after}"
+    let ordinary = ordinary_lines()
+    let (_, first) = ordinary[0]
+    assert lines[1].text == first
+    for i in 0..lines.len() { assert (lines[i].from < lines[i].to) == (i % 2u64 == 0u64) }
+    // 38 secrets and 30 ordinary lines.
+    assert lines[76].text == lines[0].text && lines[74].text != lines[0].text
+    assert lines[61].text == lines[1].text && lines[59].text != lines[1].text
+    for i in 0..lines.len() {
+        for c in 0..cases.len() {
+            if cases[c].held_out { assert lines[i].text != "${cases[c].before}${cases[c].secret}${cases[c].after}" }
+        }
+        for o in 0..ordinary.len() {
+            let (held_out, text) = ordinary[o]
+            if held_out { assert lines[i].text != text }
+        }
+    }
+}
+
+/// Two columns and two rows of 10 x 10 pixel cells; the first row starts at 5.
+fn small_grid() -> AccGrid { AccGrid { w: 20u32, h: 30u32, font: 4u32, row: 10u32, columns: 2u32, left: 0u32 } }
+
+fn redaction(x: u32, y: u32, w: u32, h: u32) -> spattershot.core.RedactSuggestion {
+    spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(x, y, w, h), kind: .Email, preview: "" }
+}
+
+test "large image secret counts from 98 percent of its pixels" {
+    let blank: Vec<u8> = Vec.filled<u8>(400u64, 255u8)
+    let ink: Vec<u8> = Vec.filled<u8>(400u64, 0u8)
+    let g = small_grid()
+    // The first cell, and the last one: second column, second row.
+    for n in [0u64, 3u64] {
+        let c = g.cell(n)
+        let most = redaction(c.x, c.y, 10u32, 9u32)
+        assert secret_covered(ink, blank, c, [most.clone(), redaction(c.x, c.y + 9u32, 8u32, 1u32)])
+        assert !secret_covered(ink, blank, c, [most, redaction(c.x, c.y + 9u32, 7u32, 1u32)])
+        assert !secret_covered(blank, blank, c, [redaction(0u32, 0u32, 20u32, 30u32)])
+    }
+    let last = g.cell(3u64)
+    assert last.x == 10u32 && last.y == 15u32
+    assert !secret_covered(ink, blank, last, [redaction(0u32, 5u32, 10u32, 10u32)])
+}
+
+test "large image false alarms belong to the cell with the middle of the redaction" {
+    let g = small_grid()
+    // Cells 0 and 2 hold secrets, 1 and 3 ordinary lines.
+    let lines = large_lines(4u64)
+    assert false_alarms(g, lines, []).is_empty()
+    assert false_alarms(g, lines, [redaction(0u32, 5u32, 10u32, 10u32), redaction(10u32, 5u32, 10u32, 10u32)]).is_empty()
+    assert false_alarms(g, lines, [redaction(8u32, 15u32, 10u32, 10u32)]) == [lines[3].text.clone()]
+    assert false_alarms(g, lines, [redaction(0u32, 15u32, 4u32, 10u32), redaction(5u32, 15u32, 4u32, 10u32)]) == [lines[1].text.clone()]
+}
+
+test "large image result lines keep the form that the gate reads" {
+    let some = LargeScore { covered: 5u64, secrets: 46u64, ordinary: 46u64, read: 13u64, lines: 92u64 }
+    assert large_result("1440x4000 sparse", .Ok(some)) == "  Image 1440x4000 sparse: 5 of 46 covered, false alarms 0 of 46, lines read 13 of 92"
+    let none = LargeScore { secrets: 190u64, ordinary: 188u64, lines: 378u64 }
+    assert large_result("1440x4000 dense", .Ok(none)) == "  Image 1440x4000 dense: 0 of 190 covered, false alarms 0 of 188, lines read 0 of 378"
+    assert large_result("5120x2880 dense", .Err(OCR_FAILED)) == "  Image 5120x2880 dense: text recognition failed"
+    assert large_result("5120x2880 dense", .Err(OCR_UNREADABLE)) == "  Image 5120x2880 dense: the result of text recognition could not be read"
+}

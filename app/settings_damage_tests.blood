@@ -1,0 +1,128 @@
+/// What happens on disk when the settings file is damaged. Runs in memory; no real settings are touched.
+namespace spattershot.app
+
+const DIR: str = "/home/.config/spattershot"
+const FILE: str = "/home/.config/spattershot/settings.json"
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.make_dir_all(DIR)
+    let bytes: Vec<u8> = []
+    for i in 0..text.len() { bytes.push(text.byte(i)) }
+    assert (try std.sys.Fs.write(path, bytes)) is .Ok(_)
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } {
+    let t: Option<str> = try std.sys.Fs.read_text(path)
+    t ?? "(none)"
+}
+
+priv fn repair() -> Option<str> needs { std.sys.Fs } { repair_settings_at("/home/.config", DIR, FILE) }
+
+priv fn save(s: spattershot.core.AppSettings) -> bool needs { std.sys.Fs } { save_settings_at("/home/.config", DIR, FILE, s) }
+
+test "damaged settings: the old file is kept, the good fields survive and the user is told once" {
+    provide { std.sys.MemFs } {
+        let old = "{\"blur_radius\":-1,\"stroke_thickness\":7}"
+        put(FILE, old)
+        assert repair() is .Some(m) && m == SETTINGS_REPAIRED
+        assert text_of("${FILE}.damaged") == old
+        let s = spattershot.core.AppSettings.read_json(text_of(FILE), default_settings_for_os())
+        assert !s.damaged && s.settings.stroke_thickness == 7u32 && s.settings.blur_radius == 18u32
+        assert repair() is .None
+    }
+}
+
+test "damaged settings: saving keeps a copy first and never replaces an older one" {
+    provide { std.sys.MemFs } {
+        put("${FILE}.damaged", "older")
+        put(FILE, "not json")
+        assert save(default_settings_for_os())
+        assert text_of("${FILE}.damaged") == "older" && text_of("${FILE}.damaged-2") == "not json"
+        // The same damage again needs no third copy.
+        put(FILE, "not json")
+        assert save(default_settings_for_os())
+        assert text_of("${FILE}.damaged-3") == "(none)"
+    }
+}
+
+test "damaged settings: a file that is empty, not an object or not text is damage" {
+    let texts = ["", "  ", "[]", "7", "null", "{\"blur_radius\":20", "{\"blur_radius\":20} x"]
+    for i in 0..texts.len() {
+        provide { std.sys.MemFs } {
+            put(FILE, texts[i])
+            assert repair() is .Some(m) && m == SETTINGS_REPAIRED
+            assert text_of("${FILE}.damaged") == texts[i]
+        }
+    }
+    provide { std.sys.MemFs } {
+        let _ = try std.sys.Fs.make_dir_all(DIR)
+        let bytes: Vec<u8> = [255u8, 254u8]
+        assert (try std.sys.Fs.write(FILE, bytes)) is .Ok(_)
+        assert repair() is .Some(_)
+        let kept: Option<Vec<u8>> = try std.sys.Fs.read("${FILE}.damaged")
+        assert kept is .Some(b) && b.len() == 2u64 && b[0] == 255u8
+    }
+}
+
+test "damaged settings: missing and unknown fields are not damage" {
+    provide { std.sys.MemFs } {
+        assert repair() is .None
+        put(FILE, "{\"stroke_thickness\":7,\"from_the_future\":[1],\"custom_hotkey_ocr\":null}")
+        assert repair() is .None
+        assert text_of("${FILE}.damaged") == "(none)"
+    }
+}
+
+test "damaged settings: without a copy the damaged file is not replaced" {
+    provide { std.sys.MemFs } {
+        put(FILE, "not json")
+        for n in 1u32..=MAX_DAMAGED_COPIES {
+            put(if n == 1u32 { "${FILE}.damaged" } else { "${FILE}.damaged-${n}" }, "older ${n}")
+        }
+        assert repair() is .Some(m) && m == SETTINGS_NOT_REPAIRED
+        assert !save(default_settings_for_os())
+        assert text_of(FILE) == "not json"
+    }
+}
+
+test "damaged settings: a file that cannot be read is left alone" {
+    provide { std.sys.MemFs } {
+        // A folder in its place fails to read without being missing.
+        let _ = try std.sys.Fs.make_dir_all(FILE)
+        assert repair() is .Some(m) && m == SETTINGS_UNREADABLE
+        assert !save(default_settings_for_os())
+        assert (try std.sys.Fs.list(FILE)) is .Ok(_)
+    }
+}
+
+priv fn chmod(mode: str, path: str) needs { std.sys.Process } {
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.argv_command(["/bin/chmod", mode.clone(), path.clone()]))
+    assert ran is .Some(_)
+}
+
+test "damaged settings: on a real disk the copy is private, and a read-only folder keeps the damaged file" {
+    if is_windows_env() { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let made = try std.r#test.TempDir.with_prefix("settings")
+        let tmp = match move made { .Ok(t) => move t, .Err(_) => { assert false; return } }
+        let dir = "${tmp.path()}/spattershot"
+        let file = "${dir}/settings.json"
+        assert save_settings_at(tmp.path(), dir, file, default_settings_for_os())
+        let bad: Vec<u8> = [123u8]
+        assert (try std.sys.Fs.write(file, bad)) is .Ok(_)
+        chmod("500", dir)
+        // An administrator can write anywhere, so there is nothing to see then.
+        let probe = try std.sys.Fs.write("${dir}/probe", bad)
+        let locked = probe is .Err(_)
+        if locked {
+            assert repair_settings_at(tmp.path(), dir, file) is .Some(m) && m == SETTINGS_NOT_REPAIRED
+            assert !save_settings_at(tmp.path(), dir, file, default_settings_for_os())
+            assert text_of(file) == "{" && text_of("${file}.damaged") == "(none)"
+        }
+        chmod("700", dir)
+        assert repair_settings_at(tmp.path(), dir, file) is .Some(m) && m == SETTINGS_REPAIRED
+        assert (try std.sys.Fs.stat("${file}.damaged")) is .Ok(st) && st.mode & 0o777u16 == 0o600u16
+        assert (try std.sys.Fs.stat(file)) is .Ok(st2) && st2.mode & 0o777u16 == 0o600u16
+        assert (try tmp.close()) is .Ok(_)
+    }
+}

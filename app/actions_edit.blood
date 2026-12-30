@@ -1,13 +1,13 @@
 /// Tools, annotations, redaction, and the frame around the image.
 namespace spattershot.app
 
-pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_select_tool(t: Tool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     commit_text(mut app)
     app.ui_state.tool = t
     app.ui_state.inspect = Inspect {}
     app.ui_state.color_palette_open = false
     app.ui_state.drag = DragPreview {}
-    app.ui_state.edit_drag = EditDrag {}
+    cancel_edit_drag(mut app)
     if t == .AutoToggle {
         spattershot.native.set_cursor_hidden(false)
         app.ui_state.last_cursor_hidden = false
@@ -131,13 +131,17 @@ pub fn commit_text(mut app: AppState) needs { ui.WindowHost, spattershot.native.
     let txt = app.ui_state.text_ed.draft.clone()
     app.ui_state.text_ed.open = false
     app.ui_state.text_ed.draft = ""
-    let editing = app.ui_state.text_ed.editing_idx
+    // Only a text may be replaced or removed here. Text whose item is gone is placed as a new one.
+    let editing: Option<u64> = match app.ui_state.text_ed.editing_idx {
+        .Some(idx) => if is_text_item(app.doc, idx) { .Some(idx) } else { .None }
+        .None => .None
+    }
     if !app.ui_state.has_image { return }
     if txt.trim().is_empty() {
         if editing is .Some(idx) {
             let _ = app.doc.delete_selection(.Manual { idx })
-            app.ui_state.text_ed.editing_idx = .None
         }
+        app.ui_state.text_ed.editing_idx = .None
         app.redraw()
         return
     }
@@ -151,14 +155,12 @@ pub fn commit_text(mut app: AppState) needs { ui.WindowHost, spattershot.native.
     app.ui_state.text_ed.editing_idx = .None
     match editing {
         .Some(idx) => {
-            if idx < app.doc.annotations.len() {
-                let same = match app.doc.annotations[idx] {
-                    .TextCallout { text, color: c, font_size, with_bg: b, .. } => text == txt && c == color && font_size == fpx && b == with_bg
-                    _ => true
-                }
-                if !same { let _ = app.doc.update_annotation(idx, .TextCallout { x, y, w: mw, h: mh, text: txt, color, font_size: fpx, with_bg }) }
-                app.ui_state.selected = .Some(.Manual { idx })
+            let same = match app.doc.annotations[idx] {
+                .TextCallout { text, color: c, font_size, with_bg: b, .. } => text == txt && c == color && font_size == fpx && b == with_bg
+                _ => true
             }
+            if !same { let _ = app.doc.update_annotation(idx, .TextCallout { x, y, w: mw, h: mh, text: txt, color, font_size: fpx, with_bg }) }
+            app.ui_state.selected = .Some(.Manual { idx })
         }
         .None => {
             app.doc.push_annotation(.TextCallout { x, y, w: mw, h: mh, text: txt, color, font_size: fpx, with_bg })
@@ -169,10 +171,15 @@ pub fn commit_text(mut app: AppState) needs { ui.WindowHost, spattershot.native.
     app.redraw()
 }
 
+/// Whether item `idx` of the document is a text.
+pub fn is_text_item(doc: spattershot.core.Document, idx: u64) -> bool {
+    idx < doc.annotations.len() && (doc.annotations[idx] is .TextCallout { .. })
+}
+
 /// The text annotation under a point of the image.
 pub fn text_at(doc: spattershot.core.Document, bx: i32, by: i32, tol: f64) -> Option<u64> {
     match doc.hit_test(bx, by, tol) {
-        .Some(.Manual { idx }) => if idx < doc.annotations.len() && (doc.annotations[idx] is .TextCallout { .. }) { .Some(idx) } else { .None }
+        .Some(.Manual { idx }) => if is_text_item(doc, idx) { .Some(idx) } else { .None }
         _ => .None
     }
 }

@@ -1,5 +1,5 @@
-/// Pixel blending helpers and redaction filters (solid, pixelate, sliding-window box blur).
-/// Pure Blood RGBA8 rasterizer: O(W*H) running-sum separable blur, pixelate/solid redaction,
+/// Pixel blending helpers, redaction fills (solid, mosaic, soft clouds), and the backdrop blur.
+/// Pure Blood RGBA8 rasterizer: O(W*H) running-sum separable blur, image-independent redaction,
 /// analytic SDF anti-aliased arrows/rounded rects/step badges, border-only beautify shadow,
 /// incremental annotation stamping, and metadata-stripped PNG export via `pkg/image`.
 namespace spattershot.core
@@ -49,7 +49,7 @@ pub fn blend_pixel_cov(mut px: Vec<u8>, w: u32, h: u32, x: i32, y: i32, c: RgbaC
     blend_pixel_alpha(mut px, w, h, x, y, c, eff)
 }
 
-/// Irreversible opaque solid redaction block (default safest mode).
+/// Opaque solid redaction block (default mode).
 pub fn apply_solid(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, fill: RgbaColor) {
     if rect.is_empty() { return }
     let x1 = if rect.x + rect.w > w { w } else { rect.x + rect.w }
@@ -66,56 +66,91 @@ pub fn apply_solid(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, fill: RgbaColo
     }
 }
 
-/// Coarse mosaic pixelation replacing each `block x block` cell with its uniform mean color.
-pub fn apply_pixelate(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, block_size: u32) {
-    if rect.is_empty() { return }
-    let blk = if block_size < 4u32 { 4u32 } else { block_size }
-    let x1 = if rect.x + rect.w > w { w } else { rect.x + rect.w }
-    let y1 = if rect.y + rect.h > h { h } else { rect.y + rect.h }
+/// The part of `rect` inside the image as `(x0, y0, x1, y1)`, or `None` when nothing is left.
+priv fn visible_box(w: u32, h: u32, rect: PxRect) -> Option<(u64, u64, u64, u64)> {
+    if rect.is_empty() || rect.x >= w || rect.y >= h { return .None }
+    let right = rect.x.to_u64() + rect.w.to_u64()
+    let bottom = rect.y.to_u64() + rect.h.to_u64()
+    let x1 = if right > w.to_u64() { w.to_u64() } else { right }
+    let y1 = if bottom > h.to_u64() { h.to_u64() } else { bottom }
+    .Some((rect.x.to_u64(), rect.y.to_u64(), x1, y1))
+}
 
-    let by = rect.y
-    while by < y1 {
-        let by_end = if by + blk > y1 { y1 } else { by + blk }
-        let bx = rect.x
-        while bx < x1 {
-            let bx_end = if bx + blk > x1 { x1 } else { bx + blk }
-            let sr: u64 = 0
-            let sg: u64 = 0
-            let sb: u64 = 0
-            let count: u64 = 0
-            for y in by..by_end {
-                let row = y.to_u64() * w.to_u64()
-                for x in bx..bx_end {
-                    let off = (row + x.to_u64()) * 4u64
-                    sr += px[off].to_u64()
-                    sg += px[off + 1].to_u64()
-                    sb += px[off + 2].to_u64()
-                    count += 1
-                }
+/// A fixed shade (0..=255) for a grid cell. It depends on the cell number only, never on the image.
+priv fn pattern_shade(gx: u64, gy: u64) -> u64 {
+    let m = 0xffff_ffffu64
+    let v = ((gx & m) * 374761393u64 + (gy & m) * 668265263u64) & m
+    v = ((v ^ (v >> 13u64)) * 1274126177u64) & m
+    (v ^ (v >> 16u64)) & 255u64
+}
+
+/// Redacts with a mosaic of `block_size` cells in fixed grays. No image pixel is read, inside the box
+/// or around it: a mean color still tells digits apart, and a pixel next to the box may belong to
+/// another secret or to a part that is cropped away later.
+pub fn apply_pixelate(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, block_size: u32) {
+    let (x0, y0, x1, y1) = match visible_box(w, h, rect) {
+        .Some(b) => b
+        .None => { return }
+    }
+    let blk = if block_size < 4u32 { 4u64 } else { block_size.to_u64() }
+    for y in y0..y1 {
+        let gy = (y - y0) / blk
+        let x = x0
+        while x < x1 {
+            let end = if x + blk > x1 { x1 } else { x + blk }
+            let v = (120u64 + pattern_shade((x - x0) / blk, gy) * 88u64 / 255u64).to_u8()
+            for cx in x..end {
+                let off = (y * w.to_u64() + cx) * 4u64
+                px[off] = v
+                px[off + 1] = v + 2u8
+                px[off + 2] = v + 8u8
+                px[off + 3] = 255u8
             }
-            if count > 0 {
-                let ar = (sr / count).to_u8()
-                let ag = (sg / count).to_u8()
-                let ab = (sb / count).to_u8()
-                for y in by..by_end {
-                    let row = y.to_u64() * w.to_u64()
-                    for x in bx..bx_end {
-                        let off = (row + x.to_u64()) * 4u64
-                        px[off] = ar
-                        px[off + 1] = ag
-                        px[off + 2] = ab
-                        px[off + 3] = 255u8
-                    }
-                }
-            }
-            bx = bx_end
+            x = end
         }
-        by = by_end
+    }
+}
+
+/// Position `d` on a grid of `step` pixels: the cell number and a smooth weight (0..=256) toward the next cell.
+priv fn soft_step(d: u64, step: u64) -> (u64, u64) {
+    let t = (d % step) * 256u64 / step
+    (d / step, t * t * (768u64 - 2u64 * t) / 65536u64)
+}
+
+/// Redacts with soft fixed gray clouds that look like a blur; a larger `radius` gives larger clouds.
+/// No image pixel is read, for the same reasons as in `apply_pixelate`. O(W * H) for any radius.
+pub fn apply_blur(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, radius: u32) {
+    let (x0, y0, x1, y1) = match visible_box(w, h, rect) {
+        .Some(b) => b
+        .None => { return }
+    }
+    let step = if radius < 10u32 { 20u64 } else { radius.to_u64() * 2u64 }
+    for y in y0..y1 {
+        let (gy, ty) = soft_step(y - y0, step)
+        let cell = 0xffff_ffff_ffffu64
+        let left: u64 = 0
+        let right: u64 = 0
+        for x in x0..x1 {
+            let (gx, tx) = soft_step(x - x0, step)
+            if gx != cell {
+                cell = gx
+                left = pattern_shade(gx, gy) * (256u64 - ty) + pattern_shade(gx, gy + 1u64) * ty
+                right = pattern_shade(gx + 1u64, gy) * (256u64 - ty) + pattern_shade(gx + 1u64, gy + 1u64) * ty
+            }
+            let shade = left * (256u64 - tx) + right * tx
+            let v = (132u64 + shade * 72u64 / (255u64 * 65536u64)).to_u8()
+            let off = (y * w.to_u64() + x) * 4u64
+            px[off] = v
+            px[off + 1] = v + 2u8
+            px[off + 2] = v + 8u8
+            px[off + 3] = 255u8
+        }
     }
 }
 
 /// O(W * H) sliding-window 3-pass separable box blur (smooth Gaussian approximation, radius-independent speed).
-pub fn apply_blur(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, radius: u32) {
+/// For decoration only, such as the blurred frame: a blur can be reversed, so it must never cover a secret.
+pub fn blur_backdrop(mut px: Vec<u8>, w: u32, h: u32, rect: PxRect, radius: u32) {
     if rect.is_empty() { return }
     let rad = if radius < 2u32 { 2u32 } else { radius }
     let x0 = rect.x

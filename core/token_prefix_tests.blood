@@ -1,0 +1,101 @@
+/// Tests for the table of token prefixes. Every key is made up.
+/// A `~` is left out before the check: it keeps secret scanners from reporting this file.
+namespace spattershot.core
+
+priv fn kind_of(s: str) -> Option<SecretKind> { classify_token(s.replace("~", "")) }
+
+test "token prefixes: common vendor tokens are found" {
+    let missed = ""
+    for s in [
+        "gh~r_Fk3TqLz81VbNx0RwYc5HsJd7PmGa2EuKi9Qo",
+        "xa~pp-1-A07FAKE0Q2X-7201945518326-4be1c07d92fa3856e0b7d1c94f2a6835e7d0",
+        "gs~k_Zq4LmT8vRx1NbWc6KyHd3PsJg9FaUe2XoVi5BtQn7MrLk0Cz",
+        "xa~i-Hn5RwQz2TkVb8MxLc1YpJd6FsGa9KeUo3WiNt7BrPm4XqZv0ChSy",
+        "do~p_v1_3f9a1c7e5b2d8046f1e3a5c7092b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e",
+        "sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5d20846",
+        "ya~29.a0Fake7QkLm2XvRt9WzNb4HsPd6-GcYj1_TuEo8Ki3",
+        "ya~29.c.b0Fake7QkLm2XvRt9WzNb4HsPd6-GcYj1_TuEo8Ki3",
+        "ya~29.c.Fake7QkLm2XvRt9WzNb4HsPd6.GcYj1_TuEo8Ki3AbCd",
+        "GOC~SPX-Lk4_TzQ9vRb2NxWm7HcYd1PsJf5G",
+        "py~pi-AgEIfake7QkLm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki3AbCd-Ef_Gh5",
+        "dc~kr_pat_Tq7-LzXv3RbNm9WkHc1Ys_JdPf4",
+        "hv~s.CAESfakeQk7Lm2XvRt9WzNb4HsPd6-GcYj1_Tu",
+        "nt~n_48203917564QkLm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki3Ab",
+        "li~n_api_Qk7Lm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki3AbCdEf",
+        "rk~_test_51FakeQk7Lm2XvRt9WzNb4Hs",
+        "sb~_secret_Qk7Lm2XvRt9WzNb4HsPd6G_cYj1TuEo",
+        "gl~rt-Qk7Lm2XvRt9_WzNb4HsP",
+        "7203~918465:AAFakeQk7Lm2XvRt9WzNb4HsPd6GcYj1_-T",
+    ] {
+        if kind_of(s) != .Some(.ApiKey) { missed = "${missed}bare ${s}\n" }
+        if kind_of("KEY=${s}") is .None { missed = "${missed}after a name ${s}\n" }
+        if kind_of("\"${s}\",") != .Some(.ApiKey) { missed = "${missed}quoted ${s}\n" }
+    }
+    assert missed == ""
+}
+
+test "token prefixes: the earlier prefixes keep their lengths" {
+    let wrong = ""
+    // Shortest text that counts, then the same text one character shorter.
+    for s in [
+        "sk-~proj-a1b2c3d4e5", "sk-~ant-a1b2c3d4e5", "sk~_live_a1b2c3d4e5", "sk~_test_a1b2c3d4e5",
+        "rk~_live_a1b2c3d4e5", "pk~_live_a1b2c3d4e5", "gh~p_a1b2c3d4e5f6", "gh~o_a1b2c3d4e5f6",
+        "gh~u_a1b2c3d4e5f6", "gh~s_a1b2c3d4e5f6", "github~_pat_a1b2c3d4e5", "xo~xb-a1b2c3d4e5f",
+        "xo~xp-a1b2c3d4e5f", "xo~xa-a1b2c3d4e5f", "AI~zaa1b2c3d4e5f6", "gl~pat-a1b2c3d4e5", "wh~sec_a1b2c3d4e5",
+        "AK~IAZX12CV34BN56QW78", "AS~IAZX12CV34BN56QW78", "S~G.a1b2c3d4e5f6g7h8i9.a1b2c3d4e5f6g7h8i9",
+        "sk~-a1b2c3d4e5f6g7h8i", "hf~_a1b2c3d4e5f6g7h8", "np~m_a1b2c3d4e5f6g7h8", "sb~p_a1b2c3d4e5f6g7h8", "re~_a1b2c3d4e5f6g7h8",
+    ] {
+        if kind_of(s) != .Some(.ApiKey) { wrong = "${wrong}missed ${s}\n" }
+        if kind_of(s[0u64..(s.len() - 1u64)]) == .Some(.ApiKey) { wrong = "${wrong}too short ${s}\n" }
+    }
+    // Characters outside the usual set after an earlier prefix still count, as text recognition misreads some.
+    if kind_of("gh~p_a1b2*c3d4#e5f6") != .Some(.ApiKey) { wrong = "${wrong}misread character\n" }
+    assert wrong == ""
+}
+
+test "token prefixes: ordinary words stay visible" {
+    let hidden = ""
+    for s in [
+        // The prefix inside a word
+        "myghr_Fk3TqLz81VbNx0RwYc5HsJd7", "maxai-Hn5RwQz2TkVb8MxLc1YpJd6F", "bgsk_Zq4LmT8vRx1NbWc6KyHd3Ps",
+        "libhvs.CAESQk7Lm2XvRt9WzNb4Hs", "himalaya29.a0Qk7Lm2XvRt9WzNb4Hs",
+        // Too short
+        "ghr_", "ghr_a1b2c3", "xapp-1-A07", "gsk_a1b2c3d4e5f6", "xai-a1b2c3d4e5f6", "dop_v1_3f9a1c7e", "shpat_9c1e4a7f2b",
+        "ya29.a0Qk7Lm2Xv", "ya29.a0Qk7Lm2Xv.", "ya29.", "ya29.c.", "ya29.c.b0Qk7Lm2", "ya29........................",
+        "GOCSPX-Lk4TzQ9v", "pypi-AgEIQk7Lm2Xv", "dckr_pat_Tq7LzXv3", "hvs.CAESQk7Lm2",
+        "ntn_48203917564", "lin_api_Qk7Lm2Xv", "rk_test_51Qk7", "sb_secret_Qk7Lm2", "glrt-Qk7Lm2Xv",
+        // Package, image, and function names
+        "pypi-publish", "pypi-attestation-models-0.0.22.tar.gz", "pypi-simple-index-mirror-2026-12-30-py313",
+        "pypa/gh-action-pypi-publish@release/v1", "gsk_render_node_get_node_type2", "gsk_gl_shader_node_new",
+        "xai-org/grok-1", "xapp-settings-container-wrapper-2", "xai-explainability-toolkit-2026",
+        "glrt-detector-implementation-notes", "sb_secret_key_for_production_use", "hvs.renew_self_token_with_lease",
+        "lin_api_client_request_builder_v2",
+        // Times, ratios, ports, and other pairs with a colon
+        "12:34", "12:34:56", "16:9", "1920:1080", "localhost:8080", "2026-12-30T12:34:56", "1735561800:12",
+        "12345678:87654321", "17355618:abcdefghijklmnopqrstuvwxyzabcdefghi",
+        // One character less or more than a Telegram token, and too few digits before the colon
+        "7203918465:AAQk7Lm2XvRt9WzNb4HsPd6GcYj1TuEo8K", "7203918465:AAQk7Lm2XvRt9WzNb4HsPd6GcYj1TuEo8Kii",
+        "72039:AAQk7Lm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki",
+    ] {
+        if classify_token(s) is .Some(_) { hidden = "${hidden}${s}\n" }
+    }
+    assert hidden == ""
+}
+
+test "token prefixes: a Google token with dots is covered to its end" {
+    let wrong = ""
+    for raw in ["ya~29.a0Fake7QkLm2XvRt9WzNb4HsPd6-GcYj1_TuEo8Ki3", "ya~29.c.b0Fake7QkLm2XvRt9WzNb4HsPd6-GcYj1_TuEo8Ki3"] {
+        let s = raw.replace("~", "")
+        for shown in [s.clone(), "\"${s}\"", "KEY=${s}", "${s}."] {
+            let (masked, count) = mask_sensitive_ocr_text("use ${shown} now", SecretFilter {})
+            if count != 1u32 || masked.contains("ya29") || masked.contains("Ki3") { wrong = "${wrong}text ${shown}: ${masked}\n" }
+            let word = OcrToken { text: shown.clone(), x: 0.2, y: 0.4, w: 0.6, h: 0.1 }
+            let hits = detect_redactions_from_lines([OcrLine { text: shown.clone(), x: 0.2, y: 0.4, w: 0.6, h: 0.1, tokens: [move word] }], 1000u32, 100u32)
+            let box = vision_norm_to_px(0.2, 0.4, 0.6, 0.1, 1000u32, 100u32, 0u32)
+            if hits.len() != 1u64 { wrong = "${wrong}box ${shown}\n"; continue }
+            let r = hits[0u64].rect
+            if r.x > box.x || r.y > box.y || r.x + r.w < box.x + box.w || r.y + r.h < box.y + box.h { wrong = "${wrong}part ${shown}\n" }
+        }
+    }
+    assert wrong == ""
+}

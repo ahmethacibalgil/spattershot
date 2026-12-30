@@ -57,6 +57,7 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .ToggleCaptureMenu => {
             let was_open = app.ui_state.capture_menu_open
             close_all_popovers(mut app.ui_state)
+            cancel_edit_drag(mut app)
             app.ui_state.capture_menu_open = !was_open
         }
         .CloseCaptureMenu => {
@@ -80,7 +81,7 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
             let was_open = app.ui_state.color_palette_open
             close_all_popovers(mut app.ui_state)
             app.ui_state.drag = DragPreview {}
-            app.ui_state.edit_drag = EditDrag {}
+            cancel_edit_drag(mut app)
             app.ui_state.color_palette_open = !was_open
         }
         .CloseColorPalette => { app.ui_state.color_palette_open = false }
@@ -133,6 +134,7 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .ToggleFrameMenu => {
             let was_open = app.ui_state.frame_menu_open
             close_all_popovers(mut app.ui_state)
+            cancel_edit_drag(mut app)
             app.ui_state.frame_menu_open = !was_open
         }
         .CloseFrameMenu => {
@@ -477,6 +479,7 @@ pub fn on_quit_app(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spa
         let at: Option<u64> = if app.doc.has_unsaved_work() { .Some(app.history.active_idx) } else { app.history.unsaved_slot() }
         if at is .Some(i) {
             switch_history_slot(i, mut app)
+            cancel_edit_drag(mut app)
             close_all_popovers(mut app.ui_state)
             app.ui_state.quick_menu.close()
             app.ui_state.quit_ask = true

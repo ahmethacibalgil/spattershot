@@ -1,4 +1,6 @@
 #include "internal.h"
+#include "ocr_json.h"
+#include "../ocr_tiles.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -15,37 +17,9 @@
 //   - detects dark-mode UIs (avg luminance < 110) and auto-inverts to dark-on-light
 //   - stretches percentile contrast [p2, p98] -> [0, 255] when beneficial
 //   - adaptively upscales up to 2x for small UI fonts (capped at max_dim)
-//   - splits tall scrolling / 5K images into overlapping tiles (64px overlap) with dedup
+//   - reads images with a side over 4096 px in overlapping strips (ocr_tiles.c)
 //   - prefers `eng+tur` when Turkish traineddata is installed, falls back cleanly to `eng`
 //   - parses TSV word-level boxes and outputs Apple Vision bottom-left normalized JSON
-
-typedef struct {
-    char *text;
-    double x;
-    double y;
-    double w;
-    double h;
-} OcrTok;
-
-typedef struct {
-    int key_block;
-    int key_par;
-    int key_line;
-    OcrTok *toks;
-    size_t tok_count;
-    size_t tok_cap;
-    double x;
-    double y;
-    double w;
-    double h;
-    char *text;
-} OcrLine;
-
-typedef struct {
-    OcrLine *items;
-    size_t count;
-    size_t cap;
-} OcrLineVec;
 
 static void line_free(OcrLine *l) {
     if (!l) return;
@@ -130,105 +104,7 @@ static void line_finalize_bounds_and_text(OcrLine *l) {
     l->h = ry - ly;
 }
 
-static bool strbuf_append(char **buf, size_t *len, size_t *cap, const char *s, size_t slen) {
-    if (*len + slen + 1 > *cap) {
-        size_t ncap = *cap == 0 ? 512 : *cap * 2;
-        while (ncap < *len + slen + 1) ncap *= 2;
-        char *nb = (char *)realloc(*buf, ncap);
-        if (!nb) return false;
-        *buf = nb;
-        *cap = ncap;
-    }
-    memcpy(*buf + *len, s, slen);
-    *len += slen;
-    (*buf)[*len] = '\0';
-    return true;
-}
-
-static bool strbuf_append_json_str(char **buf, size_t *len, size_t *cap, const char *s) {
-    if (!strbuf_append(buf, len, cap, "\"", 1)) return false;
-    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
-        unsigned char c = *p;
-        switch (c) {
-            case '"':  if (!strbuf_append(buf, len, cap, "\\\"", 2)) return false; break;
-            case '\\': if (!strbuf_append(buf, len, cap, "\\\\", 2)) return false; break;
-            case '\b': if (!strbuf_append(buf, len, cap, "\\b", 2)) return false; break;
-            case '\f': if (!strbuf_append(buf, len, cap, "\\f", 2)) return false; break;
-            case '\n': if (!strbuf_append(buf, len, cap, "\\n", 2)) return false; break;
-            case '\r': if (!strbuf_append(buf, len, cap, "\\r", 2)) return false; break;
-            case '\t': if (!strbuf_append(buf, len, cap, "\\t", 2)) return false; break;
-            default:
-                if (c < 0x20u) {
-                    char esc[8];
-                    int n = snprintf(esc, sizeof(esc), "\\u%04x", (unsigned int)c);
-                    if (n <= 0 || !strbuf_append(buf, len, cap, esc, (size_t)n)) return false;
-                } else {
-                    char ch = (char)c;
-                    if (!strbuf_append(buf, len, cap, &ch, 1)) return false;
-                }
-                break;
-        }
-    }
-    return strbuf_append(buf, len, cap, "\"", 1);
-}
-
-static char *serialize_lines_json(const OcrLineVec *v) {
-    char *out = NULL;
-    size_t len = 0, cap = 0;
-    if (!strbuf_append(&out, &len, &cap, "[", 1)) return NULL;
-    char num[160];
-    for (size_t i = 0; i < v->count; ++i) {
-        const OcrLine *l = &v->items[i];
-        if (!l->text || l->text[0] == '\0') continue;
-        if (i > 0) {
-            if (!strbuf_append(&out, &len, &cap, ",", 1)) goto oom;
-        }
-        if (!strbuf_append(&out, &len, &cap, "{\"text\":", 8)) goto oom;
-        if (!strbuf_append_json_str(&out, &len, &cap, l->text)) goto oom;
-        int n = snprintf(num, sizeof(num), ",\"x\":%.6f,\"y\":%.6f,\"w\":%.6f,\"h\":%.6f,\"tokens\":[",
-                         l->x, l->y, l->w, l->h);
-        if (n <= 0 || !strbuf_append(&out, &len, &cap, num, (size_t)n)) goto oom;
-        for (size_t j = 0; j < l->tok_count; ++j) {
-            const OcrTok *t = &l->toks[j];
-            if (j > 0 && !strbuf_append(&out, &len, &cap, ",", 1)) goto oom;
-            if (!strbuf_append(&out, &len, &cap, "{\"text\":", 8)) goto oom;
-            if (!strbuf_append_json_str(&out, &len, &cap, t->text)) goto oom;
-            int tn = snprintf(num, sizeof(num), ",\"x\":%.6f,\"y\":%.6f,\"w\":%.6f,\"h\":%.6f}",
-                              t->x, t->y, t->w, t->h);
-            if (tn <= 0 || !strbuf_append(&out, &len, &cap, num, (size_t)tn)) goto oom;
-        }
-        if (!strbuf_append(&out, &len, &cap, "]}", 2)) goto oom;
-    }
-    if (!strbuf_append(&out, &len, &cap, "]", 1)) goto oom;
-    return out;
-oom:
-    free(out);
-    return NULL;
-}
-
-// Deduplicate lines coming from overlapping tiles (matches native/win/winrt_ocr.cpp).
-static void append_dedup_line(OcrLineVec *all, OcrLine cand) {
-    if (!cand.text || cand.text[0] == '\0') {
-        line_free(&cand);
-        return;
-    }
-    double cy = cand.y + cand.h * 0.5;
-    for (size_t i = 0; i < all->count; ++i) {
-        const OcrLine *ex = &all->items[i];
-        if (ex->text && strcmp(ex->text, cand.text) == 0) {
-            double ecy = ex->y + ex->h * 0.5;
-            double m = ex->h < cand.h ? ex->h : cand.h;
-            double tol = 0.5 * (m > 0.002 ? m : 0.002);
-            if (fabs(cy - ecy) <= tol && fabs(ex->x - cand.x) <= 0.05) {
-                line_free(&cand);
-                return;
-            }
-        }
-    }
-    if (!linevec_push(all, cand)) {
-        line_free(&cand);
-    }
-}
+enum { MAX_SIDE = 4096 };  // an image with no longer side is read in one request
 
 // Preprocess a tile into a grayscale P5 PGM buffer ready to pipe to `tesseract stdin stdout`.
 static uint8_t *preprocess_tile_to_pgm(
@@ -439,7 +315,6 @@ static void parse_tesseract_tsv(
     uint32_t proc_h,
     uint32_t full_w,
     uint32_t full_h,
-    bool use_tiling,
     OcrLineVec *out_lines
 ) {
     const double pad = 8.0;
@@ -540,16 +415,93 @@ static void parse_tesseract_tsv(
 
     for (size_t i = 0; i < tile_lines.count; ++i) {
         line_finalize_bounds_and_text(&tile_lines.items[i]);
-        if (use_tiling) {
-            append_dedup_line(out_lines, tile_lines.items[i]);
+        if (linevec_push(out_lines, tile_lines.items[i])) {
             memset(&tile_lines.items[i], 0, sizeof(OcrLine));
-        } else {
-            if (linevec_push(out_lines, tile_lines.items[i])) {
-                memset(&tile_lines.items[i], 0, sizeof(OcrLine));
-            }
         }
     }
     linevec_free(&tile_lines);
+}
+
+// Reads one area and appends its lines. False when nobody looked at the area.
+static bool read_area(const uint8_t *rgba, uint32_t full_w, uint32_t full_h, OcrArea area, bool accurate, OcrLineVec *all) {
+    // Text in a wide area must not shrink. Tesseract itself reads up to 32767 px.
+    uint32_t max_dim = area.width > MAX_SIDE ? area.width : MAX_SIDE;
+    uint32_t proc_w = 0, proc_h = 0;
+    size_t pgm_len = 0;
+    uint8_t *pgm = preprocess_tile_to_pgm(
+        rgba, full_w, area.left, area.top, area.width, area.height, max_dim, &proc_w, &proc_h, &pgm_len
+    );
+    if (!pgm) return false;
+
+    char *argv[] = {
+        "tesseract", "stdin", "stdout",
+        "-l", (char *)g_tess_lang,
+        "--psm", accurate ? "6" : "3",
+        "tsv",
+        NULL
+    };
+    uint8_t *tsv_buf = NULL;
+    size_t tsv_len = 0;
+    int rc = spatter_lnx_run_argv_cap(argv, pgm, pgm_len, &tsv_buf, &tsv_len, 16u * 1024u * 1024u);
+    free(pgm);
+    if (rc == 0 && tsv_buf && tsv_len > 0) {
+        parse_tesseract_tsv(
+            (char *)tsv_buf, area.left, area.top, area.width, area.height, proc_w, proc_h, full_w, full_h, all
+        );
+    }
+    free(tsv_buf);
+    return rc == 0;
+}
+
+typedef struct {
+    OcrReading *items;
+    size_t count;
+} ReadingVec;
+
+static void readings_free(ReadingVec *r) {
+    for (size_t i = 0; i < r->count; ++i) g_free((gpointer)r->items[i].text);
+    free(r->items);
+}
+
+// Adds a reading for every line that `area` added to `lines`. False when a line has no usable text.
+static bool add_readings(ReadingVec *r, const OcrLineVec *lines, OcrArea area, uint32_t request, uint32_t w, uint32_t h) {
+    if (r->count == lines->count) return true;
+    OcrReading *items = (OcrReading *)realloc(r->items, lines->count * sizeof(OcrReading));
+    if (!items) return false;
+    r->items = items;
+    while (r->count < lines->count) {
+        const OcrLine *l = &lines->items[r->count];
+        // A line without text lost its words when memory ran out.
+        if (!l->text || l->text[0] == '\0') return false;
+        glong text_len = 0;
+        gunichar2 *text = g_utf8_to_utf16(l->text, -1, NULL, &text_len, NULL);
+        if (!text) return false;
+        OcrReading reading = spatter_ocr_area_reading(area, w, l->x * w, (1.0 - l->y - l->h) * h, l->w * w, l->h * h);
+        reading.request = request;
+        reading.text = text;
+        reading.text_len = (size_t)text_len;
+        r->items[r->count++] = reading;
+    }
+    return true;
+}
+
+// The JSON of the lines that are left when each text of a line is kept once, or NULL when they cannot
+// be merged.
+static char *merged_json(const OcrLineVec *all, const ReadingVec *readings, uint32_t full_h) {
+    if (!all->items) return spatter_lnx_lines_json(all);
+    char *json = NULL;
+    size_t kept = 0;
+    size_t *keep = (size_t *)calloc(all->count, sizeof(size_t));
+    // Shallow copies: `all` still owns the text and the words.
+    OcrLine *lines = (OcrLine *)calloc(all->count, sizeof(OcrLine));
+    if (keep && lines && spatter_ocr_merge(readings->items, readings->count, full_h, keep, &kept)
+        && spatter_ocr_keep_other_texts(readings->items, readings->count, keep, &kept)) {
+        for (size_t i = 0; i < kept; ++i) lines[i] = all->items[keep[i]];
+        json = spatter_lnx_lines_json(&(OcrLineVec){ lines, kept, kept });
+    }
+    free(lines);
+    free(keep);
+    return json;
 }
 
 // The recognized lines as JSON, or NULL when the text could not be read.
@@ -574,61 +526,20 @@ static char *run_tesseract_ocr_rgba(
 
     uint32_t full_w = (uint32_t)w;
     uint32_t full_h = (uint32_t)h;
-    uint32_t max_dim = 4096u;
-    uint32_t tile_cap = 3200u;
-    uint32_t overlap = 64u;
-    bool use_tiling = (full_w > max_dim || full_h > max_dim);
-
-    uint32_t step_y = use_tiling ? (tile_cap - overlap) : full_h;
-    uint32_t step_x = use_tiling ? (tile_cap - overlap) : full_w;
-    const char *psm = accurate ? "6" : "3";
-
+    uint32_t areas = spatter_ocr_area_count(full_w, full_h, MAX_SIDE, full_w);
     OcrLineVec all = {0};
-
-    for (uint32_t ty = 0; ty < full_h; ty += step_y) {
-        uint32_t th = use_tiling ? (full_h - ty < tile_cap ? full_h - ty : tile_cap) : full_h;
-        for (uint32_t tx = 0; tx < full_w; tx += step_x) {
-            uint32_t tw = use_tiling ? (full_w - tx < tile_cap ? full_w - tx : tile_cap) : full_w;
-
-            uint32_t proc_w = 0, proc_h = 0;
-            size_t pgm_len = 0;
-            uint8_t *pgm = preprocess_tile_to_pgm(
-                rgba_ptr, w, tx, ty, tw, th, max_dim, &proc_w, &proc_h, &pgm_len
-            );
-            if (!pgm || proc_w == 0 || proc_h == 0) {
-                free(pgm);
-                linevec_free(&all);
-                return NULL;
-            }
-
-            char *argv[] = {
-                "tesseract", "stdin", "stdout",
-                "-l", (char *)g_tess_lang,
-                "--psm", (char *)psm,
-                "tsv",
-                NULL
-            };
-            uint8_t *tsv_buf = NULL;
-            size_t tsv_len = 0;
-            int rc = spatter_lnx_run_argv_cap(argv, pgm, pgm_len, &tsv_buf, &tsv_len, 16u * 1024u * 1024u);
-            free(pgm);
-            if (rc == 0 && tsv_buf && tsv_len > 0) {
-                parse_tesseract_tsv(
-                    (char *)tsv_buf, tx, ty, tw, th, proc_w, proc_h, full_w, full_h, use_tiling, &all
-                );
-            }
-            free(tsv_buf);
-            if (rc != 0) {
-                // A part nobody looked at may hold secrets, so the whole scan has failed.
-                linevec_free(&all);
-                return NULL;
-            }
-            if (!use_tiling || tx + tw >= full_w) break;
-        }
-        if (!use_tiling || ty + th >= full_h) break;
+    ReadingVec readings = {0};
+    // A part nobody looked at may hold secrets, so one failed area fails the whole scan.
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < areas; ++i) {
+        OcrArea area = spatter_ocr_area_at(full_w, full_h, MAX_SIDE, full_w, i);
+        ok = read_area(rgba_ptr, full_w, full_h, area, accurate, &all)
+            && (areas == 1 || add_readings(&readings, &all, area, i, full_w, full_h));
     }
 
-    char *json = serialize_lines_json(&all);
+    char *json = NULL;
+    if (ok) json = areas == 1 ? spatter_lnx_lines_json(&all) : merged_json(&all, &readings, full_h);
+    readings_free(&readings);
     linevec_free(&all);
     return json;
 }

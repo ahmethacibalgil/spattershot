@@ -72,6 +72,7 @@ Package {
         ]
         macos: Link {
             c_sources: [
+                "ocr_tiles.c",
                 "mac/ocr.m",
                 "mac/image.m",
                 "mac/tray.m",
@@ -107,7 +108,9 @@ Package {
         }
         linux: Link {
             c_sources: [
+                "ocr_tiles.c",
                 "linux/ocr.c",
+                "linux/ocr_json.c",
                 "linux/image.c",
                 "linux/tray.c",
                 "linux/gtk.c",

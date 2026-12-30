@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["core", "native", "app"]
+    members: ["core", "native", "native/c_tests", "app"]
 }

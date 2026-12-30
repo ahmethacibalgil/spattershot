@@ -129,7 +129,7 @@ jobs:
 
       - name: Strict C compile of the Linux bridge
         run: |
-          for f in native/linux/*.c; do
+          for f in native/linux/*.c native/ocr_tiles.c; do
             clang-19 -c -std=c17 -Wall -Wextra -Werror -I native/linux \
               $(pkg-config --cflags gtk+-3.0 gdk-pixbuf-2.0 pangocairo cairo dbus-1 libpng) \
               "$f" -o "/tmp/$(basename "$f").o"

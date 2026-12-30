@@ -4,6 +4,7 @@ namespace spattershot.app
 /// Continues where the app stopped to let macOS grant Screen Recording.
 fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, persisted: spattershot.core.AppSettings, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if snap.had_image && move img_opt is .Some(base_img) {
+        drop_unfinished_edits(mut app.ui_state)
         app.doc = restore_document_from_session(move base_img, snap, persisted)
         app.ui_state.has_image = true
         app.ui_state.tool = snap.tool
@@ -15,8 +16,7 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
         if app.ui_state.privacy_shield { let _ = app.sh.set_screen_share_private(true) }
         app.redraw()
         follow_scan(mut app)
-        app.sh.set_visible(true)
-        app.ui_state.window_visible = true
+        show_editor_window(mut app)
         let msg = if snap.waiting_permission && app.ui_state.screen_perm_ok {
             "Screen Recording granted - session restored"
         } else {
@@ -32,20 +32,17 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
                 open_document_from_image(move img, mut app)
                 app.ui_state.show_toast("Screen Recording enabled!", std.perf.now_ns())
             } else {
-                app.sh.set_visible(true)
-                app.ui_state.window_visible = true
+                show_editor_window(mut app)
                 let msg = "Screen Recording enabled - press New or hotkey"
                 app.ui_state.status_msg = msg.clone()
                 app.ui_state.show_toast(msg, std.perf.now_ns())
             }
         } else {
-            app.sh.set_visible(true)
-            app.ui_state.window_visible = true
+            show_editor_window(mut app)
             app.ui_state.show_toast("Grant Screen Recording permission to capture", std.perf.now_ns())
         }
     } else {
-        app.sh.set_visible(true)
-        app.ui_state.window_visible = true
+        show_editor_window(mut app)
     }
 }
 
@@ -351,6 +348,30 @@ fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHo
     changed
 }
 
+/// Puts the result of a scan into the document. False when it could not be read: the image stays unchecked.
+fn apply_scan_result(json: Option<str>, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
+    let read: Option<Vec<spattershot.core.OcrLine>> = match json {
+        .Some(text) => spattershot.core.parse_ocr_lines(text)
+        .None => .None
+    }
+    let .Some(lines) = move read else {
+        ui_state.status_msg = SCAN_FAILED
+        ui_state.show_toast(SCAN_FAILED, std.perf.now_ns())
+        // An action that waited for the scan does not run on an unchecked image.
+        ui_state.quick_menu.pending = .None
+        return false
+    }
+    doc.unscanned = false
+    doc.set_ocr_lines_and_apply(move lines, ui_state.settings.filter)
+    let hc = doc.auto_redacts.len()
+    ui_state.status_msg = if hc > 0u64 {
+        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
+    } else {
+        "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
+    }
+    true
+}
+
 /// Applies the result of the text recognition when it is there.
 fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let changed = false
@@ -360,32 +381,14 @@ fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandH
         if ready_job == app.active_ocr_job && app.ui_state.has_image {
             app.ui_state.ocr_scanning = false
             app.active_ocr_job = 0u64
-            match json_opt {
-                .Some(json) => {
-                    let lines = spattershot.core.parse_ocr_lines(json)
-                    app.doc.unscanned = false
-                    app.doc.set_ocr_lines_and_apply(move lines, app.ui_state.settings.filter)
-                    if app.ui_state.window_visible {
-                        app.redraw()
-                    } else {
-                        app.ui_state.sync_from_doc(app.doc, app.doc.base.w, app.doc.base.h)
-                    }
-                    let hc = app.doc.auto_redacts.len()
-                    app.ui_state.status_msg = if hc > 0u64 {
-                        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
-                    } else {
-                        "Ready (${app.doc.base.w}x${app.doc.base.h}) - no secrets detected"
-                    }
-                    quick_scan_done(hc, mut app)
-                }
-                .None => {
-                    app.ui_state.status_msg = SCAN_FAILED
-                    app.ui_state.show_toast(SCAN_FAILED, std.perf.now_ns())
-                    // An action that waited for the scan does not run on an unchecked image.
-                    app.ui_state.quick_menu.pending = .None
-                    quick_scan_done(0u64, mut app)
+            if apply_scan_result(json_opt, mut app.doc, mut app.ui_state) {
+                if app.ui_state.window_visible {
+                    app.redraw()
+                } else {
+                    app.ui_state.sync_from_doc(app.doc, app.doc.base.w, app.doc.base.h)
                 }
             }
+            quick_scan_done(app.doc.auto_redacts.len(), mut app)
             changed = true
         }
     }

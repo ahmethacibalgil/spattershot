@@ -1,0 +1,52 @@
+/// Damaged settings files: one bad field must not take the others with it.
+namespace spattershot.core
+
+test "damaged settings: one bad field keeps every other field" {
+    let s = AppSettings.from_json_or_default("{\"blur_radius\":-1,\"stroke_thickness\":7,\"save_dir\":\"Downloads\",\"keep_history\":true}")
+    assert s == AppSettings { stroke_thickness: 7u32, save_dir: .Downloads, keep_history: true, ..AppSettings.defaults() }
+}
+
+test "damaged settings: wrong types, overflow and unknown names reset only themselves" {
+    let s = AppSettings.from_json_or_default("{\"jpeg_quality\":99999999999999999999999,\"blur_radius\":\"20\",\"export_format\":\"Webp\",\"last_capture_rect\":7,\"custom_hotkey_ocr\":[],\"hide_after_copy\":true,\"from_the_future\":{\"a\":[1]}}")
+    assert s == AppSettings { hide_after_copy: true, ..AppSettings.defaults() }
+}
+
+test "damaged settings: a bad security setting goes back to protecting" {
+    let s = AppSettings.from_json_or_default("{\"auto_redact_on_capture\":\"no\",\"ocr_mask_secrets\":0,\"filter\":{\"api_keys\":\"off\",\"emails\":false,\"jwts\":0},\"export_1x\":true}")
+    assert s.auto_redact_on_capture && s.ocr_mask_secrets && s.export_1x
+    assert s.filter == SecretFilter { emails: false, ..AppSettings.defaults().filter }
+    let whole = AppSettings.from_json_or_default("{\"filter\":false,\"export_1x\":true}")
+    assert whole.filter == AppSettings.defaults().filter && whole.export_1x
+}
+
+test "damaged settings: a shortcut without a modifier is refused" {
+    let bare = AppSettings.from_json_or_default("{\"custom_hotkey_area\":{\"enabled\":true,\"ctrl\":false,\"alt\":false,\"shift\":false,\"meta\":false,\"key_ch\":65},\"export_1x\":true}")
+    assert bare.custom_hotkey_area is .None && bare.export_1x
+    // An unknown key code cannot be pressed or shown.
+    let odd = AppSettings.from_json_or_default("{\"custom_hotkey_pin\":{\"enabled\":true,\"ctrl\":true,\"alt\":false,\"shift\":false,\"meta\":false,\"key_ch\":7}}")
+    assert odd.custom_hotkey_pin is .None
+}
+
+test "damaged settings: shortcuts that the app itself can save stay" {
+    let texts = ["PrintScreen", "F1", "F8", "F12", "Shift+A", "Ctrl+Shift+S", "Alt+4", "Cmd+F9"]
+    for i in 0..texts.len() {
+        let hk = CustomHotkey.parse(texts[i])
+        assert hk is .Some(_)
+        let s = AppSettings { custom_hotkey_area: hk, ..AppSettings.defaults() }
+        let back = AppSettings.read_json(s.to_json(), AppSettings.defaults())
+        assert back.settings.custom_hotkey_area == hk && !back.damaged
+    }
+}
+
+test "damaged settings: a repeated field does not cost the others" {
+    let r = AppSettings.read_json("{\"stroke_thickness\":7,\"stroke_thickness\":8,\"export_1x\":true}", AppSettings.defaults())
+    assert r.settings.stroke_thickness == 7u32 && r.settings.export_1x && r.damaged
+}
+
+test "damaged settings: null and unknown filter names are not damage" {
+    let texts = ["{\"filter\":null}", "{\"filter\":{\"emails\":null}}", "{\"filter\":{\"from_the_future\":true}}"]
+    for i in 0..texts.len() {
+        let r = AppSettings.read_json(texts[i], AppSettings.defaults())
+        assert !r.damaged && r.settings == AppSettings.defaults()
+    }
+}

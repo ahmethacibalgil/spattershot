@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `spattershot --accuracy` also measures long and very large images. The numbers from before and after the fix below are in `docs/accuracy.md`.
+
+### Fixed
+- macOS: text is now read, and secrets in it are looked for, in long and very large images, such as scrolling captures and 5K screens, and on screens full of similar lines, such as log files. Before, text recognition often returned nothing or only a part, and the app still said "Clean capture" or "no secrets detected", or covered only some of the secrets. Check images of this kind that you shared from an earlier version, even if some secrets in them were covered. Text recognition can still misread or skip a line, so look at such images yourself before you share them. Looking for secrets in a very long image can take a few seconds.
+- Linux: the search for secrets and copying the text of an image work when the system writes decimals with a comma, as in Turkish or German. Before, the search found no secrets on these systems and still said "no secrets detected". Check images that you shared from such a system.
+- Linux and Windows: a secret is no longer cut in two where two parts of a large image meet. Before, the app read a large image in parts that hardly overlapped, so a secret at such a place could be read as two halves and stay uncovered, and the app could still say "Clean capture" or "no secrets detected", or cover only the other secrets. On Linux this concerns images wider than 3200 pixels with a side longer than 4096 pixels, such as 5K screens and long scrolling captures of a 4K screen. On Windows the limit depends on the system, and full captures of a 4K screen can be affected too. Check images of this kind that you shared from an earlier version, even if some secrets in them were covered. Text recognition can still misread or skip a line, and on Windows a very long key can still be cut, so look at such images yourself before you share them. The fix was tested on Linux, but not yet on Windows.
+- When the result of the search for secrets cannot be read, the app warns you to check the image before you share it. Before, it said "no secrets detected".
+- Copying the text of an image says when the text could not be read. Before, it said that there is no text in the image.
+- Pixelate and Blur no longer carry anything from the area they cover. Before, a short code could be worked out from the result. They now draw a neutral gray pattern, so the covered area no longer takes the colors of the picture. If you shared a picture with a pixelated or blurred secret from an earlier version, treat that secret as exposed and replace it.
+- The editor no longer shows an old preview with uncovered secrets when a scan finishes while its window is hidden, or when a menu, a shortcut, or a capture interrupts moving a redaction. Copied and saved images were not affected.
+- More access tokens are found and covered: GitHub refresh, Slack app, Groq, xAI, DigitalOcean, Shopify, Google OAuth, PyPI, Docker Hub, HashiCorp Vault, Notion, Linear, Stripe restricted test, Supabase secret, GitLab runner, and Telegram bot tokens.
+- One damaged value in the settings file no longer resets all your settings. SpatterShot keeps a copy of the damaged file, tells you about it, and ignores shortcuts that have no modifier key, except F1-F12 and PrintScreen.
+- Deleting a capture from the quick menu while a text was being edited no longer hides or removes a redaction in the previous capture. Before, a saved or copied image of that capture could miss the redaction.
+- Keys, JWTs, and tokens that wrap over several lines are now looked for on every line, not only the first. A short piece at the end can still be missed, so check wrapped secrets yourself before you share.
+- Tokens that text recognition splits with a space or reads with one wrong character are now covered in most cases. Before, the second part often stayed visible. In copied text, a path or address right after a long token can now be hidden too.
+
 ## 1.1.3 - 2026-12-29
 
 ### Changed

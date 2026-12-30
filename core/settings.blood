@@ -349,11 +349,20 @@ pub fn CustomHotkey.parse(raw: str) -> Option<CustomHotkey> {
         }
         i += 1u64
     }
-    let has_mod = hk.ctrl || hk.alt || hk.shift || hk.meta
-    let is_standalone_ok = hk.key_ch == 1099u32 || (hk.key_ch >= 1001u32 && hk.key_ch <= 1012u32)
-    if hk.key_ch == 0u32 { return .None }
-    if !has_mod && !is_standalone_ok { return .None }
-    .Some(hk)
+    if hk.is_usable() { .Some(hk) } else { .None }
+}
+
+/// A known key, held with a modifier unless it is F1-F12 or PrintScreen. A plain letter would be taken from every app.
+pub fn CustomHotkey.is_usable(hk: CustomHotkey) -> bool {
+    let stands_alone = hk.key_ch == 1099u32 || (hk.key_ch >= 1001u32 && hk.key_ch <= 1012u32)
+    let is_text = (hk.key_ch >= 65u32 && hk.key_ch <= 90u32) || (hk.key_ch >= 48u32 && hk.key_ch <= 57u32)
+    stands_alone || (is_text && (hk.ctrl || hk.alt || hk.shift || hk.meta))
+}
+
+/// A switched off shortcut takes no key, so only one that is on can be refused.
+priv fn usable_or_none(hk: Option<CustomHotkey>) -> Option<CustomHotkey> {
+    if hk is .Some(h) && h.enabled && !h.is_usable() { return .None }
+    hk
 }
 
 @derive(Copy, Eq, Show, std.Json)
@@ -503,13 +512,13 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         hotkey_ocr: s.hotkey_ocr,
         hotkey_copy_redacted: s.hotkey_copy_redacted,
         hotkey_pin: s.hotkey_pin,
-        custom_hotkey_area: s.custom_hotkey_area,
-        custom_hotkey_fullscreen: s.custom_hotkey_fullscreen,
-        custom_hotkey_prev_area: s.custom_hotkey_prev_area,
-        custom_hotkey_scrolling: s.custom_hotkey_scrolling,
-        custom_hotkey_ocr: s.custom_hotkey_ocr,
-        custom_hotkey_copy_redacted: s.custom_hotkey_copy_redacted,
-        custom_hotkey_pin: s.custom_hotkey_pin,
+        custom_hotkey_area: usable_or_none(s.custom_hotkey_area),
+        custom_hotkey_fullscreen: usable_or_none(s.custom_hotkey_fullscreen),
+        custom_hotkey_prev_area: usable_or_none(s.custom_hotkey_prev_area),
+        custom_hotkey_scrolling: usable_or_none(s.custom_hotkey_scrolling),
+        custom_hotkey_ocr: usable_or_none(s.custom_hotkey_ocr),
+        custom_hotkey_copy_redacted: usable_or_none(s.custom_hotkey_copy_redacted),
+        custom_hotkey_pin: usable_or_none(s.custom_hotkey_pin),
         quick_access_enabled: s.quick_access_enabled,
         quick_access_style: s.quick_access_style,
         quick_access_timeout_s: clamp_u32(s.quick_access_timeout_s, 0u32, 60u32),
@@ -527,12 +536,94 @@ pub fn AppSettings.to_json(s: AppSettings) -> str {
 
 pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings { AppSettings.from_json_or(raw, AppSettings.defaults()) }
 
-/// Settings from a file; whatever it does not say, or all of it when it is damaged, comes from `def`.
-pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings {
-    let wire = try { std.json.decode<AppSettingsWire>(raw)? } catch {
-        std.json.Bad { .. } => return def
+/// Settings from a file; whatever it does not say, or says wrongly, comes from `def`.
+pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings { AppSettings.read_json(raw, def).settings }
+
+/// What a settings file gave, and whether anything in it had to be replaced by a default.
+@derive(Copy, Eq, Show)
+pub struct SettingsRead {
+    pub settings: AppSettings
+    pub damaged: bool = false
+}
+
+/// The members of a JSON object that `accept` can decode, as a new object.
+priv struct GoodMembers {
+    json: str
+    dropped: bool
+}
+
+priv fn keep_good_members(raw: str, accept: fn(str) -> Option<str>) -> GoodMembers fails { std.json.Bad, std.Malformed } {
+    let bytes = std.bytes.of_str(raw)
+    let doc = std.json.Cursor.new(bytes.view_of())
+    let out = ""
+    let dropped = false
+    let seen: Vec<str> = []
+    while doc.next_field()? is .Some(m) {
+        let key = std.text.from_utf8_slice(m.key_raw)?
+        let value = std.text.from_utf8_slice(m.value.raw()?)?
+        // The decoder refuses an object that names a member twice; the first one counts.
+        if seen.contains(key) { dropped = true; continue }
+        seen.push(key.clone())
+        if accept("\"${key}\":${value}") is .Some(good) {
+            out = if out.len() == 0u64 { good } else { "${out},${good}" }
+        } else {
+            dropped = true
+        }
     }
-    let f = match wire.filter {
+    if !doc.at_end() { return GoodMembers { json: "{}", dropped: true } }
+    GoodMembers { json: "{${out}}", dropped }
+}
+
+priv fn decode_wire(json: str) -> Option<AppSettingsWire> {
+    try { .Some(std.json.decode<AppSettingsWire>(json)?) } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn accept_setting(member: str) -> Option<str> {
+    if decode_wire("{${member}}") is .Some(_) { .Some(member.clone()) } else { .None }
+}
+
+priv fn accept_filter(member: str) -> Option<str> {
+    try {
+        let _ = std.json.decode<SecretFilterWire>("{${member}}")?
+        .Some(member.clone())
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// The filter is an object of its own: one bad category must not reset the others.
+priv fn good_filter(raw: str) -> GoodMembers {
+    let nothing = GoodMembers { json: "{}", dropped: false }
+    let bad = GoodMembers { json: "{}", dropped: true }
+    try {
+        let bytes = std.bytes.of_str(raw)
+        let doc = std.json.Cursor.new(bytes.view_of())
+        while doc.next_field()? is .Some(m) {
+            if std.text.from_utf8_slice(m.key_raw)? != "filter" { continue }
+            let value = std.text.from_utf8_slice(m.value.raw()?)?
+            if value == "null" { return nothing }
+            return keep_good_members(value, accept_filter)?
+        }
+        nothing
+    } catch {
+        std.json.Bad { .. } => bad
+        std.Malformed { .. } => bad
+    }
+}
+
+/// Reads a settings file member by member, so a bad one costs only itself. Text that is not a JSON object
+/// is damaged as a whole. Missing and unknown members are not damage.
+pub fn AppSettings.read_json(raw: str, def: AppSettings) -> SettingsRead {
+    let nothing = SettingsRead { settings: def, damaged: true }
+    let good = try { keep_good_members(raw, accept_setting)? } catch {
+        std.json.Bad { .. } => return nothing
+        std.Malformed { .. } => return nothing
+    }
+    let .Some(wire) = decode_wire(good.json) else { return nothing }
+    let filter_members = good_filter(raw)
+    let filter_wire: Option<SecretFilterWire> = try {
+        .Some(std.json.decode<SecretFilterWire>(filter_members.json)?)
+    } catch { std.json.Bad { .. } => .None }
+    let dropped = good.dropped || filter_members.dropped || filter_wire is .None
+    let f = match filter_wire {
         .Some(fw) => SecretFilter {
             api_keys: fw.api_keys ?? def.filter.api_keys,
             jwts: fw.jwts ?? def.filter.jwts,
@@ -595,5 +686,13 @@ pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings {
             .None => def.last_capture_rect
         },
     }
-    merged.sanitized()
+    let clean = merged.sanitized()
+    let refused = clean.custom_hotkey_area != merged.custom_hotkey_area
+        || clean.custom_hotkey_fullscreen != merged.custom_hotkey_fullscreen
+        || clean.custom_hotkey_prev_area != merged.custom_hotkey_prev_area
+        || clean.custom_hotkey_scrolling != merged.custom_hotkey_scrolling
+        || clean.custom_hotkey_ocr != merged.custom_hotkey_ocr
+        || clean.custom_hotkey_copy_redacted != merged.custom_hotkey_copy_redacted
+        || clean.custom_hotkey_pin != merged.custom_hotkey_pin
+    SettingsRead { settings: clean, damaged: dropped || refused }
 }

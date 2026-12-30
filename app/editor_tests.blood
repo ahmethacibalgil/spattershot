@@ -368,9 +368,13 @@ test "TimerState, ScrollSession stitch into Document, and PinEntry preserve inde
 test "render_doc_native, sync_from_doc, clean PNG/JPEG export, OCR crop extract, and SessionSnapshot handle F5-F7" {
     let base_px: Vec<u8> = Vec.filled<u8>(320u64 * 200u64 * 4u64, 210u8)
     let doc = spattershot.core.Document.new(image.Image { w: 320u32, h: 200u32, pixels: base_px })
-    doc.ocr_lines = spattershot.core.parse_ocr_lines(
+    let .Some(lines) = spattershot.core.parse_ocr_lines(
         "[{\"text\":\"TopText\",\"x\":0.1,\"y\":0.8,\"w\":0.3,\"h\":0.05,\"tokens\":[]},{\"text\":\"BotText\",\"x\":0.1,\"y\":0.2,\"w\":0.3,\"h\":0.05,\"tokens\":[]}]"
-    )
+    ) else {
+        assert false
+        return
+    }
+    doc.ocr_lines = move lines
     doc.push_annotation(.Spotlight {
         rect: spattershot.core.PxRect.new(60u32, 40u32, 120u32, 90u32),
         dim_opacity: 170u8,
@@ -453,22 +457,24 @@ test "render_doc_native, sync_from_doc, clean PNG/JPEG export, OCR crop extract,
 }
 
 test "needs_texture_refresh and clear_deleted_cache_and_ui guard the editor after a deleted capture" {
+    let doc = spattershot.core.Document.empty()
     let s = UiState.new(spattershot.core.AppSettings.defaults())
     let cache = RenderCache {}
-    assert !needs_texture_refresh(s, cache)
+    assert !needs_texture_refresh(doc, s, cache)
 
     // Quick Access capture while Editor hidden: has_image = true, cache.has_pixels = false -> must refresh before show!
     s.has_image = true
-    assert needs_texture_refresh(s, cache)
+    assert needs_texture_refresh(doc, s, cache)
 
     // Once uploaded, no redundant refresh needed
     cache.has_pixels = true
+    cache.gen = doc.render_gen
     s.tex = ui.ImageId.external(ui.ExternalSlot { raw: 1u32 })
-    assert !needs_texture_refresh(s, cache)
+    assert !needs_texture_refresh(doc, s, cache)
 
     // Deleting the last capture wipes stale pixels and texture handle so reopening Editor never shows deleted screenshot
     clear_deleted_cache_and_ui(mut cache, mut s)
-    assert !s.has_image && !cache.has_pixels && s.tex == ui.ImageId.none() && !needs_texture_refresh(s, cache)
+    assert !s.has_image && !cache.has_pixels && s.tex == ui.ImageId.none() && !needs_texture_refresh(doc, s, cache)
 }
 
 test "cancel_active_timer_and_scroll and compute_auto_scroll_delta handle mid-capture cancel and short regions" {
@@ -1003,4 +1009,59 @@ test "the ring listens at once only when it opened under the pointer" {
     assert ring_is_under(.None, screen)
     assert !ring_is_under(.Some((700.0, 899.0)), screen)
     assert !ring_is_under(.Some((2.0, 2.0)), screen)
+}
+
+/// A capture that waits for its scan, and the action that waits with it.
+fn waiting_capture() -> (spattershot.core.Document, UiState) {
+    let doc = spattershot.core.Document.new(image.Image { w: 100u32, h: 100u32, pixels: Vec<u8>.filled(40000u64, 210u8) })
+    doc.keep = true
+    doc.unscanned = true
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.quick_menu.pending = .Some(.Copy)
+    (doc, s)
+}
+
+test "an unreadable scan result leaves the image unchecked and says so" {
+    let unreadable: [Option<str>; 2] = [.None, .Some("[{\"text\":")]
+    for json in unreadable {
+        let (doc, s) = waiting_capture()
+        // What an earlier scan found stays.
+        doc.ocr_lines = [spattershot.core.OcrLine { text: "me@example.com", x: 0.1, y: 0.5, w: 0.5, h: 0.1, tokens: [] }]
+        doc.set_suggestions([spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(10u32, 40u32, 50u32, 10u32), kind: .Email, preview: "x" }])
+        let gen = doc.render_gen
+        assert !apply_scan_result(json, mut doc, mut s)
+        assert doc.unscanned
+        assert !doc.wants_storing()
+        assert s.status_msg == SCAN_FAILED
+        assert s.toast_msg == SCAN_FAILED
+        assert s.quick_menu.pending is .None
+        assert doc.ocr_lines.len() == 1u64
+        assert doc.auto_redacts.len() == 1u64
+        assert doc.render_gen == gen
+    }
+
+    let (blank, s) = waiting_capture()
+    assert apply_scan_result(.Some("[]"), mut blank, mut s)
+    assert !blank.unscanned
+    assert s.status_msg.contains("no secrets detected")
+
+    let (secret, t) = waiting_capture()
+    let json = "[{\"text\":\"Bearer tok_Live9988776655\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[{\"text\":\"Bearer\",\"x\":0.1,\"y\":0.8,\"w\":0.1,\"h\":0.05},{\"text\":\"tok_Live9988776655\",\"x\":0.25,\"y\":0.8,\"w\":0.3,\"h\":0.05}]}]"
+    assert apply_scan_result(.Some(json), mut secret, mut t)
+    assert !secret.unscanned
+    assert !secret.auto_redacts.is_empty()
+    assert t.status_msg.starts_with("Detected")
+}
+
+test "copying text tells an unreadable scan result from an image without text" {
+    // No platform reads an image that is wider than 16384 pixels.
+    let doc = spattershot.core.Document.new(image.Image { w: 16385u32, h: 1u32, pixels: Vec<u8>.filled(65540u64, 210u8) })
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.has_image = true
+    provide { spattershot.native.Sys } {
+        perform_copy_ocr_text(mut doc, mut s)
+    }
+    assert s.status_msg == "Could not read the text in this image"
+    assert s.toast_msg == "Could not read the text in this image"
+    assert doc.ocr_lines.is_empty()
 }

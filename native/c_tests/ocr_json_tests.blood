@@ -1,0 +1,51 @@
+/// The Linux text recognition result must not depend on the language of the system.
+namespace spattershot.native_c_tests
+
+const DOT: u32 = 46
+const COMMA: u32 = 44
+
+extern service LocaleC {
+    fn json_in_locale(name: std.ffi.CStr, separator: u32, x: f64, mut out: [u8]) -> i64 = "ocr_json_in_locale";
+}
+
+/// The JSON of the fixed line, or the negative or zero code of the C function as text.
+priv fn json(name: std.ffi.CStr, separator: u32, x: f64) -> str needs { LocaleC } {
+    let buf: Vec<u8> = Vec.filled<u8>(1024u64, 0u8)
+    let n = LocaleC.json_in_locale(name, separator, x, mut buf)
+    if n <= 0 { return "code ${n}" }
+    let len = n.to_u64()
+    if len > buf.len() { return "cut" }
+    try { std.text.from_utf8_slice(buf.view_of()[0..len])? } catch { std.Malformed { .. } => "not UTF-8" }
+}
+
+/// What the fixed line must look like when its `x` is written as `x`.
+priv fn expected(x: str) -> str {
+    let first = "{\"text\":\"api\",\"x\":${x},\"y\":0.250000,\"w\":0.200000,\"h\":0.062500}"
+    let second = "{\"text\":\"key\",\"x\":0.400000,\"y\":0.250000,\"w\":0.225000,\"h\":0.062500}"
+    "[{\"text\":\"api key\",\"x\":${x},\"y\":0.250000,\"w\":0.500000,\"h\":0.062500,\"tokens\":[${first},${second}]}]"
+}
+
+@target(os: "macos")
+test "the Linux scan result is the same in a comma locale" {
+    provide { LocaleC } {
+        let english = json(c"en_US.UTF-8", DOT, 0.125)
+        assert english == expected("0.125000")
+        assert json(c"tr_TR.UTF-8", COMMA, 0.125) == english
+        assert json(c"de_DE.UTF-8", COMMA, 0.125) == english
+
+        assert json(c"tr_TR.UTF-8", COMMA, -0.01) == expected("-0.010000")
+        assert json(c"tr_TR.UTF-8", COMMA, -0.0) == expected("0.000000")
+        assert json(c"tr_TR.UTF-8", COMMA, -0.0000001) == expected("0.000000")
+        assert json(c"tr_TR.UTF-8", COMMA, 0.9999996) == expected("1.000000")
+        assert json(c"tr_TR.UTF-8", COMMA, 999999.5) == expected("999999.500000")
+
+        // An unusable coordinate refuses the whole result, so the scan counts as failed.
+        for x in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY, 1000000.0, -1000000.0] {
+            assert json(c"tr_TR.UTF-8", COMMA, x) == "code 0"
+        }
+
+        // A missing locale, or one without the comma, must fail the test instead of passing it.
+        assert json(c"xx_YY.UTF-8", COMMA, 0.125) == "code -1"
+        assert json(c"en_US.UTF-8", COMMA, 0.125) == "code -2"
+    }
+}

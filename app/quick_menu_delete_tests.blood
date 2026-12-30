@@ -1,0 +1,125 @@
+/// Deleting a capture in the quick menu never uncovers something in the capture that opens next.
+namespace spattershot.app
+
+const COVER_COLOR: spattershot.core.RgbaColor = spattershot.core.RgbaColor { r: 1u8, g: 2u8, b: 3u8, a: 255u8 }
+
+fn blank_capture(shade: u8) -> spattershot.core.Document {
+    spattershot.core.Document.new(image.Image { w: 100u32, h: 100u32, pixels: Vec<u8>.filled(40000u64, shade) })
+}
+
+fn note(text: str) -> spattershot.core.Annotation {
+    .TextCallout { x: 10, y: 60, w: 40u32, h: 20u32, text: text.clone(), color: spattershot.core.annotation_color(0u32), font_size: 16u32, with_bg: true }
+}
+
+/// A visible editor with two captures. The first has a hand-drawn redaction, the open one a text; both are item 0.
+fn editor_with_covered_previous() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.ui_state.ocr_scanning = false
+    let covered = blank_capture(210u8)
+    covered.push_annotation(.ManualRedact {
+        rect: spattershot.core.PxRect.new(20u32, 20u32, 30u32, 30u32), style: .Solid, color: COVER_COLOR, blur_radius: 16u32, pixelate_block: 16u32,
+    })
+    let covered = app.history.push_new(false, spattershot.core.Document.empty(), move covered)
+    let fresh = blank_capture(120u8)
+    fresh.push_annotation(note("note"))
+    app.doc = app.history.push_new(true, move covered, move fresh)
+    app.redraw()
+    move app
+}
+
+/// Whether the point under the hand-drawn redaction is covered in the preview and in an exported file.
+fn stays_covered(app: AppState) -> bool needs { spattershot.native.Sys } {
+    let at = (30u64 * 100u64 + 30u64) * 4u64
+    let .Some(png) = export_clean_png_native(app.doc, app.cache, false) else { return false }
+    let .Some(out) = load_image_from_bytes(png.view_of()) else { return false }
+    app.doc.annotations.len() == 1u64 && preview_is_current(app)
+        && app.cache.rendered.pixels[at] == COVER_COLOR.r && out.pixels[at] == COVER_COLOR.r
+}
+
+test "quick menu delete: a text being edited does not uncover the previous capture" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        edit_text_at(0u64, mut app)
+        handle_quick_key(.Delete, mut app)
+        assert app.history.len() == 1u64
+        assert stays_covered(app)
+        assert !app.ui_state.text_ed.open
+    }
+}
+
+test "quick menu delete: an emptied text does not remove the redaction of the previous capture" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        edit_text_at(0u64, mut app)
+        app.ui_state.text_ed.draft = ""
+        handle_quick_key(.Delete, mut app)
+        commit_text(mut app)
+        assert stays_covered(app)
+    }
+}
+
+test "quick menu delete: an unfinished drag or drawing does not reach the previous capture" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        app.ui_state.edit_drag = EditDrag { active: true, moved: true, ..EditDrag {} }
+        app.ui_state.drag = DragPreview { active: true, ..DragPreview {} }
+        app.ui_state.freehand_pts.push(spattershot.core.StrokePt { x: 5, y: 5 })
+        handle_quick_key(.Delete, mut app)
+        assert !app.ui_state.edit_drag.active && !app.ui_state.drag.active && app.ui_state.freehand_pts.is_empty()
+        assert stays_covered(app)
+    }
+}
+
+test "quick menu delete: the last capture takes its open text field with it" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        handle_quick_key(.Delete, mut app)
+        open_text_field(5, 5, mut app)
+        handle_quick_key(.Delete, mut app)
+        assert !app.ui_state.has_image && !app.ui_state.text_ed.open
+    }
+}
+
+test "quick menu delete: a text field that points at a redaction neither hides nor changes it" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let drafts: [str; 2] = ["", "typed"]
+        for i in 0u64..drafts.len() {
+            let app = editor_with_covered_previous()
+            handle_quick_key(.Delete, mut app)
+            app.ui_state.text_ed = TextEditorState { open: true, editing_idx: .Some(0u64), anchor_bx: 5, anchor_by: 70, draft: drafts[i].clone() }
+            app.redraw()
+            assert stays_covered(app)
+            commit_text(mut app)
+            assert app.doc.annotations[0u64] is .ManualRedact { .. }
+            // The typed text is kept as an item of its own.
+            assert app.doc.annotations.len() == 1u64 + i
+            assert preview_is_current(app)
+        }
+    }
+}
+
+test "quick menu delete: leaving a capture that stays keeps the text typed on it" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        edit_text_at(0u64, mut app)
+        app.ui_state.text_ed.draft = "longer note"
+        switch_history_slot(0u64, mut app)
+        app.ui_state.ocr_scanning = false
+        assert stays_covered(app)
+        switch_history_slot(1u64, mut app)
+        assert app.doc.annotations.len() == 1u64
+        assert match app.doc.annotations[0u64] { .TextCallout { text, .. } => text == "longer note", _ => false }
+    }
+}
+
+test "quick menu delete: opening a pin in the editor also ends an unfinished drag" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_with_covered_previous()
+        app.pins.push(PinEntry { doc: clone_doc_for_pin(app.history.docs[0u64]) })
+        app.ui_state.edit_drag = EditDrag { active: true, moved: true, ..EditDrag {} }
+        app.ui_state.drag = DragPreview { active: true, ..DragPreview {} }
+        handle_pin_action(0u64, .Edit, mut app)
+        assert !app.ui_state.edit_drag.active && !app.ui_state.drag.active
+        assert stays_covered(app)
+    }
+}

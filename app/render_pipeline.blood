@@ -271,11 +271,7 @@ pub fn refresh_texture_with_skip(
         }
         cache.rendered = image.Image { w: cache.rendered.w, h: cache.rendered.h, pixels: mut_px }
         cache.ann_count = doc.annotations.len()
-    } else if !cache.has_pixels
-        || cache.skipped_sel != skip_sel
-        || cache.gen != doc.render_gen
-        || cache.ann_count != doc.annotations.len()
-    {
+    } else if cache.is_stale(doc, skip_sel) {
         cache.rendered = render_doc_native(doc, skip_sel)
         cache.has_pixels = true
         cache.gen = doc.render_gen
@@ -449,9 +445,25 @@ pub fn CaptureHistory.discard_current(mut h: CaptureHistory) -> (spattershot.cor
     (move restored, true)
 }
 
-/// Returns `true` when the editor holds an active document whose Metal display texture has not yet been rendered/uploaded.
-pub fn needs_texture_refresh(ui_state: UiState, cache: RenderCache) -> bool {
-    ui_state.has_image && !cache.has_pixels
+/// The item the preview leaves out: a text that is being edited is in the text field, not in the image below it.
+/// Nothing else is ever left out here, because a missing redaction would show what it covers.
+pub fn preview_skip(doc: spattershot.core.Document, ui_state: UiState) -> Option<spattershot.core.Selection> {
+    if ui_state.text_ed.open && ui_state.text_ed.editing_idx is .Some(idx) && is_text_item(doc, idx) { return .Some(.Manual { idx }) }
+    .None
+}
+
+/// Whether the rendered pixels differ from `doc` drawn without `skip_sel`.
+priv fn RenderCache.is_stale(cache: RenderCache, doc: spattershot.core.Document, skip_sel: Option<spattershot.core.Selection>) -> bool {
+    !cache.has_pixels
+        || cache.skipped_sel != skip_sel
+        || cache.gen != doc.render_gen
+        || cache.ann_count != doc.annotations.len()
+}
+
+/// Whether the document must be drawn again before the editor may appear. While the editor is hidden the
+/// document changes without a redraw, for example when a scan ends, and the old preview still shows the secrets.
+pub fn needs_texture_refresh(doc: spattershot.core.Document, ui_state: UiState, cache: RenderCache) -> bool {
+    ui_state.has_image && cache.is_stale(doc, preview_skip(doc, ui_state))
 }
 
 /// Clears stale rendered pixels and UI image references when the final capture is deleted (e.g. `the quick menu's Del`).

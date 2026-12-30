@@ -158,8 +158,10 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     } catch {
         spattershot.native.BridgeError { .. } => ""
     }
-    let ocr_lines = spattershot.core.parse_ocr_lines(ocr_json)
-    let ocr_text = spattershot.core.extract_ocr_plain_text(ocr_lines.view_of(), .None, ocr_img_w, ocr_img_h)
+    let ocr_text: Option<str> = match spattershot.core.parse_ocr_lines(ocr_json) {
+        .Some(lines) => .Some(spattershot.core.extract_ocr_plain_text(lines.view_of(), .None, ocr_img_w, ocr_img_h))
+        .None => .None
+    }
     let t_ocr1 = std.perf.now_ns()
 
     write_line("BENCH v1.0+ 2880x1800 Retina:")
@@ -169,7 +171,10 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     write_line("  spotlight_freehand_render (2880x1800): ${(t_sf1 - t_sf0) / 1_000_000u64} ms")
     write_line("  beautify_16x9_custom_bg (${b_out.w}x${b_out.h}): ${(t_b161 - t_b160) / 1_000_000u64} ms")
     write_line("  scroll_stitch_5_frames (${stitched_img.w}x${stitched_img.h}): ${(t_st1 - t_st0) / 1_000_000u64} ms")
-    write_line("  vision_ocr_extract_text (${ocr_text.len()} bytes): ${(t_ocr1 - t_ocr0) / 1_000_000u64} ms")
+    match ocr_text {
+        .Some(text) => write_line("  vision_ocr_extract_text (${text.len()} bytes): ${(t_ocr1 - t_ocr0) / 1_000_000u64} ms")
+        .None => write_line("  vision_ocr_extract_text: failed")
+    }
 
     let sh = ui.Window.open(1040.0, 720.0, "SpatterShot v1.0 Verify", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless)
     if !sh.is_open() { return 1u8 }

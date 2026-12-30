@@ -39,6 +39,7 @@ pub const SCAN_FAILED: str = "Could not look for secrets - check the image befor
 /// Makes `img` the open document, with the quick menu or in the editor. `scan` looks for secrets.
 pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     commit_text(mut app)
+    drop_unfinished_edits(mut app.ui_state)
     cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
     let w = img.w
     let h = img.h
@@ -58,14 +59,10 @@ pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app:
     app.ui_state.selected = .None
     app.ui_state.sel_overlay = SelectedOverlay {}
     app.ui_state.sel_label = ""
-    app.ui_state.edit_drag = EditDrag {}
-    app.ui_state.drag = DragPreview {}
-    app.ui_state.freehand_pts = []
     app.ui_state.sel_freehand_pts = []
     app.ui_state.capture_menu_open = false
     app.ui_state.recent.open = false
     app.ui_state.frame_menu_open = false
-    app.ui_state.text_ed = TextEditorState { font_size: app.ui_state.text_ed.font_size, with_bg: app.ui_state.text_ed.with_bg }
     app.ui_state.hover = HoverState {}
     app.ui_state.inspect = Inspect {}
     app.ui_state.hover_label = ""
@@ -104,8 +101,7 @@ pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app:
             app.ui_state.ocr_scanning = false
             app.ui_state.status_msg = "Loaded ${w}x${h}"
         }
-        app.sh.set_visible(true)
-        app.ui_state.window_visible = true
+        show_editor_window(mut app)
     }
 }
 
@@ -120,14 +116,12 @@ pub fn open_document_from_path(path: str, mut app: AppState) needs { ui.WindowHo
                 open_document_from_image(move img, mut app)
             } else {
                 app.ui_state.status_msg = "Could not decode image: ${path}"
-                app.sh.set_visible(true)
-                app.ui_state.window_visible = true
+                show_editor_window(mut app)
             }
         }
         .Err(_) => {
             app.ui_state.status_msg = "Could not read file: ${path}"
-            app.sh.set_visible(true)
-            app.ui_state.window_visible = true
+            show_editor_window(mut app)
         }
     }
 }
@@ -341,32 +335,47 @@ pub fn mutate_selected_text_style(
     }
 }
 
+/// Before another document becomes the open one: a text field, a drag and a drawing name items and places of
+/// the old document. Text that must not be lost is placed with `commit_text` first.
+pub fn drop_unfinished_edits(mut ui_state: UiState) {
+    ui_state.edit_drag = EditDrag {}
+    ui_state.drag = DragPreview {}
+    ui_state.freehand_pts = []
+    ui_state.text_ed = TextEditorState { font_size: ui_state.text_ed.font_size, with_bg: ui_state.text_ed.with_bg }
+}
+
 pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     if target_idx >= app.history.len() || target_idx == app.history.active_idx { return }
     commit_text(mut app)
+    drop_unfinished_edits(mut app.ui_state)
     let prev = std.mem.replace(mut app.doc, spattershot.core.Document.empty())
     app.doc = app.history.switch_to(move prev, target_idx)
     app.cache.has_pixels = false
     app.ui_state.history_idx = app.history.active_idx
     app.ui_state.history_count = app.history.len()
     app.ui_state.selected = .None
-    app.ui_state.edit_drag = EditDrag {}
-    app.ui_state.drag = DragPreview {}
-    app.ui_state.text_ed = TextEditorState { font_size: app.ui_state.text_ed.font_size, with_bg: app.ui_state.text_ed.with_bg }
     app.ui_state.reset_zoom()
     app.redraw()
     follow_scan(mut app)
     app.ui_state.show_toast("Capture ${target_idx + 1u64}/${app.history.len()}", std.perf.now_ns())
 }
 
+/// The only way to show the editor: an old preview is drawn again first.
 pub fn show_editor_window(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
-    if needs_texture_refresh(app.ui_state, app.cache) {
+    if needs_texture_refresh(app.doc, app.ui_state, app.cache) {
         app.redraw()
     } else if !app.ui_state.has_image {
         app.ui_state.tex = ui.ImageId.none()
     }
     app.sh.set_visible(true)
     app.ui_state.window_visible = true
+}
+
+/// Drops a move or resize that was not finished. The preview leaves the dragged item out, and no mouse
+/// release will draw it again, so it is put back here: it may be the redaction that covers a secret.
+pub fn cancel_edit_drag(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    app.ui_state.edit_drag = EditDrag {}
+    if app.cache.has_pixels && app.cache.skipped_sel != preview_skip(app.doc, app.ui_state) { app.redraw() }
 }
 
 pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
@@ -387,7 +396,7 @@ pub fn prepare_for_capture(mut app: AppState) needs { ui.WindowHost, spattershot
     app.ui_state.frame_menu_open = false
     app.ui_state.recent.open = false
     app.ui_state.drag = DragPreview {}
-    app.ui_state.edit_drag = EditDrag {}
+    cancel_edit_drag(mut app)
     app.ui_state.freehand_pts = []
     app.ui_state.sel_freehand_pts = []
     app.ui_state.quick_menu.close()

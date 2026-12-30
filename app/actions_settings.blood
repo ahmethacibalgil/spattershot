@@ -34,11 +34,11 @@ pub fn on_toggle_privacy_shield(mut app: AppState) needs { ui.WindowHost, ui.Way
     app.ui_state.show_toast(m, std.perf.now_ns())
 }
 
-pub fn on_toggle_settings(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
+pub fn on_toggle_settings(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
     let was_open = app.ui_state.settings_open
     close_all_popovers(mut app.ui_state)
     app.ui_state.drag = DragPreview {}
-    app.ui_state.edit_drag = EditDrag {}
+    cancel_edit_drag(mut app)
     app.ui_state.pan_drag = PanDrag {}
     app.ui_state.settings_open = !was_open
     spattershot.native.set_cursor_hidden(false)

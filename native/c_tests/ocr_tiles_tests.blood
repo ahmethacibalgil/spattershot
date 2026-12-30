@@ -1,0 +1,102 @@
+/// How a large image is divided for text recognition, and how the readings become one list.
+/// The checks are in ocr_tiles_check.c. A result other than 0 is the line there that failed.
+namespace spattershot.native_c_tests
+
+extern service TilesC {
+    fn cover() -> i32 = "ocr_tiles_cover";
+    fn halve() -> i32 = "ocr_tiles_halve";
+    fn two_readings() -> i32 = "ocr_tiles_two_readings";
+    fn whole_line() -> i32 = "ocr_tiles_whole_line";
+    fn neither() -> i32 = "ocr_tiles_neither";
+    fn same_text() -> i32 = "ocr_tiles_same_text";
+    fn order() -> i32 = "ocr_tiles_order";
+    fn loser() -> i32 = "ocr_tiles_loser";
+    fn not_finite() -> i32 = "ocr_tiles_not_finite";
+    fn slanted() -> i32 = "ocr_tiles_slanted";
+    fn indirect() -> i32 = "ocr_tiles_indirect";
+    fn seam_areas() -> i32 = "ocr_tiles_seam_areas";
+    fn seam_whole_keys() -> i32 = "ocr_tiles_seam_whole_keys";
+    fn seam_pieces() -> i32 = "ocr_tiles_seam_pieces";
+    fn seam_last_letter() -> i32 = "ocr_tiles_seam_last_letter";
+    fn seam_other_texts() -> i32 = "ocr_tiles_seam_other_texts";
+}
+
+@target(os: "macos")
+test "ocr tiles cover the whole image and overlap" {
+    provide { TilesC } { assert TilesC.cover() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles halve an empty part down to 300 px" {
+    provide { TilesC } { assert TilesC.halve() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep one of two readings of a line" {
+    provide { TilesC } { assert TilesC.two_readings() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep the whole line instead of a piece" {
+    provide { TilesC } { assert TilesC.whole_line() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep both lines when neither contains the other" {
+    provide { TilesC } { assert TilesC.neither() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep two lines with the same text" {
+    provide { TilesC } { assert TilesC.same_text() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep the reading order" {
+    provide { TilesC } { assert TilesC.order() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles do not lose a line when a new reading loses" {
+    provide { TilesC } { assert TilesC.loser() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles refuse a box that is not finite" {
+    provide { TilesC } { assert TilesC.not_finite() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep the lines under a slanted text" {
+    provide { TilesC } { assert TilesC.slanted() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles do not lose a line through another reading" {
+    provide { TilesC } { assert TilesC.indirect() == 0 }
+}
+
+@target(os: "macos")
+test "tile seam areas follow the size of the image" {
+    provide { TilesC } { assert TilesC.seam_areas() == 0 }
+}
+
+@target(os: "macos")
+test "tile seam areas show every key whole" {
+    provide { TilesC } { assert TilesC.seam_whole_keys() == 0 }
+}
+
+@target(os: "macos")
+test "tile seam keeps the whole key and drops its pieces" {
+    provide { TilesC } { assert TilesC.seam_pieces() == 0 }
+}
+
+@target(os: "macos")
+test "tile seam does not prefer a reading that lost its last letter" {
+    provide { TilesC } { assert TilesC.seam_last_letter() == 0 }
+}
+
+@target(os: "macos")
+test "tile seam keeps two readings that differ" {
+    provide { TilesC } { assert TilesC.seam_other_texts() == 0 }
+}

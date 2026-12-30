@@ -107,6 +107,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
         }
         .Edit => {
             commit_text(mut app)
+            drop_unfinished_edits(mut app.ui_state)
             app.pins[idx].close_panel()
             if remove_pin_by_idx(mut app.pins, idx) is .Some(entry) {
                 app.ui_state.quick_menu.close()
@@ -121,8 +122,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
                 app.ui_state.selected = .None
                 app.ui_state.sel_freehand_pts = []
                 app.redraw()
-                app.sh.set_visible(true)
-                app.ui_state.window_visible = true
+                show_editor_window(mut app)
                 app.ui_state.status_msg = "Editing pinned screenshot"
             }
         }
@@ -140,16 +140,14 @@ pub fn perform_copy_ocr_text(
         ui_state.show_toast(msg, std.perf.now_ns())
         return
     }
+    let unreadable = false
     if doc.ocr_lines.is_empty() {
-        let json = try {
-            spattershot.native.ocr_rgba_json(doc.base.pixels.view_of(), doc.base.w.to_u64(), doc.base.h.to_u64())?
+        let read = try {
+            spattershot.core.parse_ocr_lines(spattershot.native.ocr_rgba_json(doc.base.pixels.view_of(), doc.base.w.to_u64(), doc.base.h.to_u64())?)
         } catch {
-            spattershot.native.BridgeError { .. } => ""
+            spattershot.native.BridgeError { .. } => .None
         }
-        if !json.is_empty() {
-            let lines = spattershot.core.parse_ocr_lines(json)
-            doc.ocr_lines = move lines
-        }
+        if move read is .Some(lines) { doc.ocr_lines = move lines } else { unreadable = true }
     }
     // Codes come from the finished image without its frame: a hidden or cropped code stays unread.
     let frame = doc.beautify
@@ -202,6 +200,12 @@ pub fn perform_copy_ocr_text(
         hidden_n += n
         all = if all.is_empty() { code } else { "${all}\n${code}" }
     }
+    if all.is_empty() && unreadable {
+        let msg = "Could not read the text in this image"
+        ui_state.status_msg = msg.clone()
+        ui_state.show_toast(msg, std.perf.now_ns())
+        return
+    }
     if all.is_empty() {
         ui_state.status_msg = "No text or QR code found in the image"
         ui_state.show_toast("No text or QR code found", std.perf.now_ns())
@@ -218,6 +222,7 @@ pub fn perform_copy_ocr_text(
         } else {
             "Copied OCR text (${text.len()} bytes)"
         }
+        if unreadable { m = "${m} - the text could not be read" }
         ui_state.status_msg = m.clone()
         ui_state.show_toast(m, std.perf.now_ns())
     } else {
@@ -297,6 +302,8 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
         .Delete => {
             cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
             app.ui_state.quick_menu.close()
+            // Typed text goes with the capture it belongs to.
+            drop_unfinished_edits(mut app.ui_state)
             forget_stored(app.doc.stored_as)
             let (restored, has_prev) = app.history.discard_current()
             app.doc = move restored

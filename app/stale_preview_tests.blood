@@ -1,0 +1,151 @@
+/// The editor never appears with a preview that is older than its document.
+namespace spattershot.app
+
+const BEARER_JSON: str = "[{\"text\":\"Bearer tok_Live9988776655\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[{\"text\":\"Bearer\",\"x\":0.1,\"y\":0.8,\"w\":0.1,\"h\":0.05},{\"text\":\"tok_Live9988776655\",\"x\":0.25,\"y\":0.8,\"w\":0.3,\"h\":0.05}]}]"
+
+/// An open editor on a blank image that waits for its scan, in a window that is never on screen.
+fn editor_waiting_for_scan() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let doc = spattershot.core.Document.new(image.Image { w: 100u32, h: 100u32, pixels: Vec<u8>.filled(40000u64, 210u8) })
+    doc.unscanned = true
+    let ui_state = UiState.new(spattershot.core.AppSettings.defaults())
+    ui_state.has_image = true
+    ui_state.window_visible = true
+    ui_state.ocr_scanning = true
+    let app = AppState {
+        doc: move doc, history: CaptureHistory.new(), cache: RenderCache {}, ui_state: move ui_state,
+        sh: ui.Window.headless(.Dark), slot: ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }, running: true, active_ocr_job: 0u64,
+        timer: TimerState {}, scroll: ScrollSession.inactive(), pins: [],
+        archive_seen: 0u64, archive_since_ns: 0u64,
+    }
+    app.redraw()
+    move app
+}
+
+/// Whether the preview shows exactly what an export of the document would contain.
+fn preview_is_current(app: AppState) -> bool needs { spattershot.native.Sys } {
+    let fresh = render_doc_native(app.doc, .None)
+    app.cache.has_pixels && app.cache.tex_gen == app.doc.render_gen && app.cache.rendered.pixels == fresh.pixels
+}
+
+test "stale preview: a scan that ends while the editor is hidden is drawn before the editor is shown" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_waiting_for_scan()
+        assert preview_is_current(app)
+
+        app.ui_state.window_visible = false
+        assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+        assert !app.doc.auto_redacts.is_empty()
+        // The old pixels are still there, without the redaction.
+        assert app.cache.has_pixels && app.cache.gen != app.doc.render_gen
+        assert !preview_is_current(app)
+
+        show_editor_window(mut app)
+        assert app.ui_state.window_visible
+        assert app.cache.gen == app.doc.render_gen
+        assert preview_is_current(app)
+    }
+}
+
+test "stale preview: a redaction hidden for an interrupted drag is back when the editor is shown" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_waiting_for_scan()
+        assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+        // A drag leaves the dragged item out of the preview. A capture shortcut then drops the drag and hides the editor.
+        refresh_texture_with_skip(app.doc, .Some(.Auto { idx: 0u64 }), mut app.cache, mut app.ui_state, mut app.sh, app.slot)
+        app.ui_state.window_visible = false
+        assert app.cache.gen == app.doc.render_gen
+        assert !preview_is_current(app)
+
+        show_editor_window(mut app)
+        assert preview_is_current(app)
+    }
+}
+
+test "stale preview: an unchanged document is not drawn again when the editor is shown" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_waiting_for_scan()
+        app.ui_state.window_visible = false
+        // A mark that a new rendering would wipe out.
+        app.cache.rendered.pixels[0u64] = 7u8
+        show_editor_window(mut app)
+        assert app.ui_state.window_visible
+        assert app.cache.rendered.pixels[0u64] == 7u8
+    }
+}
+
+/// A visible editor in which the redaction of a found secret is being dragged, so the preview leaves it out.
+fn editor_dragging_redaction() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+    app.ui_state.selected = .Some(.Auto { idx: 0u64 })
+    app.ui_state.edit_drag = EditDrag { active: true, moved: true, ..EditDrag {} }
+    refresh_texture_with_skip(app.doc, .Some(.Auto { idx: 0u64 }), mut app.cache, mut app.ui_state, mut app.sh, app.slot)
+    assert !preview_is_current(app)
+    move app
+}
+
+test "stale preview: a capture that stops before hiding the editor puts the dragged redaction back" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_dragging_redaction()
+        // Without the Screen Recording permission the capture ends after this call, with the editor still visible.
+        prepare_for_capture(mut app)
+        assert app.ui_state.window_visible && !app.ui_state.edit_drag.active
+        assert preview_is_current(app)
+    }
+}
+
+test "stale preview: a tool shortcut during a drag puts the dragged redaction back" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let tools: [Tool; 3] = [.AutoToggle, .Crop, .Freehand]
+        for t in tools {
+            let app = editor_dragging_redaction()
+            on_select_tool(t, mut app)
+            assert !app.ui_state.edit_drag.active
+            assert preview_is_current(app)
+        }
+    }
+}
+
+test "stale preview: opening the settings during a drag puts the dragged redaction back" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_dragging_redaction()
+        on_toggle_settings(mut app)
+        assert app.ui_state.settings_open && !app.ui_state.edit_drag.active
+        assert preview_is_current(app)
+    }
+}
+
+test "stale preview: a text that is being edited stays out of the preview when the editor is shown" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = editor_waiting_for_scan()
+        app.doc.push_annotation(.TextCallout {
+            x: 10, y: 10, w: 40u32, h: 20u32, text: "note", color: spattershot.core.annotation_color(0u32), font_size: 16u32, with_bg: true,
+        })
+        edit_text_at(0u64, mut app)
+        app.ui_state.window_visible = false
+        assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+        show_editor_window(mut app)
+        assert app.cache.gen == app.doc.render_gen
+        assert app.cache.skipped_sel == .Some(.Manual { idx: 0u64 })
+    }
+}
+
+test "stale preview: every menu that opens during a drag puts the dragged redaction back" {
+    // An empty environment and a file system in memory: the captures of the user are never read.
+    provide { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process.Test, std.sys.MemFs, std.sys.Env.Empty } {
+        let openers: [Msg; 6] = [.OpenRecent, .ToggleCaptureMenu, .ToggleFrameMenu, .ToggleColorPalette, .ToggleSettings, .QuitApp]
+        let left_out = ""
+        for i in 0u64..openers.len() {
+            let app = editor_dragging_redaction()
+            app.ui_state.screen_perm_ok = true
+            // Unsaved work, so that quitting asks first.
+            app.doc.push_annotation(.RectOutline { rect: spattershot.core.PxRect.new(5u32, 5u32, 20u32, 20u32), color: spattershot.core.annotation_color(0u32), thickness: 2u32 })
+            refresh_texture_with_skip(app.doc, .Some(.Auto { idx: 0u64 }), mut app.cache, mut app.ui_state, mut app.sh, app.slot)
+            handle_editor_action(openers[i].clone(), mut app)
+            // The open menu takes the mouse release, so nothing else ends the drag.
+            assert app.ui_state.menu_open()
+            if app.ui_state.edit_drag.active || !preview_is_current(app) { left_out = "${left_out}${i} " }
+        }
+        assert left_out == ""
+    }
+}

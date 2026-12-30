@@ -1,0 +1,183 @@
+/// Tests for tokens that text recognition cut in two or read with a wrong character. Every key is made up.
+/// A `~` is left out before the check: it keeps secret scanners from reporting this file.
+namespace spattershot.core
+
+priv const MISREAD_W: u32 = 2000u32
+priv const MISREAD_H: u32 = 400u32
+
+/// The words of `text` that no redaction covers when `text` is one line of an image.
+priv fn seen_on_image(text: str) -> str {
+    let hits = detect_redactions_from_lines([text_line(text, 0u64)], MISREAD_W, MISREAD_H)
+    let line = text_line(text, 0u64)
+    let seen = ""
+    for i in 0..line.tokens.len() {
+        let t = line.tokens[i]
+        let r = vision_norm_to_px(t.x, t.y, t.w, t.h, MISREAD_W, MISREAD_H, 0u32)
+        let hidden = false
+        for h in 0..hits.len() {
+            let c = hits[h].rect
+            if c.x <= r.x && c.y <= r.y && c.x + c.w >= r.x + r.w && c.y + c.h >= r.y + r.h { hidden = true }
+        }
+        if !hidden { seen = if seen.is_empty() { t.text.clone() } else { "${seen} ${t.text}" } }
+    }
+    seen
+}
+
+/// Row `row` of an image, with letters 10 pixels wide and 20 high.
+priv fn text_line(text: str, row: u64) -> OcrLine {
+    let (w, h) = (MISREAD_W.to_f64(), MISREAD_H.to_f64())
+    let y = 1.0 - (row * 28u64 + 60u64).to_f64() / h
+    let toks: Vec<OcrToken> = []
+    let at: u64 = 0u64
+    while at < text.len() {
+        if text.byte(at) == 32u8 { at += 1u64; continue }
+        let end = at
+        while end < text.len() && text.byte(end) != 32u8 { end += 1u64 }
+        toks.push(OcrToken { text: text[at..end].clone(), x: (100u64 + at * 10u64).to_f64() / w, y, w: ((end - at) * 10u64).to_f64() / w, h: 20.0 / h })
+        at = end
+    }
+    OcrLine { text: text.clone(), x: 100.0 / w, y, w: (text.len() * 10u64).to_f64() / w, h: 20.0 / h, tokens: move toks }
+}
+
+/// What stays readable of a secret that stands between `use` and `now`, on an image and in plain text.
+priv fn left_open(shown: str) -> str {
+    let out = ""
+    let seen = seen_on_image("use ${shown} now")
+    if seen != "use now" { out = "image: ${seen}\n" }
+    let (masked, count) = mask_sensitive_ocr_text("use ${shown} now", SecretFilter {})
+    if count != 1u32 || !masked.starts_with("use [REDACTED:") || !masked.ends_with("] now") { out = "${out}text: ${masked}\n" }
+    out
+}
+
+test "misread token: both parts of a token with a space in it are covered" {
+    let missed = ""
+    for raw in [
+        "gs~k_Zq4LmT8vRx1NbWc6KyHd 3PsJg9FaUe2XoVi5BtQn7", "gs~k_Zq4LmT8v Rx1NbWc6KyHd3PsJg9FaUe2XoVi5BtQn7", "gs~k_ Zq4LmT8vRx1NbWc6KyHd3PsJg9FaUe2XoVi5BtQn7",
+        "gh~p_ehGAkWvj7FAc9QeWJKY4 0uvSwMFLZDe1f8rE", "gh~p_ehGAkW vj7FAc9QeWJKY40uvSwMFLZDe1f8rE", "KEY=gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMF LZDe1f8rE",
+        "sh~pat_9c1e4a7f2b8d6035 e1f7a9c3b5d20846", "do~p_v1_3f9a1c7e5b2d8046f1e3a5c7092b4d6e8f0a 1c3e5b7d9f2a4c6e8b0d1f3a5c7e",
+        "sk-~proj-u8jzPde0Igx Ld6GncfBAepfJBd0Kh8oO", "ey~JV7iB3m03nbqnsGpWL.ey~JuqIA1id6V w5DQL05HA064GiI.dpmrcXgGCJbW56eCuNGMGmSrCGIZEG8p",
+        "AK~IAZX12CVQW BNRTQWPL", "AK~IAZXCV KTQWBNRT5LMP", "AS~IAKDMWPQRT XHZLBVNC", "KEY=AK~IAZX12CV34BNRT QWPL", "AI~zaSyRk QmTzLwVbNxHdGcJpKfWsYrTqMnBvZl",
+        // The end alone is too short to look random, but it gives the token its fixed length.
+        "gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f 8rE", "gh~o_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1 xkqm", "sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5 d20846",
+        "do~p_v1_3f9a1c7e5b2d8046f1e3a5c7092b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a 5c7e",
+    ] {
+        missed = "${missed}${left_open(raw.replace("~", ""))}"
+    }
+    assert missed == ""
+}
+
+test "misread token: one wrong character does not hide a token" {
+    let missed = ""
+    for raw in [
+        "sh~pat_9c1e4a7f#b8d6035e1f7a9c3b5d20846", "gs~k_Zq4LmT8v#x1NbWc6KyHd3PsJg9FaUe2XoVi5BtQn7", "do~p_v1_3f9a1c7e5b2d#046f1e3a5c7092b4d6e8f0a1c3e5b7d9f2a4c6e8b0d1f3a5c7e",
+        "xa~i-Hn5RwQz2#kVb8MxLc1YpJd6FsGa9KeUo3WiNt7BrPm4", "nt~n_48203917564#kLm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki3Ab", "li~n_api_Qk7Lm2XvR#9WzNb4HsPd6GcYj1TuEo8Ki3AbCdEf",
+        "GOC~SPX-Lk4_TzQ9v#b2NxWm7HcYd1PsJf5G", "dc~kr_pat_Tq7-LzXv3#bNm9WkHc1Ys_JdPf4", "hv~s.CAESfakeQk7#m2XvRt9WzNb4HsPd6-GcYj1_Tu",
+        "sb~_secret_Qk7Lm2Xv#t9WzNb4HsPd6G_cYj1TuEo", "gl~rt-Qk7Lm2X#Rt9_WzNb4HsP", "py~pi-AgEIfake7#kLm2XvRt9WzNb4HsPd6GcYj1TuEo8Ki3AbCd",
+        "xa~pp-1-A07FAKE0Q#X-7201945518326-4be1c07d92fa3856e0b7d1c94f2a6835e7d0", "AK~IAZX12CV#4BN56QW78",
+    ] {
+        for wrong in ["*", "|", ".", "€"] {
+            let s = raw.replace("~", "").replace("#", wrong)
+            for shown in [s.clone(), "KEY=${s}", "\"${s}\""] { missed = "${missed}${left_open(shown)}" }
+        }
+    }
+    assert missed == ""
+}
+
+test "misread token: the word after a token stays visible" {
+    let hidden = ""
+    for raw in [
+        "gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f8rE", "gs~k_Zq4LmT8vRx1NbWc6KyHd3PsJg9FaUe2XoVi5BtQn7MrLk0Cz", "sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5d20846",
+        // Shorter than the fixed length, as in a cropped image
+        "gh~p_ehGAkWvj7FAc9QeWJKY40uv",
+    ] {
+        let s = raw.replace("~", "")
+        for after in [
+            "now", "Done", "expired", "--force", "--dry-run2", "-X", "report-2026.pdf", "README.md", "MyDocument2.pdf", "src/main2.rs", "2026-12-30", "16:42:01",
+            "v1.24.3", "x86_64", "GitHub", "python3", "10px", "4096", "getUserById", "--outputDirectory", "AccountSettings.tsx",
+        ] {
+            let seen = seen_on_image("${s} ${after}")
+            let (masked, count) = mask_sensitive_ocr_text("${s} ${after}", SecretFilter {})
+            if seen != after || count != 1u32 || !masked.ends_with(" ${after}") { hidden = "${hidden}${s[0u64..8u64]} ${after}: ${seen} / ${masked}\n" }
+        }
+    }
+    assert hidden == ""
+}
+
+test "misread token: names in code are not tokens with a wrong character" {
+    let hidden = ""
+    for s in [
+        "gsk_render.node_get_node_type2", "gsk_gl.shader2.node_new_from_bytes", "xai-org/grok-1.5-vision-preview", "xai.grok-2.latest-preview-2026",
+        "lin_api_client_request_builder_v2", "lin_api_clientconfiguration.requestbuilder2", "glrt-detector-2.0-implementation-notes", "shpat_configurationstore.initialize_v2",
+        "sb_secret_key_for_production.use2", "hvs.renew_self_token.with_lease2", "pypi-attestation-models-0.0.22.tar.gz", "pypi-Simple-index-mirror.2026-12-30-py313",
+        "xapp-settings-container.wrapper-2-v3", "dckr_pat_rotation_policy.example2.yaml", "GOCSPX-client-secret.example.com", "AKIA_ACCESS_KEY_ID_2", "ntn_database_page.property_type2",
+        "dop_v1_token_rotation_helper.py",
+    ] {
+        if classify_token(s) is .Some(_) { hidden = "${hidden}${s}\n" }
+    }
+    // A key cut off at the edge of the image, then a word of another length or with small letters
+    for (raw, after) in [("AK~IAZX12CV34BNRT", "now"), ("AK~IAZX12CV34BNRT", "done"), ("AS~IAZX12CV34BNRT", "REGION"), ("AK~IAZX12CV34BNRTQWPL", "NOW"), ("ASIA", "PACIFIC"), ("ASIA", "ABCDEFGHIJKLMNOP")] {
+        let s = "${raw.replace("~", "")} ${after}"
+        if !seen_on_image(s).ends_with(after) { hidden = "${hidden}${s}\n" }
+        let (masked, _) = mask_sensitive_ocr_text(s, SecretFilter {})
+        if !masked.ends_with(" ${after}") { hidden = "${hidden}${masked}\n" }
+    }
+    // Two names next to each other
+    for s in ["gsk_render node_get_node_type2", "lin_api_client request_builder_v2", "gsk_ prefix2 of Groq", "re_export Module2 types", "hf_ model 2026-12-30"] {
+        if seen_on_image(s) != s { hidden = "${hidden}${s}\n" }
+        let (masked, count) = mask_sensitive_ocr_text(s, SecretFilter {})
+        if count != 0u32 || masked != s { hidden = "${hidden}${masked}\n" }
+    }
+    assert hidden == ""
+}
+
+test "misread token: a short end on the next line completes a token of fixed length" {
+    let wrong = ""
+    for (raw, tail) in [("gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1", "sfbk"), ("gh~s_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f", "Rfu"), ("sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5d2", "8264"), ("sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5", "beefed")] {
+        let first = raw.replace("~", "")
+        // Of the right length, then one letter too long
+        for (end, hits) in [(tail.clone(), 2u64), ("${tail}a", 1u64)] {
+            if detect_redactions_from_lines([text_line(first, 0u64), text_line(end, 1u64)], MISREAD_W, MISREAD_H).len() != hits { wrong = "${wrong}${first} / ${end}\n" }
+        }
+        // A whole token has no rest
+        if detect_redactions_from_lines([text_line("${first}${tail}", 0u64), text_line(tail, 1u64)], MISREAD_W, MISREAD_H).len() != 1u64 { wrong = "${wrong}whole ${first}${tail}\n" }
+    }
+    assert wrong == ""
+}
+
+test "misread token: masking keeps the spaces and lines around it" {
+    let key = "gh~p_ehGAkWvj7FAc9QeWJKY4 0uvSwMFLZDe1f8rE".replace("~", "")
+    let (masked, count) = mask_sensitive_ocr_text("  a\tb \r\n x ${key}  c\n\nBearer wXoIIXGvOoNZYW2mZp0zVZom HFwUbbYrEqmSM9wC\n", SecretFilter {})
+    assert masked == "  a\tb \r\n x [REDACTED:API Key]  c\n\nBearer [REDACTED:Token]\n"
+    assert count == 2u32
+    let (open, none) = mask_sensitive_ocr_text("x ${key}", SecretFilter { api_keys: false, ..SecretFilter {} })
+    assert open == "x ${key}" && none == 0u32
+}
+
+test "misread token: every end that is long enough stays covered, as before" {
+    let abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let seed: u64 = 81u64
+    let open = ""
+    for (raw, body) in [
+        ("gs~k_", 40u64), ("sk-~proj-", 40u64), ("xa~i-", 40u64), ("ya~29.a0", 40u64), ("ey~JV7iB3m03nbqnsGpWL.ey~JuqIA1id6Vw5DQL05HA064GiI.", 43u64), ("token: ", 40u64), ("Bearer ", 40u64),
+    ] {
+        for end in [12u64, 16u64, 20u64] {
+            for _ in 0u64..100u64 {
+                let secret = raw.replace("~", "")
+                let whole = secret.len() + body
+                while secret.len() < whole {
+                    seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+                    let k = seed / 65536u64 % 62u64
+                    secret = "${secret}${abc[k..(k + 1u64)]}"
+                }
+                let rest = secret[(whole - end)..whole].clone()
+                // Text without a digit or a second case was open before too
+                if !looks_like_opaque_token(rest) { continue }
+                let first = secret[0u64..(whole - end)].clone()
+                if seen_on_image("${first} ${rest}").contains(rest) { open = "${open}image: ${first} ${rest}\n" }
+                let (masked, _) = mask_sensitive_ocr_text("${first} ${rest}", SecretFilter {})
+                if raw != "token: " && masked.contains(rest) { open = "${open}text: ${first} ${rest}\n" }
+            }
+        }
+    }
+    assert open == ""
+}
