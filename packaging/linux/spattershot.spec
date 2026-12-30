@@ -1,5 +1,5 @@
 Name:           spattershot
-Version:        %{?_spatter_version}%{!?_spatter_version:1.1.3}
+Version:        %{?_spatter_version}%{!?_spatter_version:1.1.4}
 Release:        1%{?dist}
 Summary:        0-Network GPU auto-redact screenshot studio
 License:        MIT
@@ -51,6 +51,9 @@ install -m 0644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/%{name}/LI
 /usr/share/icons/hicolor/512x512/apps/spattershot.png
 
 %changelog
+* Wed Dec 30 2026 Ahmet Faruk Hacibalgil - 1.1.4-1
+- Finds secrets in long and very large images; calls an image clean only after a finished scan
+
 * Tue Dec 29 2026 Ahmet Faruk Hacibalgil - 1.1.3-1
 - Open images from Finder while the app is running; open folders without a shell on Linux
 

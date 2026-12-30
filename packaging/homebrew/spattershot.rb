@@ -1,6 +1,6 @@
 cask "spattershot" do
-  version "1.1.3"
-  sha256 "a4532434e99bd4ed5e71168de46f4254fb70d9e3f1634ed3e0ca79e256bb9888"
+  version "1.1.4"
+  sha256 "efdd6d67cd2b2c85cdfb6b31ecc390531cdcc5d5af85c43c4f12cfdbc76d8bdc"
 
   url "https://github.com/ahmethacibalgil/spattershot/releases/download/v#{version}/SpatterShot-#{version}-arm64.dmg"
   name "SpatterShot"

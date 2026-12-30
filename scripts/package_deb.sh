@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.1.3}"
+VERSION="${VERSION:-1.1.4}"
 BIN="${1:-$ROOT/dist/linux/spattershot}"
 
 if [[ ! -x "$BIN" ]]; then
