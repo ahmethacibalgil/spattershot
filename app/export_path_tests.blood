@@ -1,0 +1,227 @@
+/// Copying, saving, and pinning say what really happened. No test here writes to the clipboard.
+namespace spattershot.app
+
+/// An open quick menu on a capture whose scan is over or never ran. Without a home folder no file can be saved.
+fn capture_with_menu(scan: spattershot.core.ScanState) -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.doc.scan = scan
+    app.ui_state.quick_menu.active = true
+    app.ui_state.status_msg = ""
+    move app
+}
+
+/// An image that cannot be encoded, so copying it fails before the clipboard is touched.
+fn broken_image() -> spattershot.core.Document {
+    let doc = spattershot.core.Document.new(image.Image { w: 0u32, h: 0u32, pixels: [] })
+    doc.scan = .Done
+    doc
+}
+
+test "export path: the quick menu stays open when saving fails" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Done)
+        handle_quick_key(.Save, mut app)
+        assert app.ui_state.quick_menu.active
+        assert app.ui_state.toast_msg == "Save failed - check folder permissions"
+        assert app.doc.exported_version == 0u64
+    }
+}
+
+test "export path: the quick menu stays open and says so when copying fails" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Done)
+        app.doc = broken_image()
+        app.cache = RenderCache {}
+        handle_quick_key(.Copy, mut app)
+        assert app.ui_state.quick_menu.active
+        assert app.ui_state.toast_msg.starts_with("Copy failed")
+        assert app.doc.exported_version == 0u64
+    }
+}
+
+test "export path: a failed copy from a pin is reported" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Done)
+        app.pins.push(PinEntry { doc: broken_image() })
+        handle_pin_action(0u64, .Copy, mut app)
+        assert app.ui_state.toast_msg.starts_with("Copy failed")
+    }
+}
+
+test "export path: pinning an unchecked image warns" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let states: [spattershot.core.ScanState; 2] = [.Unchecked, .Failed]
+        for s in states {
+            let app = capture_with_menu(s)
+            handle_quick_key(.Pin, mut app)
+            assert app.pins.len() == 1u64 && app.pins[0u64].doc.scan == s
+            assert app.ui_state.toast_msg.contains("not checked for secrets")
+            assert !app.ui_state.quick_menu.active
+        }
+    }
+}
+
+test "export path: the quick menu stays open when there is no room for another pin" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Done)
+        for _ in 0u64..MAX_PINS { app.pins.push(PinEntry { doc: spattershot.core.Document.empty() }) }
+        handle_quick_key(.Pin, mut app)
+        assert app.pins.len() == MAX_PINS && app.ui_state.quick_menu.active
+    }
+}
+
+test "export path: an image that cannot be encoded never reaches the clipboard" {
+    provide { spattershot.native.Sys } { assert export_clean_png_native(broken_image(), RenderCache {}, false) is .None }
+}
+
+const NOT_CHECKED: str = "not checked for secrets, look before sharing"
+
+/// What the user reads after an export that ended this way: the notification, the status bar, and the kind.
+fn told(how: ExportKind, scan: spattershot.core.ScanState, saved: bool, copied: CopyResult) -> (str, str, ToastKind, bool) {
+    let doc = spattershot.core.Document.new(grey_image())
+    doc.scan = scan
+    let s = UiState.new(spattershot.core.AppSettings { save_dir: .Desktop, export_1x: false, ..spattershot.core.AppSettings.defaults() })
+    let file: Option<SavedFile> = if saved { .Some(SavedFile { path: "/h/Desktop/a.png", kb: 142u64, ext: "png" }) } else { .None }
+    let ok = finish_export(how, file, copied, mut doc, mut s)
+    assert ok == (doc.exported_version == doc.version())
+    let kind: ToastKind = match s.hud_toast.request { .Some(t) => t.kind, .None => .Info }
+    (s.toast_msg.clone(), s.status_msg.clone(), kind, ok)
+}
+
+test "export path: a copy is called clean only after a finished scan" {
+    let (done, _, kind, ok) = told(.Copy, .Done, false, .Copied(142u64))
+    assert done == "Copied clean PNG (142 KB)" && kind == .Success && ok
+    let states: [spattershot.core.ScanState; 2] = [.Unchecked, .Failed]
+    for s in states {
+        let (text, status, warned, copied) = told(.Copy, s, false, .Copied(142u64))
+        assert text == "Copied PNG (142 KB) - ${NOT_CHECKED}" && status == text && warned == .Warning && copied
+        let (file, line, file_kind, _) = told(.Save, s, true, .Skipped)
+        assert file == "Saved (142 KB) - ${NOT_CHECKED}" && file_kind == .Warning
+        assert line == "Saved, not checked for secrets: /h/Desktop/a.png"
+    }
+}
+
+test "export path: an image with an uncovered secret is not called clean" {
+    let doc = spattershot.core.Document.new(grey_image())
+    doc.set_suggestions([spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(1u32, 1u32, 9u32, 9u32), kind: .Email, preview: "x" }])
+    doc.scan = .Done
+    assert copy_note(.Copied(5u64), doc, true).text == "Copied clean PNG @1x (5 KB)"
+    assert doc.toggle_auto_idx(0u64)
+    assert copy_note(.Copied(5u64), doc, false).text == "Copied PNG (5 KB)"
+}
+
+test "export path: a copy the clipboard refused is an error" {
+    let failures: [CopyResult; 2] = [.Refused, .EncodeFailed]
+    for f in failures {
+        let (text, status, kind, ok) = told(.Copy, .Done, false, f)
+        assert text.starts_with("Copy failed") && status == text && kind == .Error && !ok
+    }
+}
+
+test "export path: saved and copied is said only when both happened" {
+    let (both, _, both_kind, _) = told(.Save, .Done, true, .Copied(9u64))
+    assert both.starts_with("Saved to ") && both.ends_with("Desktop (.png, 142 KB) & copied") && both_kind == .Success
+    let (half, line, half_kind, ok) = told(.Save, .Done, true, .Refused)
+    assert half.ends_with("(.png, 142 KB), not copied") && half_kind == .Warning && ok
+    assert line == "Saved, but not copied: /h/Desktop/a.png"
+    let (_, unchecked, _, _) = told(.Save, .Failed, true, .Refused)
+    assert unchecked == "Saved, not copied, not checked for secrets: /h/Desktop/a.png"
+    let (_, copied_too, _, _) = told(.Save, .Failed, true, .Copied(9u64))
+    assert copied_too == "Saved & copied, not checked for secrets: /h/Desktop/a.png"
+    let (none, _, none_kind, saved) = told(.Save, .Done, false, .Skipped)
+    assert none == "Save failed - check folder permissions" && none_kind == .Error && !saved
+}
+
+test "export path: nothing leaves the app while the scan runs" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Running)
+        assert !export_copy(mut app.doc, app.cache, mut app.ui_state)
+        assert app.ui_state.toast_msg == "Scanning secrets... wait before copying"
+        assert !export_save(mut app.doc, app.cache, mut app.ui_state)
+        assert app.ui_state.toast_msg == "Scanning secrets... wait before saving"
+        assert !export_pin(mut app)
+        assert app.ui_state.toast_msg == "Scanning secrets... wait before pinning"
+        assert app.pins.is_empty()
+        // The quick menu remembers the choice instead.
+        handle_quick_key(.Copy, mut app)
+        assert app.ui_state.quick_menu.pending == .Some(.Copy) && app.ui_state.quick_menu.active
+    }
+}
+
+test "export path: an unchecked pin stays unchecked in the editor" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = capture_with_menu(.Failed)
+        assert export_pin(mut app)
+        handle_pin_action(0u64, .Edit, mut app)
+        assert app.pins.is_empty() && app.doc.scan == .Failed
+    }
+}
+
+test "export path: the longest warning fits into the notification" {
+    let (text, _, _, _) = told(.Save, .Failed, true, .Refused)
+    // `toast_width` leaves 484 points for the text; on macOS 76 letters of this message take 482.
+    assert text.len() <= 74u64
+}
+
+/// A scanned image in which two secrets were found.
+fn two_secrets() -> spattershot.core.Document {
+    let doc = spattershot.core.Document.new(grey_image())
+    doc.set_suggestions([
+        spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(10u32, 10u32, 20u32, 8u32), kind: .Email, preview: "a" },
+        spattershot.core.RedactSuggestion { rect: spattershot.core.PxRect.new(10u32, 40u32, 20u32, 8u32), kind: .Email, preview: "b" },
+    ])
+    doc.scan = .Done
+    doc
+}
+
+fn copy_text(doc: spattershot.core.Document) -> str { copy_note(.Copied(5u64), doc, false).text }
+
+test "export path: an image is not called clean after a redaction was deleted" {
+    let doc = two_secrets()
+    assert copy_text(doc) == "Copied clean PNG (5 KB)"
+    assert doc.delete_selection(.Auto { idx: 0u64 })
+    assert copy_text(doc) == "Copied PNG (5 KB)"
+    assert doc.delete_selection(.Auto { idx: 0u64 })
+    assert copy_text(doc) == "Copied PNG (5 KB)"
+    assert QuickBadge.of(doc) != .Clean
+}
+
+test "export path: every way to uncover a secret is noticed, and undo makes the image clean again" {
+    let doc = two_secrets()
+    let sel: spattershot.core.Selection = .Auto { idx: 0u64 }
+    assert doc.open_secrets() == 0u64 && QuickBadge.of(doc) == .Redacted(2u64)
+    assert doc.delete_selection(sel)
+    assert QuickBadge.of(doc) == .Visible(1u64)
+    assert clone_doc_for_pin(doc).open_secrets() == 1u64
+    assert doc.undo() && doc.open_secrets() == 0u64
+    assert doc.redo() && doc.open_secrets() == 1u64
+    assert doc.undo()
+    // Moved away from the secret.
+    let moved = spattershot.core.AutoRedactItem { rect: spattershot.core.PxRect.new(60u32, 60u32, 20u32, 8u32), kind: .Email, preview: "a" }
+    assert doc.update_auto_item(0u64, move moved) && doc.open_secrets() == 1u64
+    assert doc.undo()
+    doc.auto_redact_active = false
+    assert doc.open_secrets() == 2u64 && copy_text(doc) == "Copied PNG (5 KB)"
+}
+
+fn hand_cover(x: u32) -> spattershot.core.Annotation {
+    .ManualRedact { rect: spattershot.core.PxRect.new(x, 5u32, 40u32, 20u32), style: .Solid, color: COVER_COLOR, blur_radius: 16u32, pixelate_block: 16u32 }
+}
+
+test "export path: a hand-drawn redaction covers a secret too" {
+    let doc = two_secrets()
+    assert doc.delete_selection(.Auto { idx: 0u64 })
+    doc.push_annotation(hand_cover(12u32))
+    assert doc.open_secrets() == 1u64
+    doc.push_annotation(hand_cover(5u32))
+    assert doc.open_secrets() == 0u64 && copy_text(doc) == "Copied clean PNG (5 KB)"
+}
+
+test "export path: a new filter puts deleted redactions back" {
+    let doc = spattershot.core.Document.new(grey_image())
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    assert apply_scan_result(.Some(BEARER_JSON), mut doc, mut s)
+    assert doc.delete_selection(.Auto { idx: 0u64 }) && doc.open_secrets() == doc.found.len() - doc.auto_redacts.len()
+    doc.reapply_filter(spattershot.core.SecretFilter {})
+    assert doc.open_secrets() == 0u64 && !doc.auto_redacts.is_empty()
+}

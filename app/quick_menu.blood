@@ -13,10 +13,25 @@ pub fn quick_ring() -> [spattershot.core.QuickKey; 6] { [.Copy, .Save, .Ocr, .Ed
 @derive(Copy, Eq, Show)
 pub enum QuickBadge {
     Clean
-    /// The search for secrets failed.
+    /// Nobody looked for secrets, or the search failed.
     Unchecked
     Scanning
     Redacted(u64)
+    /// Secrets were found, but the user uncovered this many again.
+    Visible(u64)
+}
+
+/// The one place that decides what may be said about an image: the badge, the status bar, and the export
+/// messages all ask here.
+pub fn QuickBadge.of(doc: spattershot.core.Document) -> QuickBadge {
+    match doc.scan {
+        .Unchecked | .Failed => .Unchecked
+        .Running => .Scanning
+        .Done => {
+            let open = doc.open_secrets()
+            if open > 0u64 { .Visible(open) } else if doc.found.is_empty() { .Clean } else { .Redacted(doc.found.len()) }
+        }
+    }
 }
 
 pub fn QuickBadge.label(b: QuickBadge) -> str {
@@ -25,12 +40,13 @@ pub fn QuickBadge.label(b: QuickBadge) -> str {
         .Unchecked => "Not checked"
         .Scanning => "Scanning secrets..."
         .Redacted(n) => "${n} secret(s) redacted"
+        .Visible(n) => "${n} secret(s) visible"
     }
 }
 
 pub struct QuickMenuState {
     pub ring: bool = true
-    pub badge: QuickBadge = .Clean
+    pub badge: QuickBadge = .Unchecked
     pub image: ui.ImageId = ui.ImageId.none()
     /// Size of the capture's preview; the card scales it to fit.
     pub image_w: f32 = 1.0
@@ -47,7 +63,7 @@ pub struct QuickMenu {
     preview: Option<image.Image> = .None
     ring: bool = true
     shield: bool = false
-    badge: QuickBadge = .Clean
+    badge: QuickBadge = .Unchecked
     listening: bool = false
     /// The ring opened under the pointer, or nobody knows where the pointer is.
     under_pointer: bool = true
@@ -192,7 +208,7 @@ fn quick_label(k: spattershot.core.QuickKey) -> (str, str) {
 fn badge_colors(b: QuickBadge) -> (ui.Color, ui.Color) {
     match b {
         .Clean => (ui.Color.srgb(36u8, 51u8, 71u8, 0.95), ui.Color.srgb(199u8, 224u8, 250u8, 1.0))
-        .Unchecked => (ui.Color.srgb(110u8, 28u8, 28u8, 0.95), ui.Color.srgb(255u8, 200u8, 200u8, 1.0))
+        .Unchecked | .Visible(_) => (ui.Color.srgb(110u8, 28u8, 28u8, 0.95), ui.Color.srgb(255u8, 200u8, 200u8, 1.0))
         .Scanning => (ui.Color.srgb(115u8, 77u8, 15u8, 0.95), ui.Color.srgb(255u8, 219u8, 115u8, 1.0))
         .Redacted(_) => (ui.Color.srgb(20u8, 89u8, 51u8, 0.95), ui.Color.srgb(148u8, 245u8, 184u8, 1.0))
     }

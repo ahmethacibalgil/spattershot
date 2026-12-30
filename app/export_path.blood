@@ -1,0 +1,143 @@
+/// The one way an image leaves the app: the editor, the quick menu, the pins, and the capture shortcuts all
+/// copy, save, and pin through here, so the message always follows the scan and the real result.
+namespace spattershot.app
+
+@derive(Copy, Eq, Show)
+pub enum ExportKind { Copy, Save, Pin }
+
+@derive(Copy, Eq, Show)
+pub enum CopyResult {
+    /// Nobody asked for a copy.
+    Skipped
+    /// Size of the copied PNG in KB.
+    Copied(u64)
+    EncodeFailed
+    /// The clipboard did not take the image.
+    Refused
+}
+
+pub struct SavedFile { pub path: str, pub kb: u64, pub ext: str }
+
+/// What the user is told. `text` goes into the notification and `status` into the status bar.
+pub struct ExportNote {
+    pub text: str
+    pub status: str
+    pub kind: ToastKind = .Success
+    /// Folder that a click on the notification opens.
+    pub folder: str = ""
+}
+
+/// Follows the result in the message of an image that no finished scan has checked.
+const UNCHECKED: str = " - not checked for secrets, look before sharing"
+
+/// The note of an image that left the app; a warning unless the scan has finished.
+fn done_note(text: str, status: str, scan: spattershot.core.ScanState) -> ExportNote {
+    if scan == .Done { return ExportNote { text: text.clone(), status: status.clone() } }
+    ExportNote { text: "${text}${UNCHECKED}", status: "${status}${UNCHECKED}", kind: .Warning }
+}
+
+fn failed_note(text: str) -> ExportNote { ExportNote { text: text.clone(), status: text.clone(), kind: .Error } }
+
+fn copy_note(copied: CopyResult, doc: spattershot.core.Document, export_1x: bool) -> ExportNote {
+    match copied {
+        .Copied(kb) => {
+            // A secret the user uncovered again is their choice, but such an image is not clean.
+            let clean = match QuickBadge.of(doc) { .Clean | .Redacted(_) => true, _ => false }
+            let text = "Copied ${if clean { "clean " } else { "" }}PNG${if export_1x { " @1x" } else { "" }} (${kb} KB)"
+            done_note(text, text, doc.scan)
+        }
+        .EncodeFailed => failed_note("Copy failed - the image could not be turned into a PNG")
+        .Skipped | .Refused => failed_note("Copy failed - the clipboard did not accept the image")
+    }
+}
+
+/// `dir` is the folder as the user knows it, such as `~/Desktop`.
+fn save_note(saved: Option<SavedFile>, copied: CopyResult, doc: spattershot.core.Document, dir: str) -> ExportNote {
+    let .Some(f) = saved else { return failed_note("Save failed - check folder permissions") }
+    let missed = copied == .EncodeFailed || copied == .Refused
+    let both = copied is .Copied(_)
+    let checked = doc.scan == .Done
+    // The warning needs the room; a click still opens the folder.
+    let file = if checked { " to ${dir} (.${f.ext}, ${f.kb} KB)" } else { " (${f.kb} KB)" }
+    let note = done_note("Saved${file}${if both { " & copied" } else if missed { ", not copied" } else { "" }}", "", doc.scan)
+    // A narrow window cuts the end of the status bar, so the path comes last.
+    let head = if both { "Saved & copied" } else if missed && checked { "Saved, but not copied" } else if missed { "Saved, not copied" } else { "Saved" }
+    note.status = "${head}${if checked { "" } else { ", not checked for secrets" }}: ${f.path}"
+    if missed { note.kind = .Warning }
+    note.folder = parent_dir(f.path)
+    note
+}
+
+fn save_dir_label(settings: spattershot.core.AppSettings) -> str {
+    if std.os.target() is .Windows { settings.save_dir.subpath() } else { "~/${settings.save_dir.subpath()}" }
+}
+
+fn UiState.tell(mut s: UiState, how: ExportKind, note: ExportNote) {
+    s.status_msg = note.status.clone()
+    // A plain success is enough in the editor; everything else, and every saved file, also shows on the desktop.
+    if note.kind == .Success && how != .Save && s.window_visible {
+        s.show_toast(note.text, std.perf.now_ns())
+    } else {
+        s.show_everywhere(note.text, note.kind, note.folder, if note.kind == .Success { 3000u32 } else { 4500u32 })
+    }
+}
+
+/// While the scan runs nothing leaves the app, and the user is told why.
+fn scan_blocks(how: ExportKind, doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
+    if doc.scan != .Running { return false }
+    let what = match how { .Copy => "copying", .Save => "saving", .Pin => "pinning" }
+    let msg = "Scanning secrets... wait before ${what}"
+    ui_state.status_msg = msg.clone()
+    ui_state.show_toast(msg, std.perf.now_ns())
+    true
+}
+
+fn copy_image(doc: spattershot.core.Document, cache: RenderCache, settings: spattershot.core.AppSettings) -> CopyResult needs { spattershot.native.Sys } {
+    let .Some(png) = export_clean_png_native(doc, cache, settings.export_1x) else { return .EncodeFailed }
+    if !spattershot.native.clipboard_write_png_privacy(png.view_of(), settings.transient_clipboard) { return .Refused }
+    .Copied(if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 })
+}
+
+/// Tells the user how a copy or a save ended. True when the image left the app the way the user asked for.
+fn finish_export(how: ExportKind, saved: Option<SavedFile>, copied: CopyResult, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
+    let ok = if how == .Save { saved is .Some(_) } else { copied is .Copied(_) }
+    let note = if how == .Save {
+        save_note(saved, copied, doc, save_dir_label(ui_state.settings))
+    } else {
+        copy_note(copied, doc, ui_state.settings.export_1x)
+    }
+    if ok { doc.mark_exported() }
+    ui_state.tell(how, note)
+    ok
+}
+
+/// Copies the image to the clipboard. False when it did not get there.
+pub fn export_copy(mut doc: spattershot.core.Document, cache: RenderCache, mut ui_state: UiState) -> bool needs { spattershot.native.Sys } {
+    if scan_blocks(.Copy, doc, mut ui_state) { return false }
+    let copied = copy_image(doc, cache, ui_state.settings)
+    finish_export(.Copy, .None, copied, mut doc, mut ui_state)
+}
+
+/// Saves the image, and copies it too when the user wants both. False when there is no file.
+pub fn export_save(mut doc: spattershot.core.Document, cache: RenderCache, mut ui_state: UiState) -> bool needs { spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
+    if scan_blocks(.Save, doc, mut ui_state) { return false }
+    let saved: Option<SavedFile> = match save_clean_export_to_dir(doc, cache, ui_state.settings) {
+        .Some((path, kb, ext)) => .Some(SavedFile { path, kb, ext })
+        .None => .None
+    }
+    let copied: CopyResult = if saved is .Some(_) && ui_state.settings.auto_copy_on_save { copy_image(doc, cache, ui_state.settings) } else { .Skipped }
+    finish_export(.Save, saved, copied, mut doc, mut ui_state)
+}
+
+/// Pins the open image. False when there is no room for another pin.
+pub fn export_pin(mut app: AppState) -> bool needs { spattershot.native.Sys } {
+    if scan_blocks(.Pin, app.doc, mut app.ui_state) { return false }
+    if app.pins.len() >= MAX_PINS {
+        app.ui_state.tell(.Pin, failed_note("Max ${MAX_PINS} pinned screenshots open - close one first"))
+        return false
+    }
+    let rendered = render_doc_native(app.doc, .None)
+    app.pins.push(PinEntry { doc: clone_doc_for_pin(app.doc), preview: .Some(move rendered) })
+    app.ui_state.tell(.Pin, done_note("Pinned floating screenshot", "Pinned floating screenshot (#${app.pins.len()})", app.doc.scan))
+    true
+}

@@ -3,7 +3,6 @@ namespace spattershot.app
 
 pub fn cancel_ocr_and_qa_pending(mut active_ocr_job: u64, mut ui_state: UiState) {
     active_ocr_job = 0u64
-    ui_state.ocr_scanning = false
     ui_state.quick_menu.pending = .None
 }
 
@@ -14,6 +13,9 @@ pub fn clone_doc_for_pin(doc: spattershot.core.Document) -> spattershot.core.Doc
         pixels: spattershot.core.clone_pixels(doc.base.pixels.view_of()),
     }
     let out = spattershot.core.Document.new(move base_copy)
+    // A copy has no running scan of its own.
+    out.scan = if doc.scan == .Running { .Unchecked } else { doc.scan }
+    for i in 0..doc.found.len() { out.found.push(doc.found[i]) }
     out.auto_redact_active = doc.auto_redact_active
     out.redact_style = doc.redact_style
     out.blur_radius = doc.blur_radius
@@ -67,40 +69,12 @@ pub fn remove_pin_by_idx(mut pins: Vec<PinEntry>, drop_idx: u64) -> Option<PinEn
     move found
 }
 
-pub fn create_pin_from_doc(mut app: AppState) needs { spattershot.native.Sys } {
-    if app.pins.len() >= MAX_PINS {
-        app.ui_state.show_toast("Max 8 pinned screenshots open - close one first", std.perf.now_ns())
-        return
-    }
-    let rendered = render_doc_native(app.doc, .None)
-    app.pins.push(PinEntry { doc: clone_doc_for_pin(app.doc), preview: .Some(move rendered) })
-    app.ui_state.status_msg = "Pinned floating screenshot (#${app.pins.len()})"
-    app.ui_state.show_toast("Pinned floating screenshot", std.perf.now_ns())
-}
-
 /// Does what the user pressed on a pin.
 pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match msg {
         .Opacity => {}
-        .Copy => {
-            if export_clean_png_native(app.pins[idx].doc, RenderCache {}, app.ui_state.settings.export_1x) is .Some(png) {
-                let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                app.ui_state.show_toast("Copied pinned screenshot", std.perf.now_ns())
-            }
-        }
-        .Save => {
-            if save_clean_export_to_dir(app.pins[idx].doc, RenderCache {}, app.ui_state.settings) is .Some((saved, kb, ext)) {
-                let copied = if app.ui_state.settings.auto_copy_on_save { " & copied" } else { "" }
-                if app.ui_state.settings.auto_copy_on_save {
-                    if export_clean_png_native(app.pins[idx].doc, RenderCache {}, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                    }
-                }
-                app.ui_state.show_everywhere("Saved pinned .${ext} (${kb} KB)${copied}", .Success, parent_dir(saved), 3000u32)
-            } else {
-                app.ui_state.show_everywhere("Save failed - check folder permissions", .Error, "", 3500u32)
-            }
-        }
+        .Copy => { let _ = export_copy(mut app.pins[idx].doc, RenderCache {}, mut app.ui_state) }
+        .Save => { let _ = export_save(mut app.pins[idx].doc, RenderCache {}, mut app.ui_state) }
         .Close => {
             app.pins[idx].close_panel()
             let _ = remove_pin_by_idx(mut app.pins, idx)
@@ -123,7 +97,7 @@ pub fn handle_pin_action(idx: u64, msg: PinMsg, mut app: AppState) needs { ui.Wi
                 app.ui_state.sel_freehand_pts = []
                 app.redraw()
                 show_editor_window(mut app)
-                app.ui_state.status_msg = "Editing pinned screenshot"
+                app.ui_state.status_msg = with_scan("Editing pinned screenshot", app.doc.scan)
             }
         }
     }
@@ -134,7 +108,7 @@ pub fn perform_copy_ocr_text(
     mut ui_state: UiState,
 ) needs { spattershot.native.Sys } {
     if !ui_state.has_image || doc.base.w == 0u32 || doc.base.h == 0u32 { return }
-    if ui_state.ocr_scanning {
+    if doc.scan == .Running {
         let msg = "Scanning secrets... wait before copying OCR text"
         ui_state.status_msg = msg.clone()
         ui_state.show_toast(msg, std.perf.now_ns())
@@ -230,48 +204,15 @@ pub fn perform_copy_ocr_text(
     }
 }
 
-/// Copies, saves, pins, or reads the text of the current capture and closes the quick menu.
+/// Copies, saves, pins, or reads the text of the current capture, and closes the quick menu when that worked.
 /// Other actions belong to `handle_quick_key`.
 pub fn run_quick_action(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match act {
         .Edit | .Delete | .Dismiss => {}
-        .Copy => {
-            if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                let ok = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
-                if ok {
-                    app.ui_state.status_msg = "Copied clean EXIF-free PNG (${kb} KB)"
-                    app.ui_state.show_toast(app.ui_state.status_msg.clone(), std.perf.now_ns())
-                }
-            }
-            app.ui_state.quick_menu.close()
-        }
-        .Save => {
-            if save_clean_export_to_dir(app.doc, app.cache, app.ui_state.settings) is .Some((saved, kb, ext)) {
-                if app.ui_state.settings.auto_copy_on_save {
-                    if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                    }
-                }
-                app.ui_state.status_msg = "Saved: ${saved}"
-                let folder_lbl = app.ui_state.settings.save_dir.subpath()
-                let tmsg = if app.ui_state.settings.auto_copy_on_save {
-                    "Saved to ${folder_lbl} (.${ext}, ${kb} KB) & copied"
-                } else {
-                    "Saved to ${folder_lbl} (.${ext}, ${kb} KB)"
-                }
-                app.ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3500u32)
-            } else {
-                let err_msg = "Save failed - check folder permissions"
-                app.ui_state.status_msg = err_msg.clone()
-                app.ui_state.show_everywhere(err_msg, .Error, "", 3500u32)
-            }
-            app.ui_state.quick_menu.close()
-        }
-        .Pin => {
-            app.ui_state.quick_menu.close()
-            create_pin_from_doc(mut app)
-        }
+        // After a failure the menu stays, so the user can try again or do something else.
+        .Copy => { if export_copy(mut app.doc, app.cache, mut app.ui_state) { app.ui_state.quick_menu.close() } }
+        .Save => { if export_save(mut app.doc, app.cache, mut app.ui_state) { app.ui_state.quick_menu.close() } }
+        .Pin => { if export_pin(mut app) { app.ui_state.quick_menu.close() } }
         .Ocr => {
             app.ui_state.quick_menu.close()
             perform_copy_ocr_text(mut app.doc, mut app.ui_state)
@@ -289,7 +230,7 @@ pub fn is_primary_only(m: ui.Mods) -> bool {
 pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     match act {
         .Copy | .Save | .Pin | .Ocr => {
-            if app.ui_state.ocr_scanning {
+            if app.doc.scan == .Running {
                 app.ui_state.quick_menu.pending = .Some(act)
             } else {
                 run_quick_action(act, mut app)
@@ -319,10 +260,11 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
                     app.redraw()
                 }
                 follow_scan(mut app)
+                app.ui_state.status_msg = with_scan("Discarded, now at capture ${app.history.active_idx + 1u64}/${app.history.len()}", app.doc.scan)
             } else {
                 clear_deleted_cache_and_ui(mut app.cache, mut app.ui_state)
+                app.ui_state.status_msg = "Discarded capture"
             }
-            app.ui_state.status_msg = "Discarded capture"
         }
         .Dismiss => {
             // The scan goes on: the capture stays in the editor.
@@ -333,9 +275,9 @@ pub fn handle_quick_key(act: spattershot.core.QuickKey, mut app: AppState) needs
 }
 
 /// Shows the result of the scan in the quick menu and runs the action that waited for it.
-pub fn quick_scan_done(secrets: u64, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
+pub fn quick_scan_done(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     if !app.ui_state.quick_menu.active { return }
-    app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), if app.doc.unscanned { .Unchecked } else if secrets > 0u64 { .Redacted(secrets) } else { .Clean })
+    app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), QuickBadge.of(app.doc))
     if app.ui_state.quick_menu.pending is .Some(act) {
         app.ui_state.quick_menu.pending = .None
         run_quick_action(act, mut app)

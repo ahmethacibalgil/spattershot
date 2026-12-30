@@ -14,7 +14,7 @@ fn note(text: str) -> spattershot.core.Annotation {
 /// A visible editor with two captures. The first has a hand-drawn redaction, the open one a text; both are item 0.
 fn editor_with_covered_previous() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
     let app = editor_waiting_for_scan()
-    app.ui_state.ocr_scanning = false
+    app.doc.scan = .Done
     let covered = blank_capture(210u8)
     covered.push_annotation(.ManualRedact {
         rect: spattershot.core.PxRect.new(20u32, 20u32, 30u32, 30u32), style: .Solid, color: COVER_COLOR, blur_radius: 16u32, pixelate_block: 16u32,
@@ -104,7 +104,7 @@ test "quick menu delete: leaving a capture that stays keeps the text typed on it
         edit_text_at(0u64, mut app)
         app.ui_state.text_ed.draft = "longer note"
         switch_history_slot(0u64, mut app)
-        app.ui_state.ocr_scanning = false
+        app.doc.scan = .Done
         assert stays_covered(app)
         switch_history_slot(1u64, mut app)
         assert app.doc.annotations.len() == 1u64

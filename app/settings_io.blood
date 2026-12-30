@@ -931,6 +931,8 @@ pub struct SessionSnapshot {
     pub beautify: spattershot.core.BeautifyConfig = spattershot.core.BeautifyConfig {}
     pub next_step: u32 = 1u32
     pub unscanned: bool = false
+    /// `Document.found`; missing in files of older versions, which could not tell "clean" from "never scanned".
+    pub found: Option<Vec<spattershot.core.PxRect>> = .None
 }
 
 pub fn build_session_snapshot(
@@ -950,6 +952,8 @@ pub fn build_session_snapshot(
     for i in 0..doc.auto_redacts.len() {
         autos.push(spattershot.core.clone_auto_item(doc.auto_redacts[i]))
     }
+    let found: Vec<spattershot.core.PxRect> = []
+    for i in 0..doc.found.len() { found.push(doc.found[i]) }
     SessionSnapshot {
         had_image: ui_state.has_image && doc.base.w > 0u32 && doc.base.h > 0u32,
         pending_capture,
@@ -968,6 +972,7 @@ pub fn build_session_snapshot(
         beautify: doc.beautify,
         next_step: doc.next_step,
         unscanned: doc.unscanned,
+        found: .Some(move found),
     }
 }
 
@@ -1003,7 +1008,10 @@ pub fn restore_document_from_session(
     for i in 0..snap.auto_redacts.len() {
         doc.auto_redacts.push(spattershot.core.clone_auto_item(snap.auto_redacts[i]))
     }
-    doc.unscanned = snap.unscanned
+    doc.unscanned = snap.unscanned || snap.found is .None
+    if snap.found is .Some(found) {
+        for i in 0..found.len() { doc.found.push(found[i]) }
+    }
     doc.bump_gen()
     doc
 }

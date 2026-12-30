@@ -284,6 +284,7 @@ pub fn draw_recent_popover(s: UiState, mut v: ui.View<Msg>) {
     let tile_st = v.style(ui.Style { bg: .Some(ui.Color.srgb(17u8, 19u8, 27u8, 1.0)), radius: 8.0 })
     let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(240u8, 242u8, 248u8, 1.0)) })
     let small_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(150u8, 160u8, 180u8, 1.0)) })
+    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(245u8, 196u8, 105u8, 1.0)) })
     v.stack("recent_overlay", ui.Box { w: .Fill, h: .Fill, style: scrim_st }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseRecent)
         v.rect("recent_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
@@ -297,7 +298,8 @@ pub fn draw_recent_popover(s: UiState, mut v: ui.View<Msg>) {
                     ui.kit.button(mut v, "recent_keep", if s.settings.keep_history { "Turn Off" } else { "Turn On" }, tool_btn_style(!s.settings.keep_history), .Dark, .ToggleKeepHistory)
                     ui.kit.button(mut v, "recent_close", "Close", action_btn_style(false, false), .Dark, .CloseRecent)
                 }
-                if s.recent.items.is_empty() {
+                let kept = s.settings.auto_redact_on_capture || !s.settings.keep_history
+                if s.recent.items.is_empty() && kept {
                     v.text("recent_empty", if s.settings.keep_history { "New captures will appear here." } else { "Off. Turn it on to find your last ${ARCHIVE_MAX} captures here again." }, small_st)
                 }
                 for r in 0u64..3u64 {
@@ -324,7 +326,12 @@ pub fn draw_recent_popover(s: UiState, mut v: ui.View<Msg>) {
                     }
                 }
                 v.row("recent_foot", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("recent_note", "Only finished images are stored, on this computer, up to ${ARCHIVE_MAX}.", small_st)
+                    // In place of the note: another line would push a full page out of the smallest window.
+                    if kept {
+                        v.text("recent_note", "Only finished images are stored, on this computer, up to ${ARCHIVE_MAX}.", small_st)
+                    } else {
+                        v.text("recent_not_kept", "New captures are not kept while \"Hide Secrets Right After Capture\" is off.", warn_st)
+                    }
                     v.space()
                     if s.recent.pages() > 1u64 {
                         let p = s.recent.page

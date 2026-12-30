@@ -674,7 +674,8 @@ pub struct UiState {
     pub auto_active: bool = true
     pub auto_enabled_count: u64 = 0u64
     pub auto_total_count: u64 = 0u64
-    pub ocr_scanning: bool = false
+    /// Only for drawing: the main loop copies it from `Document.scan` before each frame.
+    pub scanning: bool = false
     pub redact_style: spattershot.core.RedactStyle = .Solid
     pub beautify_enabled: bool = false
     pub beautify_preset: spattershot.core.BeautifyPreset = .Crimson

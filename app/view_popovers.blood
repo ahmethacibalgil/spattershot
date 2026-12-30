@@ -219,7 +219,8 @@ pub fn draw_frame_menu_popover(s: UiState, mut v: ui.View<Msg>) {
 
 /// Label, optional explanation and switch in one clickable row that lines up with its neighbours.
 priv fn draw_switch_row(mut v: ui.View<Msg>, key: str, label: str, hint: str, checked: bool, move msg: Msg) {
-    let h: f32 = if hint.is_empty() { 30.0 } else { 44.0 }
+    // About 66 letters fit on one line of the drawer; a longer hint wraps and needs a second one.
+    let h: f32 = if hint.is_empty() { 30.0 } else if hint.len() > 64u64 { 58.0 } else { 44.0 }
     let action_st = v.style(ui.Style {
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
         color: .Some(ui.Color.srgb(233u8, 237u8, 245u8, 1.0))
@@ -469,7 +470,7 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                     draw_switch_row(mut v, "sw_ocr_mask", "Hide Secrets in Copied Text", "", set.ocr_mask_secrets, .ToggleOcrMaskSecrets)
                     draw_switch_row(mut v, "sw_shield_def", "Privacy Shield On by Default", if std.os.target() is .Linux { "Keeps SpatterShot windows out of its own captures only." } else { "Hides SpatterShot windows from screen sharing and recordings." }, set.privacy_shield_default, .TogglePrivacyShieldDefault)
                     draw_switch_row(mut v, "sw_trans_clip", "Keep Copies Out of Clipboard History", "", set.transient_clipboard, .ToggleTransientClipboard)
-                    draw_switch_row(mut v, "sw_history", "Keep Recent Captures", "Stores the last ${ARCHIVE_MAX} finished images on this computer.", set.keep_history, .ToggleKeepHistory)
+                    draw_switch_row(mut v, "sw_history", "Keep Recent Captures", "Stores the last ${ARCHIVE_MAX} images that were checked for secrets on this computer.", set.keep_history, .ToggleKeepHistory)
                 }
 
                 v.col("card_cats", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_st }) { mut v =>

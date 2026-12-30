@@ -2,7 +2,7 @@
 namespace spattershot.app
 
 @derive(Copy, Eq, Show)
-pub enum ToastKind { Info, Success, Error }
+pub enum ToastKind { Info, Success, Warning, Error }
 
 @derive(Copy, Eq, Show)
 pub enum ToastMsg { Click }
@@ -36,6 +36,7 @@ pub fn draw_toast(s: ToastState, mut v: ui.View<ToastMsg>) {
     let accent = match s.kind {
         .Info => ui.Color.srgb(59u8, 130u8, 246u8, 1.0)
         .Success => ui.Color.srgb(34u8, 197u8, 94u8, 1.0)
+        .Warning => ui.Color.srgb(245u8, 158u8, 11u8, 1.0)
         .Error => ui.Color.srgb(239u8, 68u8, 68u8, 1.0)
     }
     let dot = v.style(ui.Style { radius: 4.0, bg: .Some(accent) })

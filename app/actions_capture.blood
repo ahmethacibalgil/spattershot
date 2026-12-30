@@ -167,84 +167,22 @@ pub fn on_open_file(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, sp
 }
 
 pub fn on_pin_current(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if app.ui_state.has_image {
-        if app.ui_state.ocr_scanning {
-            let msg = "Scanning secrets... wait before pinning"
-            app.ui_state.status_msg = msg.clone()
-            app.ui_state.show_toast(msg, std.perf.now_ns())
-            return
-        }
-        create_pin_from_doc(mut app)
-    }
+    if app.ui_state.has_image { let _ = export_pin(mut app) }
 }
 
 pub fn on_copy_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if app.ui_state.has_image {
-        if app.ui_state.ocr_scanning {
-            let msg = "Scanning secrets... wait before copying"
-            app.ui_state.status_msg = msg.clone()
-            app.ui_state.show_toast(msg, std.perf.now_ns())
-            return
-        }
-        match export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) {
-            .Some(png) => {
-                let ok = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                let kb = if png.len() < 1024u64 { 1u64 } else { png.len() / 1024u64 }
-                let scale_tag = if app.ui_state.settings.export_1x { " @1x" } else { "" }
-                if ok {
-                    app.doc.mark_exported()
-                    let m = "Copied clean EXIF-free PNG${scale_tag} (${kb} KB)"
-                    app.ui_state.status_msg = m.clone()
-                    app.ui_state.show_toast(m, std.perf.now_ns())
-                    if app.ui_state.settings.hide_after_copy {
-                        app.sh.set_visible(false)
-                        app.ui_state.window_visible = false
-                        if app.ui_state.screen_perm_ok { clear_resume_session() }
-                        let prev = app.sh.launch_prev_pid()
-                        if prev > 0 { let _ = app.sh.hide_to_app(prev) }
-                    }
-                } else {
-                    app.ui_state.status_msg = "Failed to copy PNG to clipboard"
-                }
-            }
-            .None => { app.ui_state.status_msg = "PNG encode failed" }
-        }
+    if !app.ui_state.has_image || !export_copy(mut app.doc, app.cache, mut app.ui_state) { return }
+    if app.ui_state.settings.hide_after_copy {
+        app.sh.set_visible(false)
+        app.ui_state.window_visible = false
+        if app.ui_state.screen_perm_ok { clear_resume_session() }
+        let prev = app.sh.launch_prev_pid()
+        if prev > 0 { let _ = app.sh.hide_to_app(prev) }
     }
 }
 
 pub fn on_save_png(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if app.ui_state.has_image {
-        if app.ui_state.ocr_scanning {
-            let msg = "Scanning secrets... wait before saving"
-            app.ui_state.status_msg = msg.clone()
-            app.ui_state.show_toast(msg, std.perf.now_ns())
-            return
-        }
-        match save_clean_export_to_dir(app.doc, app.cache, app.ui_state.settings) {
-            .Some((saved, kb, ext)) => {
-                let dir_lbl = if std.os.target() is .Windows { app.ui_state.settings.save_dir.subpath() } else { "~/${app.ui_state.settings.save_dir.subpath()}" }
-                if app.ui_state.settings.auto_copy_on_save {
-                    if export_clean_png_native(app.doc, app.cache, app.ui_state.settings.export_1x) is .Some(png) {
-                        let _ = spattershot.native.clipboard_write_png_privacy(png.view_of(), app.ui_state.settings.transient_clipboard)
-                    }
-                    app.doc.mark_exported()
-                    app.ui_state.status_msg = "Saved & copied: ${saved}"
-                    let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB) & copied"
-                    app.ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
-                } else {
-                    app.doc.mark_exported()
-                    app.ui_state.status_msg = "Saved: ${saved}"
-                    let tmsg = "Saved to ${dir_lbl} (.${ext}, ${kb} KB)"
-                    app.ui_state.show_everywhere(tmsg, .Success, parent_dir(saved), 3000u32)
-                }
-            }
-            .None => {
-                app.ui_state.status_msg = "Failed to save image"
-                let err_msg = "Save failed - check folder permissions"
-                app.ui_state.show_everywhere(err_msg, .Error, "", 3500u32)
-            }
-        }
-    }
+    if app.ui_state.has_image { let _ = export_save(mut app.doc, app.cache, mut app.ui_state) }
 }
 
 pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
@@ -258,7 +196,7 @@ pub fn on_capture_area_ocr(mut app: AppState) needs { ui.WindowHost, ui.WaylandH
     spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
-        if app.ui_state.ocr_scanning {
+        if app.doc.scan == .Running {
             app.ui_state.quick_menu.pending = .Some(.Ocr)
         } else {
             perform_copy_ocr_text(mut app.doc, mut app.ui_state)
@@ -277,7 +215,7 @@ pub fn on_capture_area_copy(mut app: AppState) needs { ui.WindowHost, ui.Wayland
     spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
-        if app.ui_state.ocr_scanning {
+        if app.doc.scan == .Running {
             app.ui_state.quick_menu.pending = .Some(.Copy)
         } else {
             run_quick_action(.Copy, mut app)
@@ -296,7 +234,7 @@ pub fn on_capture_area_pin(mut app: AppState) needs { ui.WindowHost, ui.WaylandH
     spattershot.native.sleep_ms(60u32)
     if run_screencapture(false) is .Some(img) {
         open_captured_document(move img, true, mut app)
-        if app.ui_state.ocr_scanning {
+        if app.doc.scan == .Running {
             app.ui_state.quick_menu.pending = .Some(.Pin)
         } else {
             run_quick_action(.Pin, mut app)

@@ -450,7 +450,7 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                 v.text("net_badge", "0-Network", safe_style)
                 if s.has_image {
                     v.text("dim_lbl", "${s.img_w}x${s.img_h} (${s.zoom.label()})", muted_style)
-                    if s.ocr_scanning {
+                    if s.scanning {
                         v.text("ocr_lbl", "Scanning secrets...", scan_style)
                     } else if s.auto_total_count > 0u64 {
                         v.text("sec_lbl", "${s.auto_enabled_count}/${s.auto_total_count} secrets", badge_style)

@@ -151,6 +151,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             // Only on the desktop: the editor may already show why a file or a scan failed.
             app.ui_state.hud_toast.show(m, .Error, "", 8000u32)
         }
+        app.ui_state.scanning = app.doc.scan == .Running
         scene.invalidate()
         scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
         let first_kind = scene.step_host_with(app.ui_state, mut app.sh, draw_editor)
@@ -192,7 +193,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             if tick_timer(mut app) { input.dirty = true }
             if tick_scrolling(mut app) { input.dirty = true }
 
-            if input.ocr_woke || app.ui_state.ocr_scanning {
+            if input.ocr_woke || app.doc.scan == .Running {
                 if take_ocr_result(mut app) { input.dirty = true }
                 if input.ocr_woke {
                     if ocr_wake is .Some(wfd) { let _ = wfd.rearm() }
@@ -221,6 +222,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             if app.running { tick_archive(now, mut app) }
 
             if app.running {
+                app.ui_state.scanning = app.doc.scan == .Running
                 if input.dirty {
                     scene.invalidate()
                     scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)

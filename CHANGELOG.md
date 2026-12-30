@@ -18,6 +18,11 @@
 - Deleting a capture from the quick menu while a text was being edited no longer hides or removes a redaction in the previous capture. Before, a saved or copied image of that capture could miss the redaction.
 - Keys, JWTs, and tokens that wrap over several lines are now looked for on every line, not only the first. A short piece at the end can still be missed, so check wrapped secrets yourself before you share.
 - Tokens that text recognition splits with a space or reads with one wrong character are now covered in most cases. Before, the second part often stayed visible. In copied text, a path or address right after a long token can now be hidden too.
+- An image that was not checked for secrets is no longer called clean. Before, the app could say "Clean capture" or "Copied clean" when "Hide Secrets Right After Capture" was off, or when the search for secrets had failed. The quick menu now shows "Not checked", and copying, saving, or pinning such an image tells you to look at it before sharing. Check images that you shared from an earlier version in one of these cases.
+- An image is no longer called clean after you delete, turn off, or move a redaction away from a secret.
+- A failed copy or save is always reported, and the quick menu stays open. "Saved & copied" appears only when both worked.
+- The status bar no longer keeps the message of the previous capture when you switch to another one.
+- Recent Captures keeps only images that were checked for secrets. It says so when "Hide Secrets Right After Capture" is off, and an image opened from it is checked again when that setting is on.
 
 ## 1.1.3 - 2026-12-29
 

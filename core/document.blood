@@ -254,6 +254,17 @@ priv fn clone_snapshot(s: DocSnapshot) -> DocSnapshot {
     }
 }
 
+/// How far the search for secrets in an image has come. Only `Done` may be called clean or stored.
+@derive(Copy, Eq, Show)
+pub enum ScanState {
+    /// Never scanned.
+    Unchecked
+    /// A scan is running, or stopped halfway because another image was opened.
+    Running
+    Failed
+    Done
+}
+
 /// Active screenshot document keeping original pixels immutable and annotations lightweight.
 pub struct Document {
     pub base: image.Image
@@ -273,8 +284,12 @@ pub struct Document {
     pub render_gen: u64 = 1u64
     /// A capture of the user's screen, which Recent Captures may keep; not an opened file.
     pub keep: bool = false
-    /// The search for secrets has not finished, so the image must not be stored yet.
-    pub unscanned: bool = false
+    pub scan: ScanState = .Unchecked
+    /// Where the last detection found secrets. Edits never change it, so it still knows a secret whose
+    /// redaction was deleted, switched off, or moved away.
+    pub found: Vec<PxRect> = []
+    /// Carries `scan` through the session file and means nothing elsewhere; see `pack_scan`.
+    pub unscanned: bool = true
     /// Name of the stored copy, empty when there is none, and the version that was stored.
     pub stored_as: str = ""
     pub stored_version: u64 = 0u64
@@ -285,7 +300,7 @@ pub struct Document {
 /// Changes whenever the finished image does.
 pub fn Document.version(doc: Document) -> u64 { doc.render_gen * 100_000u64 + doc.annotations.len() }
 
-pub fn Document.wants_storing(doc: Document) -> bool { doc.keep && !doc.unscanned && doc.version() != doc.stored_version }
+pub fn Document.wants_storing(doc: Document) -> bool { doc.keep && doc.scan == .Done && doc.version() != doc.stored_version }
 
 pub fn Document.mark_exported(mut doc: Document) { doc.exported_version = doc.version() }
 
@@ -440,8 +455,10 @@ pub fn Document.set_beautify_bg_mode(mut doc: Document, mode: BeautifyBgMode) {
 
 pub fn Document.set_suggestions(mut doc: Document, suggestions: Vec<RedactSuggestion>) {
     doc.auto_redacts = []
+    doc.found = []
     for i in 0..suggestions.len() {
         let s = suggestions[i]
+        doc.found.push(s.rect)
         doc.auto_redacts.push(AutoRedactItem {
             rect: s.rect,
             kind: s.kind,
@@ -465,6 +482,31 @@ pub fn Document.set_ocr_lines_and_apply(mut doc: Document, move lines: Vec<OcrLi
 pub fn Document.reapply_filter(mut doc: Document, filter: SecretFilter) {
     let hits = detect_redactions_from_lines_filtered(doc.ocr_lines, doc.base.w, doc.base.h, filter)
     doc.set_suggestions(hits)
+}
+
+/// Whether `inner` lies completely inside `r`.
+/// The places can come from a damaged session file, so the sums must not overflow.
+priv fn covers(r: PxRect, inner: PxRect) -> bool {
+    inner.x >= r.x && inner.y >= r.y && inner.x.to_u64() + inner.w.to_u64() <= r.x.to_u64() + r.w.to_u64()
+        && inner.y.to_u64() + inner.h.to_u64() <= r.y.to_u64() + r.h.to_u64()
+}
+
+/// How many found secrets no redaction covers completely any more.
+pub fn Document.open_secrets(doc: Document) -> u64 {
+    let open: u64 = 0u64
+    for i in 0..doc.found.len() {
+        let covered = false
+        if doc.auto_redact_active {
+            for k in 0..doc.auto_redacts.len() {
+                if doc.auto_redacts[k].enabled && covers(doc.auto_redacts[k].rect, doc.found[i]) { covered = true }
+            }
+        }
+        for k in 0..doc.annotations.len() {
+            if doc.annotations[k] is .ManualRedact { rect, .. } { if covers(rect, doc.found[i]) { covered = true } }
+        }
+        if !covered { open += 1u64 }
+    }
+    open
 }
 
 pub fn Document.active_auto_count(doc: Document) -> u64 {

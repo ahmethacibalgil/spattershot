@@ -6,6 +6,7 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
     if snap.had_image && move img_opt is .Some(base_img) {
         drop_unfinished_edits(mut app.ui_state)
         app.doc = restore_document_from_session(move base_img, snap, persisted)
+        unpack_scan(mut app.doc, persisted.auto_redact_on_capture)
         app.ui_state.has_image = true
         app.ui_state.tool = snap.tool
         app.ui_state.zoom = snap.zoom
@@ -17,11 +18,11 @@ fn resume_session(snap: SessionSnapshot, move img_opt: Option<image.Image>, pers
         app.redraw()
         follow_scan(mut app)
         show_editor_window(mut app)
-        let msg = if snap.waiting_permission && app.ui_state.screen_perm_ok {
+        let msg = with_scan(if snap.waiting_permission && app.ui_state.screen_perm_ok {
             "Screen Recording granted - session restored"
         } else {
             "Session restored where you left off"
-        }
+        }, app.doc.scan)
         app.ui_state.status_msg = msg.clone()
         app.ui_state.show_toast(msg, std.perf.now_ns())
     } else if snap.pending_capture {
@@ -272,7 +273,7 @@ fn tick_panels(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHost,
             handle_pin_action(pi, msg, mut app)
             changed = true
         }
-        if app.ui_state.quick_menu.tick(app.sh, app.ui_state.settings.quick_access_timeout_s, app.ui_state.ocr_scanning) is .Some(act) {
+        if app.ui_state.quick_menu.tick(app.sh, app.ui_state.settings.quick_access_timeout_s, app.doc.scan == .Running) is .Some(act) {
             handle_quick_key(act, mut app)
             changed = true
         }
@@ -348,6 +349,27 @@ fn tick_scrolling(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandHo
     changed
 }
 
+/// The session file only knows whether a scan was still missing. Every session is saved through here.
+fn pack_scan(mut doc: spattershot.core.Document) { doc.unscanned = doc.scan != .Done }
+
+fn save_session(mut doc: spattershot.core.Document, ui_state: UiState, pending_capture: bool, pending_window_capture: bool, waiting_permission: bool) -> bool needs { std.sys.Fs, std.sys.Env } {
+    pack_scan(mut doc)
+    save_resume_session(doc, ui_state, pending_capture, pending_window_capture, waiting_permission)
+}
+
+/// An image whose scan was not finished, or that an older version saved, is checked again. `rescan` is the user's choice to look for secrets; `follow_scan` then starts the scan.
+fn unpack_scan(mut doc: spattershot.core.Document, rescan: bool) {
+    doc.scan = if !doc.unscanned { .Done } else if rescan { .Running } else { .Unchecked }
+}
+
+/// A stored capture may come from a version that also stored unchecked images, so it is scanned like a new one.
+fn scan_opened_recent(mut app: AppState) needs { spattershot.native.Sys } {
+    // False when the file could not be opened and another image is still there.
+    let opened = app.ui_state.has_image && app.doc.scan == .Unchecked && app.doc.version() == app.doc.stored_version
+    if opened && app.ui_state.settings.auto_redact_on_capture { start_scan(mut app) }
+    if opened { app.ui_state.status_msg = with_scan(app.ui_state.status_msg, app.doc.scan) }
+}
+
 /// Puts the result of a scan into the document. False when it could not be read: the image stays unchecked.
 fn apply_scan_result(json: Option<str>, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
     let read: Option<Vec<spattershot.core.OcrLine>> = match json {
@@ -355,19 +377,23 @@ fn apply_scan_result(json: Option<str>, mut doc: spattershot.core.Document, mut 
         .None => .None
     }
     let .Some(lines) = move read else {
+        doc.scan = .Failed
         ui_state.status_msg = SCAN_FAILED
         ui_state.show_toast(SCAN_FAILED, std.perf.now_ns())
         // An action that waited for the scan does not run on an unchecked image.
         ui_state.quick_menu.pending = .None
         return false
     }
-    doc.unscanned = false
+    let was_stored = doc.version() == doc.stored_version
+    doc.scan = .Done
     doc.set_ocr_lines_and_apply(move lines, ui_state.settings.filter)
     let hc = doc.auto_redacts.len()
-    ui_state.status_msg = if hc > 0u64 {
-        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
-    } else {
+    // Nothing changed in a capture that is already stored, so it does not get a second entry.
+    if was_stored && hc == 0u64 { doc.mark_stored() }
+    ui_state.status_msg = if QuickBadge.of(doc) == .Clean {
         "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
+    } else {
+        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
     }
     true
 }
@@ -379,7 +405,6 @@ fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandH
     if ready_job > 0u64 {
         let json_opt = spattershot.native.ocr_take_result()
         if ready_job == app.active_ocr_job && app.ui_state.has_image {
-            app.ui_state.ocr_scanning = false
             app.active_ocr_job = 0u64
             if apply_scan_result(json_opt, mut app.doc, mut app.ui_state) {
                 if app.ui_state.window_visible {
@@ -388,7 +413,7 @@ fn take_ocr_result(mut app: AppState) -> bool needs { ui.WindowHost, ui.WaylandH
                     app.ui_state.sync_from_doc(app.doc, app.doc.base.w, app.doc.base.h)
                 }
             }
-            quick_scan_done(app.doc.auto_redacts.len(), mut app)
+            quick_scan_done(mut app)
             changed = true
         }
     }

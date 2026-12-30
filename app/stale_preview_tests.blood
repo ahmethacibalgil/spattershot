@@ -6,11 +6,10 @@ const BEARER_JSON: str = "[{\"text\":\"Bearer tok_Live9988776655\",\"x\":0.1,\"y
 /// An open editor on a blank image that waits for its scan, in a window that is never on screen.
 fn editor_waiting_for_scan() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
     let doc = spattershot.core.Document.new(image.Image { w: 100u32, h: 100u32, pixels: Vec<u8>.filled(40000u64, 210u8) })
-    doc.unscanned = true
+    doc.scan = .Running
     let ui_state = UiState.new(spattershot.core.AppSettings.defaults())
     ui_state.has_image = true
     ui_state.window_visible = true
-    ui_state.ocr_scanning = true
     let app = AppState {
         doc: move doc, history: CaptureHistory.new(), cache: RenderCache {}, ui_state: move ui_state,
         sh: ui.Window.headless(.Dark), slot: ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }, running: true, active_ocr_job: 0u64,

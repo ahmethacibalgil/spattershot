@@ -187,7 +187,7 @@ pub fn run_retina_bench_and_headless_verify() -> u8 needs { std.sys.Stdio, std.s
     ui_state.history_idx = 2u64
     ui_state.tool = .Text
     ui_state.selected = .Some(.Manual { idx: 3u64 })
-    ui_state.toast_msg = "Copied clean EXIF-free PNG (142 KB)"
+    ui_state.toast_msg = "Copied clean PNG (142 KB)"
     refresh_texture(doc, mut cache, mut ui_state, mut sh, slot)
 
     // Zoom from Fit to 200% and back at 60 Hz steps: resampling and upload time per frame

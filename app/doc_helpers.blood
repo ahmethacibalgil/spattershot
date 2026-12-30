@@ -16,22 +16,30 @@ pub fn open_captured_document(move img: image.Image, allow_qa: bool, mut app: Ap
     app.doc.keep = allow_qa
 }
 
+/// Status bar text after another image became the open one, so it never keeps what was said about the last one.
+pub fn with_scan(head: str, scan: spattershot.core.ScanState) -> str {
+    match scan {
+        .Unchecked | .Failed => "${head} - not checked for secrets"
+        .Running => "${head} - scanning secrets locally..."
+        .Done => head.clone()
+    }
+}
+
 /// Looks for secrets in the open document. Until it is done, copying and saving wait.
 pub fn start_scan(mut app: AppState) needs { spattershot.native.Sys } {
     let jid = spattershot.native.ocr_start_async(
         app.doc.base.pixels.view_of(), app.doc.base.w.to_u64(), app.doc.base.h.to_u64(), app.ui_state.settings.ocr_accurate,
     )
     app.active_ocr_job = jid
-    app.ui_state.ocr_scanning = jid > 0u64
-    app.doc.unscanned = true
+    app.doc.scan = if jid > 0u64 { .Running } else { .Failed }
     if jid == 0u64 { app.ui_state.show_toast(SCAN_FAILED, std.perf.now_ns()) }
 }
 
 /// After another document became the open one: a running scan belongs to the old one, and a
-/// document whose scan was interrupted is scanned again.
+/// document whose scan was interrupted or failed is scanned again. One that was opened without a scan stays so.
 pub fn follow_scan(mut app: AppState) needs { spattershot.native.Sys } {
     cancel_ocr_and_qa_pending(mut app.active_ocr_job, mut app.ui_state)
-    if app.ui_state.has_image && app.doc.unscanned { start_scan(mut app) }
+    if app.ui_state.has_image && (app.doc.scan == .Running || app.doc.scan == .Failed) { start_scan(mut app) }
 }
 
 pub const SCAN_FAILED: str = "Could not look for secrets - check the image before you share it"
@@ -75,32 +83,19 @@ pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app:
         } else {
             app.ui_state.sync_from_doc(app.doc, w, h)
         }
-        if scan {
-            start_scan(mut app)
-        } else {
-            app.active_ocr_job = 0u64
-            app.ui_state.ocr_scanning = false
-        }
+        if scan { start_scan(mut app) }
         app.ui_state.quick_menu.show(
-            render_qa_thumbnail(app.doc), if app.ui_state.ocr_scanning { .Scanning } else if app.doc.unscanned { .Unchecked } else { .Clean },
+            render_qa_thumbnail(app.doc), QuickBadge.of(app.doc),
             app.ui_state.settings.quick_access_style == .Radial, app.ui_state.privacy_shield,
         )
-        app.ui_state.status_msg = if app.ui_state.ocr_scanning {
-            "Quick Access (${w}x${h}) - scanning secrets locally..."
-        } else {
-            "Quick Access (${w}x${h})"
-        }
+        app.ui_state.status_msg = with_scan("Quick Access (${w}x${h})", app.doc.scan)
     } else {
         app.ui_state.quick_menu.close()
         app.redraw()
         if scan {
             start_scan(mut app)
-            app.ui_state.status_msg = "Loaded ${w}x${h} - scanning secrets locally..."
-        } else {
-            app.active_ocr_job = 0u64
-            app.ui_state.ocr_scanning = false
-            app.ui_state.status_msg = "Loaded ${w}x${h}"
         }
+        app.ui_state.status_msg = with_scan("Loaded ${w}x${h}", app.doc.scan)
         show_editor_window(mut app)
     }
 }
@@ -357,7 +352,9 @@ pub fn switch_history_slot(target_idx: u64, mut app: AppState) needs { ui.Window
     app.ui_state.reset_zoom()
     app.redraw()
     follow_scan(mut app)
-    app.ui_state.show_toast("Capture ${target_idx + 1u64}/${app.history.len()}", std.perf.now_ns())
+    let at = "Capture ${target_idx + 1u64}/${app.history.len()}"
+    app.ui_state.status_msg = with_scan(at, app.doc.scan)
+    app.ui_state.show_toast(at, std.perf.now_ns())
 }
 
 /// The only way to show the editor: an old preview is drawn again first.
