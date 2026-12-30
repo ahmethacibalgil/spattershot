@@ -433,8 +433,10 @@ static bool read_area(const uint8_t *rgba, uint32_t full_w, uint32_t full_h, Ocr
     );
     if (!pgm) return false;
 
+    // One thread: on 2 cores several threads mostly waited for each other, and a screen full of text
+    // took 10 s instead of 4 s. The text it reads is the same.
     char *argv[] = {
-        "tesseract", "stdin", "stdout",
+        "env", "OMP_THREAD_LIMIT=1", "tesseract", "stdin", "stdout",
         "-l", (char *)g_tess_lang,
         "--psm", accurate ? "6" : "3",
         "tsv",

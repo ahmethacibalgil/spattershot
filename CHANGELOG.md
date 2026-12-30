@@ -23,6 +23,7 @@
 - A failed copy or save is always reported, and the quick menu stays open. "Saved & copied" appears only when both worked.
 - The status bar no longer keeps the message of the previous capture when you switch to another one.
 - Recent Captures keeps only images that were checked for secrets. It says so when "Hide Secrets Right After Capture" is off, and an image opened from it is checked again when that setting is on.
+- Linux: looking for secrets and reading text are several times faster on screens full of text. In a test on two processor cores, one such image took about 4 seconds instead of 10. The text that is read is the same.
 
 ## 1.1.3 - 2026-12-29
 
