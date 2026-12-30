@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/ahmethacibalgil/spattershot.svg)](https://bloodpkg.org/pkg/ahmethacibalgil/spattershot/)
+
 <p align="center">
   <img src="assets/AppIcon.png" alt="SpatterShot logo" width="128" />
 </p>
