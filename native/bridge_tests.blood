@@ -112,6 +112,18 @@ test "closing the area picker releases it only once" {
     provide { spattershot.native.Sys } { assert spattershot.native.picker_smoke_test() }
 }
 
+@target(os: "linux")
+test "tray initialization keeps one event pipe with or without an X11 status icon" {
+    // On Wayland, run with G_DEBUG=fatal-criticals to catch GtkStatusIcon startup errors.
+    provide { spattershot.native.Sys } {
+        let fd = spattershot.native.tray_init()
+        let again = spattershot.native.tray_init()
+        spattershot.native.tray_destroy()
+        assert fd >= 0
+        assert again == fd
+    }
+}
+
 test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
     let w: u32 = 80u32
     let h: u32 = 40u32
