@@ -3,6 +3,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gtk/gtk.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -449,8 +452,17 @@ static void *x11_hotkey_thread(void *arg) {
     return NULL;
 }
 
+static bool gtk_supports_status_icon(void) {
+#ifdef GDK_WINDOWING_X11
+    // GtkStatusIcon needs an XEmbed widget. DISPLAY can be set even when GTK uses Wayland.
+    return GDK_IS_X11_DISPLAY(gdk_display_get_default());
+#else
+    return false;
+#endif
+}
+
 static void init_gtk_tray_ui(void) {
-    if (g_tray_icon || !spatter_lnx_gtk_ensure()) return;
+    if (g_tray_icon || !spatter_lnx_gtk_ensure() || !gtk_supports_status_icon()) return;
     g_tray_menu = gtk_menu_new();
     add_tray_item(g_tray_menu, "Capture Area", SPATTER_TRAY_CAPTURE_AREA);
     add_tray_item(g_tray_menu, "Capture Window", SPATTER_TRAY_CAPTURE_WINDOW);
