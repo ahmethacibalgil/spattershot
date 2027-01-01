@@ -33,6 +33,7 @@
 ### Known limits
 - macOS: when the disk is almost full, macOS can delete the files that text recognition needs. The search for secrets then usually fails and says so, but in two tests it covered fewer secrets without a warning. Keep some disk space free, and look at the image yourself before you share it.
 - Very small text can still be misread. In the hardest test image, 230 of 252 secrets were covered.
+- macOS 26: in our test on a long image, text recognition returned 191 lines for 190, so copied text can hold a line twice. This did not happen on macOS 27.
 - The Windows changes and the Sway and Hyprland support were not tried on real desktops yet.
 
 ## 1.1.4 - 2026-12-30
