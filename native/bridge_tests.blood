@@ -137,7 +137,7 @@ test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
 }
 
 @derive(std.Json)
-struct ReadLine { text: str, x: f64, y: f64, w: f64, h: f64, other: bool = false }
+struct ReadLine { text: str, x: f64, y: f64, w: f64, h: f64, other: bool = false, part: u32 = 0u32 }
 
 /// Draws `n` numbered lines of about the same length and reads the image. Two of them have the same text.
 fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.Sys } {
@@ -151,6 +151,24 @@ fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.
         .Ok(json) => json
         .Err(e) => e.message
     }
+}
+
+/// Every reading of the rows that do not have exactly one line, for the message of a failed test.
+fn rows_not_read_once(all: Vec<ReadLine>, h: u32, n: u32) -> str {
+    let out = ""
+    for row in 0u32..n {
+        let drawn = (10u32 + row * 21u32).to_f64() + 10.0
+        let found = ""
+        let lines: u64 = 0u64
+        for i in 0..all.len() {
+            let middle = (1.0 - all[i].y - all[i].h * 0.5) * h.to_f64()
+            if middle <= drawn - 10.5 || middle > drawn + 10.5 { continue }
+            if !all[i].other { lines += 1u64 }
+            found = "${found} [${all[i].text} part ${all[i].part} other ${all[i].other} x ${all[i].x * 1440.0} w ${all[i].w * 1440.0} middle ${middle - drawn} h ${all[i].h * h.to_f64()}]"
+        }
+        if lines != 1u64 { out = "${out} row ${row}:${found}" }
+    }
+    return out
 }
 
 /// How many lines are read from an image with `n` lines of 12 px text. A failed scan is -1, not 0.
@@ -203,8 +221,9 @@ test "Vision OCR reads small text, and tall images of similar lines are read" {
             let all = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
             // The other readings of a line are in the list too, and say so.
             let lines: Vec<ReadLine> = []
-            for i in 0..all.len() { let l = all[i]; if !l.other { lines.push(ReadLine { text: l.text.clone(), x: l.x, y: l.y, w: l.w, h: l.h }) } }
+            for i in 0..all.len() { let l = all[i]; if !l.other { lines.push(ReadLine { text: l.text.clone(), x: l.x, y: l.y, w: l.w, h: l.h, part: l.part }) } }
             assert lines.len() * 100u64 >= n.to_u64() * 95u64
+            if lines.len() > n.to_u64() { assert rows_not_read_once(all.clone(), h, n) == "" }
             assert lines.len() <= n.to_u64()
             // The two lines with the same text are both there, from top to bottom, where they were drawn.
             let rows: Vec<u32> = [5u32, n - 5u32]
