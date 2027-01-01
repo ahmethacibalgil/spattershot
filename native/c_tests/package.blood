@@ -3,7 +3,7 @@
 /// app does not depend on this package.
 Package {
     name: "spattershot.native_c_tests"
-    version: "1.1.4"
+    version: "1.1.5"
     src: "."
     caps: []
     test_caps: [.Stdio]

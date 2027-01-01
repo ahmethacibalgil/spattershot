@@ -1,5 +1,5 @@
 Name:           spattershot
-Version:        %{?_spatter_version}%{!?_spatter_version:1.1.4}
+Version:        %{?_spatter_version}%{!?_spatter_version:1.1.5}
 Release:        1%{?dist}
 Summary:        0-Network GPU auto-redact screenshot studio
 License:        MIT
@@ -51,6 +51,9 @@ install -m 0644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/%{name}/LI
 /usr/share/icons/hicolor/512x512/apps/spattershot.png
 
 %changelog
+* Fri Jan 01 2027 Ahmet Faruk Hacibalgil - 1.1.5-1
+- Reads text that was skipped before and finds more secrets; captures the right monitor
+
 * Wed Dec 30 2026 Ahmet Faruk Hacibalgil - 1.1.4-1
 - Finds secrets in long and very large images; calls an image clean only after a finished scan
 

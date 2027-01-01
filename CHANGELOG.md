@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.5 - 2027-01-01
 
 ### Fixed
 - Turning a kind of secret on or off under "Secrets to Find" no longer resets the redactions you changed: their size, style, and the ones you switched off stay, undo still works, and Auto-Redact stays off if you turned it off. A redaction that you deleted comes back.

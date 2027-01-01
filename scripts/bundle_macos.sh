@@ -9,7 +9,7 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
-VERSION="1.1.4"
+VERSION="1.1.5"
 # The Blood compiler builds for this version. Info.plist, the cask, and the README name it too.
 MIN_MACOS="15.0"
 
