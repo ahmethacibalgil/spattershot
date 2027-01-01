@@ -153,7 +153,8 @@ fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.
     }
 }
 
-/// Every reading of the rows that do not have exactly one line, for the message of a failed test.
+/// Every reading of the rows that do not have exactly one line, for the message of a failed test,
+/// which shows only the first 200 bytes.
 fn rows_not_read_once(all: Vec<ReadLine>, h: u32, n: u32) -> str {
     let out = ""
     for row in 0u32..n {
@@ -164,7 +165,11 @@ fn rows_not_read_once(all: Vec<ReadLine>, h: u32, n: u32) -> str {
             let middle = (1.0 - all[i].y - all[i].h * 0.5) * h.to_f64()
             if middle <= drawn - 10.5 || middle > drawn + 10.5 { continue }
             if !all[i].other { lines += 1u64 }
-            found = "${found} [${all[i].text} part ${all[i].part} other ${all[i].other} x ${all[i].x * 1440.0} w ${all[i].w * 1440.0} middle ${middle - drawn} h ${all[i].h * h.to_f64()}]"
+let kind = if all[i].other { "other" } else { "line" }
+            let left = (all[i].x * 1440.0).to_i64()
+            let right = ((all[i].x + all[i].w) * 1440.0).to_i64()
+            let high = (all[i].h * h.to_f64()).to_i64()
+            found = "${found} ${kind} ${all[i].part} x${left}-${right} y${(middle - drawn).to_i64()} h${high} ${all[i].text}"
         }
         if lines != 1u64 { out = "${out} row ${row}:${found}" }
     }
