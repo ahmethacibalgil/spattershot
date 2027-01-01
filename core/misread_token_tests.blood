@@ -181,3 +181,43 @@ test "misread token: every end that is long enough stays covered, as before" {
     }
     assert open == ""
 }
+
+/// How many of 400 random tokens stay readable in part, in percent. The last `end` characters stand
+/// after a space; with `end` 0 one character of the body is misread instead.
+priv fn open_share(prefix: str, body: u64, alphabet: str, end: u64) -> u64 {
+    let seed: u64 = 87u64 + end
+    let open: u64 = 0u64
+    for _ in 0u64..400u64 {
+        let text = prefix.clone()
+        for _ in 0u64..body {
+            seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+            let k = seed / 65536u64 % alphabet.len()
+            text = "${text}${alphabet[k..(k + 1u64)]}"
+        }
+        let n = text.len()
+        seed = (seed * 1103515245u64 + 12345u64) % 2147483648u64
+        let bad = prefix.len() + seed / 65536u64 % body
+        let shown = if end > 0u64 { "${text[0u64..(n - end)]} ${text[(n - end)..n]}" } else { "${text[0u64..bad]}l${text[(bad + 1u64)..n]}" }
+        if seen_on_image("use ${shown} now") != "use now" { open += 1u64 }
+    }
+    open / 4u64
+}
+
+test "misread token: the short end of a token of any length is mostly covered" {
+    let alnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    let too_open = ""
+    for (raw, body) in [("gs~k_", 52u64), ("sk-~proj-", 48u64), ("xa~i-", 80u64), ("sk~_live_", 24u64), ("gl~pat-", 20u64)] {
+        for (end, most) in [(8u64, 3u64), (6u64, 6u64), (4u64, 20u64), (3u64, 40u64)] {
+            let share = open_share(raw.replace("~", ""), body, alnum, end)
+            if share > most { too_open = "${too_open}${raw} last ${end}: ${share}%\n" }
+        }
+    }
+    let share = open_share("AK~IA".replace("~", ""), 16u64, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 0u64)
+    if share > 1u64 { too_open = "${too_open}AKIA misread: ${share}%\n" }
+    assert too_open == ""
+}
+
+test "a call whose parentheses were read as a zero is no password" {
+    assert !looks_like_secret_value("getpass()") && !looks_like_secret_value("getpass0")
+    assert looks_like_secret_value("getpass07") && looks_like_secret_value("sunshine0")
+}

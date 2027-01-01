@@ -92,14 +92,7 @@ if grep -aq "built without the wgpu-native" "$ROOT/dist/linux/spattershot"; then
   exit 1
 fi
 
-echo "==> Auditing ELF DT_NEEDED for 0-Network compliance"
-if command -v readelf >/dev/null 2>&1; then
-  NEEDED="$(readelf -d "$ROOT/dist/linux/spattershot" | grep '(NEEDED)' || true)"
-  echo "$NEEDED"
-  if echo "$NEEDED" | grep -iE 'libcurl|libssl|libcrypto|libnghttp2|libsoup|libwebkit|libssh|libgnutls'; then
-    echo "error: forbidden network library linked in SpatterShot binary!" >&2
-    exit 1
-  fi
-fi
+echo "==> Verifying that the binary cannot use the network"
+"$ROOT/scripts/check_network.sh" "$ROOT/dist/linux/spattershot"
 
 echo "==> Built: $ROOT/dist/linux/spattershot"

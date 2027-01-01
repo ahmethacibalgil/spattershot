@@ -99,3 +99,30 @@ test "token prefixes: a Google token with dots is covered to its end" {
     }
     assert wrong == ""
 }
+
+test "table border: a secret that touches a border is found" {
+    let missed = ""
+    for raw in ["AK~IAZX12CV34BN56QW78", "gh~p_ehGAkWvj7FAc9QeWJKY40uvSwMFLZDe1f8rE", "sh~pat_9c1e4a7f2b8d6035e1f7a9c3b5d20846", "jane.roe@example.com", "203.0.114.7", "TR330006100519786457841326"] {
+        let s = raw.replace("~", "")
+        for shown in ["|${s}", "│${s}", "┃${s}", "║${s}", "${s}|", "${s}│", "|${s}|", "||${s}", "key|${s}", "key│${s}|", "${s}|active", "|\"${s}\"|", "¦${s}"] {
+            let lines: Vec<OcrLine> = [line_of(shown.clone())]
+            if kind_of(shown) is .None || detect_redactions_from_lines(lines, 2000u32, 400u32).len() != 1u64 { missed = "${missed}${shown}\n" }
+        }
+    }
+    assert missed == ""
+}
+
+test "table border: ordinary cells stay visible" {
+    let hidden = ""
+    for s in [
+        "|name|", "│id│", "|active|eu-west-1|", "a||b", "cat|grep", "|1.24.3|", "ps|awk|sort", "|2026-12-28|", "|---|---|", "├──src", "└──main.blood", "|9f8c2e71ab34d05c6e7f8091a2b3c4d5e6f70812|", "|ASIA|",
+    ] {
+        if kind_of(s) is .Some(_) { hidden = "${hidden}${s}\n" }
+    }
+    assert hidden == ""
+}
+
+/// One word as one line of an image.
+priv fn line_of(word: str) -> OcrLine {
+    OcrLine { text: word.clone(), x: 0.1, y: 0.5, w: 0.3, h: 0.05, tokens: [OcrToken { text: word.clone(), x: 0.1, y: 0.5, w: 0.3, h: 0.05 }] }
+}

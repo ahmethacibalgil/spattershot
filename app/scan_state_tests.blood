@@ -12,7 +12,7 @@ test "scan state: a new image is not stored before a scan has finished" {
 test "scan state: a capture that was never scanned is not called clean" {
     provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
         let app = editor_waiting_for_scan()
-        app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, quick_access_enabled: true, ..app.ui_state.settings }
+        app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, quick_access_enabled: true, ..app.ui_state.settings.clone() }
         open_captured_document(grey_image(), true, mut app)
         assert app.ui_state.quick_menu.badge == .Unchecked
         assert !app.doc.wants_storing()
@@ -32,8 +32,34 @@ test "scan state: the badge follows the state of the document" {
     assert QuickBadge.of(doc) == .Redacted(1u64)
 }
 
+test "scan state: an image that was partly read is neither clean nor stored, and is scanned again after a restart" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = editor_waiting_for_scan()
+        app.doc.keep = true
+        let email = "{\"text\":\"anna@firma-mail.com\",\"x\":0.1,\"y\":0.8,\"w\":0.5,\"h\":0.05,\"tokens\":[{\"text\":\"anna@firma-mail.com\",\"x\":0.1,\"y\":0.8,\"w\":0.5,\"h\":0.05}]}"
+        let unread = "{\"unread\":true,\"text\":\"\",\"x\":0.1,\"y\":0.3,\"w\":0.5,\"h\":0.05,\"tokens\":[]}"
+        assert apply_scan_result(.Some("[${email},${unread}]"), mut app.doc, mut app.ui_state)
+        assert app.doc.scan == .Partial && !app.doc.wants_storing()
+        assert QuickBadge.of(app.doc) == .Partial(1u64)
+        // The pill in the ring is 112 points wide: 22 letters.
+        assert QuickBadge.of(app.doc).label().len() <= 22u64
+        assert app.ui_state.status_msg == "Detected 1 secret(s), but some text could not be read - look at it yourself"
+        pack_scan(mut app.doc)
+        unpack_scan(mut app.doc, false)
+        assert app.doc.scan == .Unchecked
+
+        let other = editor_waiting_for_scan()
+        assert apply_scan_result(.Some("[${unread}]"), mut other.doc, mut other.ui_state)
+        assert QuickBadge.of(other.doc) == .Partial(0u64)
+        assert other.ui_state.status_msg.ends_with("some text could not be read, look at it yourself")
+        // The next scan read everything
+        assert apply_scan_result(.Some("[${email}]"), mut app.doc, mut app.ui_state)
+        assert app.doc.scan == .Done
+    }
+}
+
 test "scan state: only a finished scan allows storing" {
-    let states: [spattershot.core.ScanState; 4] = [.Unchecked, .Running, .Failed, .Done]
+    let states: [spattershot.core.ScanState; 5] = [.Unchecked, .Running, .Failed, .Partial, .Done]
     for s in states {
         let doc = spattershot.core.Document.new(grey_image())
         doc.keep = true
@@ -45,7 +71,7 @@ test "scan state: only a finished scan allows storing" {
 test "scan state: an image opened without a scan does not claim to be checked" {
     provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
         let app = editor_waiting_for_scan()
-        app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, ..app.ui_state.settings }
+        app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, ..app.ui_state.settings.clone() }
         // The scan of the image before it is still running.
         app.active_ocr_job = 7u64
         open_document_from_image(grey_image(), mut app)
@@ -66,7 +92,7 @@ test "scan state: undo, crop and a new filter do not change what is known about 
         assert doc.scan == s
         assert doc.undo() && doc.scan == s
         assert doc.redo() && doc.scan == s
-        doc.reapply_filter(spattershot.core.SecretFilter {})
+        let _ = doc.reapply_filter(spattershot.core.SecretFilter {})
         assert doc.scan == s
     }
 }
@@ -123,7 +149,7 @@ test "scan state: saving and resuming a session carry the state" {
         ]
         for c in cases {
             let app = editor_waiting_for_scan()
-            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, ..app.ui_state.settings.clone() }
             app.doc = two_secrets()
             assert app.doc.delete_selection(.Auto { idx: 0u64 })
             app.doc.scan = c.0
@@ -143,7 +169,7 @@ test "scan state: a capture opened from Recent Captures is scanned only when the
     provide { ui.WindowHost, spattershot.native.Sys } {
         for on in [false, true] {
             let app = editor_waiting_for_scan()
-            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: on, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: on, ..app.ui_state.settings.clone() }
             app.doc.scan = .Unchecked
             app.doc.keep = true
             // Opening failed and another image is still there: nothing happens.
@@ -206,7 +232,7 @@ test "scan state: Recent Captures says when new captures are not kept" {
     for filled in [false, true] {
         if filled { s.recent.items.push(RecentItem { id: "2026-12-28_14-05-33" }) }
         for scans in [false, true] {
-            s.settings = spattershot.core.AppSettings { auto_redact_on_capture: scans, ..s.settings }
+            s.settings = spattershot.core.AppSettings { auto_redact_on_capture: scans, ..s.settings.clone() }
             let scene = ui.Scene.open_in<Msg>(2, 128, 860.0, 520.0)
             let sh = ui.FakeShell {}
             let _ = scene.step_with(s, mut sh, ui.OutlineText { advance: 7.0 }, draw_recent_popover)

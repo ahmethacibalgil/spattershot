@@ -13,12 +13,15 @@ pub struct AppState {
     pub running: bool
     /// Text recognition whose result is still awaited; 0 for none.
     pub active_ocr_job: u64
+    /// When the open image stops waiting for that result.
+    pub ocr_deadline_ns: u64
     pub timer: TimerState
     pub scroll: ScrollSession
     pub pins: Vec<PinEntry>
     /// Version of the open capture that `tick_archive` last saw, and since when.
     pub archive_seen: u64
     pub archive_since_ns: u64
+    pub tray: TrayWatch = TrayWatch {}
 }
 
 /// Renders the document again and shows it in the editor.

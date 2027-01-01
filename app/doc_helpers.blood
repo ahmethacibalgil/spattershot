@@ -3,7 +3,7 @@ namespace spattershot.app
 
 pub fn persist_last_capture_rect(r: spattershot.core.ScreenRect, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
     ui_state.last_capture_rect = .Some(r)
-    ui_state.settings = spattershot.core.AppSettings { last_capture_rect: .Some(r), ..ui_state.settings }
+    ui_state.settings = spattershot.core.AppSettings { last_capture_rect: .Some(r), ..ui_state.settings.clone() }
     if !save_persisted_settings(ui_state.settings) {
         ui_state.show_toast("Failed to save settings", std.perf.now_ns())
     }
@@ -21,8 +21,15 @@ pub fn with_scan(head: str, scan: spattershot.core.ScanState) -> str {
     match scan {
         .Unchecked | .Failed => "${head} - not checked for secrets"
         .Running => "${head} - scanning secrets locally..."
+        .Partial => "${head} - some text could not be read, look at it yourself"
         .Done => head.clone()
     }
+}
+
+/// How long an image waits for its scan. The first scan after a restart of the computer was seen to take 28 s,
+/// and images of 35 megapixels several seconds more. A result that comes later still counts.
+pub fn scan_limit_ns(w: u32, h: u32) -> u64 {
+    45_000_000_000u64 + w.to_u64() * h.to_u64() * 1_500u64
 }
 
 /// Looks for secrets in the open document. Until it is done, copying and saving wait.
@@ -31,6 +38,7 @@ pub fn start_scan(mut app: AppState) needs { spattershot.native.Sys } {
         app.doc.base.pixels.view_of(), app.doc.base.w.to_u64(), app.doc.base.h.to_u64(), app.ui_state.settings.ocr_accurate,
     )
     app.active_ocr_job = jid
+    app.ocr_deadline_ns = std.perf.now_ns() + scan_limit_ns(app.doc.base.w, app.doc.base.h)
     app.doc.scan = if jid > 0u64 { .Running } else { .Failed }
     if jid == 0u64 { app.ui_state.show_toast(SCAN_FAILED, std.perf.now_ns()) }
 }
@@ -43,6 +51,7 @@ pub fn follow_scan(mut app: AppState) needs { spattershot.native.Sys } {
 }
 
 pub const SCAN_FAILED: str = "Could not look for secrets - check the image before you share it"
+pub const SCAN_SLOW: str = "Looking for secrets takes too long - check the image yourself"
 
 /// Makes `img` the open document, with the quick menu or in the editor. `scan` looks for secrets.
 pub fn show_document(move img: image.Image, allow_qa: bool, scan: bool, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
@@ -128,11 +137,61 @@ pub fn apply_settings_change(re_filter_ocr: bool, mut app: AppState) needs { ui.
     }
     if app.ui_state.has_image {
         app.doc.apply_settings(app.ui_state.settings)
-        if re_filter_ocr && !app.doc.ocr_lines.is_empty() {
-            app.doc.reapply_filter(app.ui_state.settings.filter)
-        }
         app.redraw()
     }
+    if re_filter_ocr { refilter_images(mut app) }
+}
+
+/// Without the text of its scan an image cannot be searched again, so it counts as unchecked until the next scan.
+fn forget_lost_scan(mut doc: spattershot.core.Document, rescan: bool) -> bool {
+    if doc.scan != .Done || !doc.lines_lost { return false }
+    doc.scan = if rescan { .Running } else { .Unchecked }
+    true
+}
+
+/// Another filter applies to every image in memory, so none is called clean by what the old one found.
+fn refilter_images(mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys } {
+    let filter = app.ui_state.settings.filter
+    let rescan = app.ui_state.settings.auto_redact_on_capture
+    // The slot of the open image holds an empty document, which nobody scanned.
+    for i in 0..app.history.docs.len() {
+        if !forget_lost_scan(mut app.history.docs[i], rescan) { let _ = app.history.docs[i].widen_filter(filter) }
+    }
+    for i in 0..app.pins.len() {
+        // A pin has no scan of its own.
+        if forget_lost_scan(mut app.pins[i].doc, false) { continue }
+        if app.pins[i].doc.widen_filter(filter) { app.pins[i].preview = .Some(render_doc_native(app.pins[i].doc, .None)) }
+    }
+    if !app.ui_state.has_image { return }
+    if forget_lost_scan(mut app.doc, rescan) {
+        if rescan { start_scan(mut app) }
+    } else if app.doc.reapply_filter(filter) {
+        drop_auto_selection(mut app.ui_state)
+    } else {
+        return
+    }
+    app.redraw()
+    app.ui_state.status_msg = scan_summary(app.doc)
+    if app.ui_state.quick_menu.active { app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), QuickBadge.of(app.doc)) }
+}
+
+/// After a search the automatic redactions can have other numbers.
+pub fn drop_auto_selection(mut ui_state: UiState) {
+    if ui_state.selected is .Some(.Auto { .. }) {
+        ui_state.selected = .None
+        ui_state.edit_drag = EditDrag {}
+    }
+}
+
+/// Status bar text about what is known of the secrets in an image.
+pub fn scan_summary(doc: spattershot.core.Document) -> str {
+    let ready = "Ready (${doc.base.w}x${doc.base.h})"
+    if doc.scan == .Partial && !doc.auto_redacts.is_empty() {
+        return "Detected ${doc.auto_redacts.len()} secret(s), but some text could not be read - look at it yourself"
+    }
+    if doc.scan != .Done { return with_scan(ready, doc.scan) }
+    if QuickBadge.of(doc) == .Clean { return "${ready} - no secrets detected" }
+    "Detected ${doc.auto_redacts.len()} secret(s) - click to edit, ${mod_key_label()}+C to copy"
 }
 
 pub fn mutate_selected_color(
@@ -169,7 +228,7 @@ pub fn mutate_selected_color(
             let cur = doc.auto_redacts[idx]
             if cur.solid_color == col { return false }
             let next = spattershot.core.AutoRedactItem {
-                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(), origin: cur.origin,
                 enabled: cur.enabled, style: cur.style, solid_color: col,
                 blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
             }
@@ -196,7 +255,7 @@ pub fn mutate_selected_redact_style(
             if idx >= doc.auto_redacts.len() { return false }
             let cur = doc.auto_redacts[idx]
             let next = spattershot.core.AutoRedactItem {
-                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(), origin: cur.origin,
                 enabled: true, style: .Some(st), solid_color: cur.solid_color,
                 blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
             }
@@ -228,7 +287,7 @@ pub fn mutate_selected_blur(mut doc: spattershot.core.Document, sel: spattershot
             let next_r = if raw < 16 { 16u32 } else if raw > 32 { 32u32 } else { raw.to_u32() }
             if next_r == base { return .None }
             let next = spattershot.core.AutoRedactItem {
-                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(), origin: cur.origin,
                 enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
                 blur_radius: next_r, pixelate_block: cur.pixelate_block,
             }
@@ -260,7 +319,7 @@ pub fn mutate_selected_pixelate(mut doc: spattershot.core.Document, sel: spatter
             let next_b = if raw < 16 { 16u32 } else if raw > 40 { 40u32 } else { raw.to_u32() }
             if next_b == base { return .None }
             let next = spattershot.core.AutoRedactItem {
-                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(),
+                rect: cur.rect, kind: cur.kind, preview: cur.preview.clone(), origin: cur.origin,
                 enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
                 blur_radius: cur.blur_radius, pixelate_block: next_b,
             }

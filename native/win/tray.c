@@ -227,6 +227,57 @@ static void try_apply_main_window_icon(void) {
     }
 }
 
+// A second start of the app hands over its file as WM_COPYDATA: a full path in UTF-16 without a zero at
+// the end, or nothing for "show the window".
+#define HANDOVER_KIND ((ULONG_PTR)0x53505452)  // "SPTR"
+enum { HANDOVER_MAX_CHARS = 32767 };
+
+// True when the window belongs to a process that runs the same program file as this one.
+static bool is_own_program(HWND hwnd) {
+    DWORD pid = 0;
+    if (!hwnd || !GetWindowThreadProcessId(hwnd, &pid) || pid == 0) return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process) return false;
+    wchar_t *names = (wchar_t *)calloc(2, (size_t)(HANDOVER_MAX_CHARS + 1) * sizeof(wchar_t));
+    bool same = false;
+    if (names) {
+        wchar_t *theirs = names, *ours = names + HANDOVER_MAX_CHARS + 1;
+        DWORD their_len = HANDOVER_MAX_CHARS + 1, our_len = HANDOVER_MAX_CHARS + 1;
+        same = QueryFullProcessImageNameW(process, 0, theirs, &their_len)
+            && QueryFullProcessImageNameW(GetCurrentProcess(), 0, ours, &our_len)
+            && CompareStringOrdinal(theirs, (int)their_len, ours, (int)our_len, TRUE) == CSTR_EQUAL;
+    }
+    free(names);
+    CloseHandle(process);
+    return same;
+}
+
+static bool take_handed_over(HWND sender, const COPYDATASTRUCT *data) {
+    if (!data || data->dwData != HANDOVER_KIND || !is_own_program(sender)) return false;
+    if (data->cbData == 0) {
+        tray_push((int32_t)SPATTER_TRAY_SHOW_EDITOR);
+        return true;
+    }
+    size_t chars = data->cbData / sizeof(wchar_t);
+    if (!data->lpData || data->cbData % sizeof(wchar_t) != 0 || chars > HANDOVER_MAX_CHARS) return false;
+    wchar_t *path = (wchar_t *)calloc(chars + 1, sizeof(wchar_t));
+    if (!path) return false;
+    memcpy(path, data->lpData, data->cbData);
+    bool full = wcslen(path) == chars && chars >= 3
+        && ((path[1] == L':' && path[2] == L'\\') || (path[0] == L'\\' && path[1] == L'\\'));
+    uint64_t len = 0;
+    char *utf8 = full ? spatter_wide_to_utf8(path, &len) : NULL;
+    free(path);
+    if (!utf8) return false;
+    AcquireSRWLockExclusive(&g_win_buf_lock);
+    free(g_opened_file);  // only the last of several files that arrive at once
+    g_opened_file = utf8;
+    g_opened_file_len = len;
+    ReleaseSRWLockExclusive(&g_win_buf_lock);
+    tray_push((int32_t)SPATTER_TRAY_FILE_ARRIVED);
+    return true;
+}
+
 static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_SPATTER_TRAY) {
         if (lp == WM_RBUTTONUP || lp == WM_CONTEXTMENU) {
@@ -236,10 +287,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         return 0;
     }
-    if (msg == (WM_USER + 102)) {
-        tray_push((int32_t)SPATTER_TRAY_SHOW_EDITOR);
-        return 0;
-    }
+    if (msg == WM_COPYDATA) return take_handed_over((HWND)wp, (const COPYDATASTRUCT *)lp) ? TRUE : FALSE;
     if (g_wm_taskbar_created != 0 && msg == g_wm_taskbar_created) {
         g_tray_added = Shell_NotifyIconW(NIM_ADD, &g_nid) != FALSE;
         return 0;
@@ -306,6 +354,8 @@ int32_t spatter_tray_poll_fd(void) {
     ReleaseSRWLockExclusive(&g_tray_lock);
     return code;
 }
+
+uint32_t spatter_tray_visible(void) { return g_tray_added ? 1u : 0u; }
 
 void spatter_tray_destroy(void) {
     if (g_tray_added) {
@@ -736,7 +786,6 @@ void spatter_clipboard_free(void) {
     ReleaseSRWLockExclusive(&g_win_buf_lock);
 }
 
-#define WM_SPATTER_ACTIVATE (WM_USER + 102)
 
 static void enable_dpi_awareness_once(void) {
     static bool s_done = false;
@@ -772,15 +821,47 @@ uint32_t spatter_single_instance_acquire(void) {
     HANDLE m = CreateMutexW(NULL, TRUE, L"Local\\SpatterShotSingleInstance");
     if (!m) return 0u;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = FindWindowW(L"SpatterShotTrayClass", NULL);
-        if (existing) {
-            PostMessageW(existing, WM_SPATTER_ACTIVATE, 0, 0);
-        }
         CloseHandle(m);
         return 0u;
     }
     g_single_mutex = m;
     return 1u;
+}
+
+uint32_t spatter_single_instance_hand_over(const uint8_t *path, uint64_t len) {
+    enum { TRIES = 30, TRY_EVERY_MS = 100, ANSWER_MS = 3000 };
+    wchar_t *full = NULL;
+    DWORD chars = 0;
+    if (len > 0) {
+        if (!path || len > HANDOVER_MAX_CHARS * 3u) return 0u;
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)len, NULL, 0);
+        wchar_t *given = n > 0 ? (wchar_t *)calloc((size_t)n + 1, sizeof(wchar_t)) : NULL;
+        full = (wchar_t *)calloc((size_t)HANDOVER_MAX_CHARS + 1, sizeof(wchar_t));
+        if (given && full && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (const char *)path, (int)len, given, n) == n) {
+            chars = GetFullPathNameW(given, HANDOVER_MAX_CHARS + 1, full, NULL);
+        }
+        free(given);
+        if (chars == 0 || chars > HANDOVER_MAX_CHARS) {
+            free(full);
+            return 0u;
+        }
+    }
+    // The receiver looks up which program this window belongs to.
+    HWND sender = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
+    COPYDATASTRUCT data = { HANDOVER_KIND, chars * (DWORD)sizeof(wchar_t), full };
+    DWORD_PTR taken = 0;
+    for (int i = 0; sender && !taken && i < TRIES; ++i) {
+        if (i > 0) Sleep(TRY_EVERY_MS);  // the other app may still be starting
+        HWND running = FindWindowW(L"SpatterShotTrayClass", NULL);
+        if (!running || !is_own_program(running)) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(running, &pid);
+        AllowSetForegroundWindow(pid);
+        if (!SendMessageTimeoutW(running, WM_COPYDATA, (WPARAM)sender, (LPARAM)&data, SMTO_ABORTIFHUNG, ANSWER_MS, &taken)) break;
+    }
+    if (sender) DestroyWindow(sender);
+    free(full);
+    return taken ? 1u : 0u;
 }
 
 void spatter_single_instance_release(void) {
@@ -791,27 +872,8 @@ void spatter_single_instance_release(void) {
     }
 }
 
-void spatter_install_open_file_handler(void) {
-    // Capture first command-line argument if it points to an existing file (supports spaces and Unicode).
-    int argc = 0;
-    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (!argv) return;
-    if (argc >= 2 && argv[1][0] != L'-') {
-        DWORD attrs = GetFileAttributesW(argv[1]);
-        if (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
-            uint64_t len = 0;
-            char *utf8 = spatter_wide_to_utf8(argv[1], &len);
-            if (utf8) {
-                AcquireSRWLockExclusive(&g_win_buf_lock);
-                free(g_opened_file);
-                g_opened_file = utf8;
-                g_opened_file_len = len;
-                ReleaseSRWLockExclusive(&g_win_buf_lock);
-            }
-        }
-    }
-    LocalFree(argv);
-}
+// The app opens the file on its own command line itself.
+void spatter_install_open_file_handler(void) {}
 
 uint64_t spatter_poll_opened_file_len(void) {
     AcquireSRWLockShared(&g_win_buf_lock);

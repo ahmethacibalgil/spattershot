@@ -51,7 +51,9 @@ pub fn tip_text(id: ui.Id, s: UiState) -> str {
     if id == tools.child("t_picker") { return with_keys("Color picker: click to copy the color", "I") }
     if id == tools.child("t_ruler") { return with_keys("Ruler: point at a gap or drag to measure, click to copy", "M") }
 
-    if id == sub.child("auto_btn") { return with_keys("Hide detected keys, emails and other secrets", "R") }
+    if id == sub.child("auto_btn") {
+        return with_keys(if s.scan == .Unchecked || s.scan == .Failed { "Look for secrets in this image and hide them" } else { "Hide detected keys, emails and other secrets" }, "R")
+    }
     if id == sub.child("pin_btn") { return with_keys("Keep this image floating above other windows", "Cmd+P") }
     if id == sub.child("ocr_btn") { return with_keys("Copy the text and QR codes in this image", "Cmd+Shift+C") }
     if id == sub.child("t_frame") { return with_keys("Add a background, padding and shadow", "G") }

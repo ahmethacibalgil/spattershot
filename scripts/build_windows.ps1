@@ -62,11 +62,16 @@ function Test-ZeroNetworkPeImports {
     }
     $Dumpbin = Get-Command dumpbin -ErrorAction SilentlyContinue
     $LlvmObjdump = Get-Command llvm-objdump -ErrorAction SilentlyContinue
-    if (-not $Dumpbin -and -not $LlvmObjdump) { return }
+    if (-not $Dumpbin -and -not $LlvmObjdump) {
+        throw "dumpbin or llvm-objdump is needed to check $BinaryPath for network access."
+    }
     $ImpOut = if ($Dumpbin) {
         (& $Dumpbin.Source /nologo /dependents $BinaryPath) -join "`n"
     } else {
         (& $LlvmObjdump.Source -p $BinaryPath) -join "`n"
+    }
+    if ($LASTEXITCODE -ne 0 -or $ImpOut -notmatch "(?i)kernel32\.dll") {
+        throw "The imports of $BinaryPath could not be read."
     }
     foreach ($Dll in $ForbiddenNetDlls) {
         if ($ImpOut -match [regex]::Escape($Dll)) {

@@ -29,7 +29,12 @@ fn AccGrid.cell(g: AccGrid, i: u64) -> spattershot.core.PxRect {
     spattershot.core.PxRect.new(n / rows * w, g.row / 2u32 + n % rows * g.row, w, g.row)
 }
 
-struct LargeImage { name: str, grid: AccGrid }
+/// Slanted, half transparent words over the lines. With `step` 0 there is one in the middle, else one
+/// every `step` pixels down and twice as far across.
+@derive(Copy)
+struct AccMark { font: u32, degrees: f64, step: u32 }
+
+struct LargeImage { name: str, grid: AccGrid, mark: Option<AccMark> = .None }
 
 struct LargeScore {
     covered: u64 = 0u64
@@ -38,6 +43,7 @@ struct LargeScore {
     /// Lines that text recognition returned, out of `lines` drawn.
     read: u64 = 0u64
     lines: u64 = 0u64
+    unread: u64 = 0u64
     false_alarms: Vec<str> = []
 }
 
@@ -128,11 +134,16 @@ pub fn run_accuracy(show_held_out: bool) -> u8 needs { std.sys.Stdio, spattersho
     write_line("== Large images: text of the first group, light and dark")
     let code = 0u8
     let images = large_images()
+    let hard = hard_images()
+    for i in 0..hard.len() { images.push(LargeImage { name: hard[i].name.clone(), grid: hard[i].grid, mark: hard[i].mark }) }
     for i in 0..images.len() {
-        let score = check_large(images[i].grid)
+        let score = check_large(images[i])
         write_line(large_result(images[i].name, score))
         match score {
-            .Ok(s) => { for f in 0..s.false_alarms.len() { write_line("  false alarm: ${s.false_alarms[f]}") } }
+            .Ok(s) => {
+                if s.unread > 0u64 { write_line("    rows that could not be read: ${s.unread}") }
+                for f in 0..s.false_alarms.len() { write_line("  false alarm: ${s.false_alarms[f]}") }
+            }
             .Err(_) => { code = 1u8 }
         }
     }
@@ -152,6 +163,18 @@ fn large_images() -> Vec<LargeImage> {
         }
     }
     out
+}
+
+/// The same lines in small text, which fills the screen of a laptop, and under watermarks. Text
+/// recognition skips or confuses lines there.
+fn hard_images() -> Vec<LargeImage> {
+    [
+        LargeImage { name: "2880x1800 small", grid: AccGrid { w: 2880u32, h: 1800u32, font: 14u32, row: 21u32, columns: 3u32, left: 30u32 } },
+        LargeImage { name: "3024x1964 watermarks", grid: AccGrid { w: 3024u32, h: 1964u32, font: 28u32, row: 56u32, columns: 1u32, left: 84u32 }, mark: .Some(AccMark { font: 70u32, degrees: 3.0, step: 300u32 }) },
+        LargeImage { name: "3840x2160 watermarks", grid: AccGrid { w: 3840u32, h: 2160u32, font: 28u32, row: 42u32, columns: 1u32, left: 106u32 }, mark: .Some(AccMark { font: 70u32, degrees: 25.0, step: 300u32 }) },
+        LargeImage { name: "3840x2160 wide watermarks", grid: AccGrid { w: 3840u32, h: 2160u32, font: 28u32, row: 63u32, columns: 1u32, left: 106u32 }, mark: .Some(AccMark { font: 70u32, degrees: 25.0, step: 600u32 }) },
+        LargeImage { name: "2880x4000 one watermark", grid: AccGrid { w: 2880u32, h: 4000u32, font: 28u32, row: 56u32, columns: 1u32, left: 80u32 }, mark: .Some(AccMark { font: 300u32, degrees: 25.0, step: 0u32 }) },
+    ]
 }
 
 /// `n` lines of the first group: a secret, an ordinary line, a secret, and so on, over and over.
@@ -178,15 +201,18 @@ fn large_lines(n: u64) -> Vec<AccLine> {
 }
 
 /// Both themes of one large image together, or why there is no result.
-fn check_large(g: AccGrid) -> Result<LargeScore, str> needs { spattershot.native.Sys } {
+fn check_large(image: LargeImage) -> Result<LargeScore, str> needs { spattershot.native.Sys } {
+    let g = image.grid
     let lines = large_lines(g.cells())
     let score = LargeScore {}
     for dark in [false, true] {
-        let got = match read_screen(g, lines, dark) {
+        let got = match read_screen(g, lines, dark, image.mark) {
             .Ok(r) => r
             .Err(why) => return .Err(why)
         }
-        score.read += got.lines.len()
+        for i in 0..got.lines.len() {
+            if got.lines[i].unread { score.unread += 1u64 } else if !got.lines[i].other { score.read += 1u64 }
+        }
         score.lines += lines.len()
         for i in 0..lines.len() {
             if lines[i].from == lines[i].to { score.ordinary += 1u64; continue }
@@ -199,7 +225,7 @@ fn check_large(g: AccGrid) -> Result<LargeScore, str> needs { spattershot.native
     .Ok(move score)
 }
 
-/// scripts read this line.
+/// Scripts that compare the numbers read this line.
 fn large_result(name: str, score: Result<LargeScore, str>) -> str {
     match score {
         .Ok(s) => "  Image ${name}: ${s.covered} of ${s.secrets} covered, false alarms ${s.false_alarms.len()} of ${s.ordinary}, lines read ${s.read} of ${s.lines}"
@@ -248,7 +274,7 @@ fn rules_find(l: AccLine) -> bool {
 fn check_screen(lines: [AccLine], style: AccStyle) -> Option<Vec<(bool, str)>> needs { spattershot.native.Sys } {
     let row = style.font * 3u32
     let g = AccGrid { w: ACC_W, h: row * lines.len().to_u32() + row, font: style.font, row, columns: 1u32, left: 40u32 }
-    let got = match read_screen(g, lines, style.dark) {
+    let got = match read_screen(g, lines, style.dark, .None) {
         .Ok(r) => r
         .Err(_) => return .None
     }
@@ -268,12 +294,13 @@ fn check_screen(lines: [AccLine], style: AccStyle) -> Option<Vec<(bool, str)>> n
 }
 
 /// Draws all lines, reads the image, and looks for secrets in it. The image is freed on return.
-fn read_screen(g: AccGrid, lines: [AccLine], dark: bool) -> Result<AccReading, str> needs { spattershot.native.Sys } {
+fn read_screen(g: AccGrid, lines: [AccLine], dark: bool, mark: Option<AccMark>) -> Result<AccReading, str> needs { spattershot.native.Sys } {
     let screen = acc_blank(g.w, g.h, dark)
     for i in 0..lines.len() {
         let c = g.cell(i)
         acc_draw(mut screen, g.w, g.h, c.x + g.left, c.y + (g.row - g.font) / 4u32, lines[i].text, g.font, dark)
     }
+    if mark is .Some(m) { draw_marks(mut screen, g.w, g.h, m, dark) }
     let json = match try spattershot.native.ocr_rgba_json(screen.view_of(), g.w.to_u64(), g.h.to_u64()) {
         .Ok(t) => t
         .Err(_) => return .Err(OCR_FAILED)
@@ -281,6 +308,52 @@ fn read_screen(g: AccGrid, lines: [AccLine], dark: bool) -> Result<AccReading, s
     let .Some(read) = spattershot.core.parse_ocr_lines(json) else { return .Err(OCR_UNREADABLE) }
     let found = spattershot.core.detect_redactions_from_lines_filtered(read, g.w, g.h, spattershot.core.SecretFilter {})
     .Ok(AccReading { lines: move read, found: move found })
+}
+
+/// Draws the watermarks at a quarter of the strength of the text.
+fn draw_marks(mut px: Vec<u8>, w: u32, h: u32, m: AccMark, dark: bool) needs { spattershot.native.Sys } {
+    let (word_w, word_h) = (m.font * 9u32, m.font * 3u32 / 2u32)
+    let word = acc_blank(word_w, word_h, dark)
+    acc_draw(mut word, word_w, word_h, m.font / 4u32, m.font / 8u32, "CONFIDENTIAL", m.font, dark)
+    if m.step == 0u32 {
+        stamp(mut px, w, h, word, word_w, word_h, w / 2u32, h / 2u32, m.degrees)
+        return
+    }
+    let y = m.step / 2u32
+    while y < h {
+        let x = if (y / m.step) % 2u32 == 0u32 { m.step } else { m.step * 2u32 }
+        while x < w {
+            stamp(mut px, w, h, word, word_w, word_h, x, y, m.degrees)
+            x += m.step * 2u32
+        }
+        y += m.step
+    }
+}
+
+/// Mixes `word`, turned to the left around its middle, into the image with the middle at (`cx`, `cy`).
+fn stamp(mut px: Vec<u8>, w: u32, h: u32, word: [u8], word_w: u32, word_h: u32, cx: u32, cy: u32, degrees: f64) {
+    let angle = degrees * std.f64.PI / 180.0
+    let (c, s) = (std.f64.cos(angle), std.f64.sin(angle))
+    let reach = (word_w / 2u32 + word_h).to_i32()
+    for dy in (0 - reach)..reach {
+        let y = cy.to_i32() + dy
+        if y < 0 || y >= h.to_i32() { continue }
+        for dx in (0 - reach)..reach {
+            let x = cx.to_i32() + dx
+            if x < 0 || x >= w.to_i32() { continue }
+            let u = (dx.to_f64() * c - dy.to_f64() * s + word_w.to_f64() * 0.5).floor().to_i32()
+            let v = (dx.to_f64() * s + dy.to_f64() * c + word_h.to_f64() * 0.5).floor().to_i32()
+            if u < 0 || v < 0 || u >= word_w.to_i32() || v >= word_h.to_i32() { continue }
+            let from = (v.to_u64() * word_w.to_u64() + u.to_u64()) * 4u64
+            let p = (y.to_u64() * w.to_u64() + x.to_u64()) * 4u64
+            // Only the letters differ from the background, which is the first pixel of the word.
+            let ink = word[from].to_i32() - word[0].to_i32()
+            for k in 0u64..3u64 {
+                let v = px[p + k].to_i32() + ink / 4
+                px[p + k] = (if v < 0 { 0 } else if v > 255 { 255 } else { v }).to_u8()
+            }
+        }
+    }
 }
 
 fn redacted_in(cell: spattershot.core.PxRect, found: [spattershot.core.RedactSuggestion]) -> bool {

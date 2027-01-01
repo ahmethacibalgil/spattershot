@@ -1,0 +1,18 @@
+/// A second start of the Linux app hands its file to the running one.
+/// The checks are in handover_check.c. A result other than 0 is the line there that failed.
+namespace spattershot.native_c_tests
+
+extern service HandoverC {
+    fn messages() -> i32 = "handover_messages";
+    fn private_only() -> i32 = "handover_private";
+}
+
+@target(os: "macos")
+test "handover: a second start hands over its file, or asks for the window" {
+    provide { HandoverC } { assert HandoverC.messages() == 0 }
+}
+
+@target(os: "macos")
+test "handover: only a folder and a pipe of this user are used" {
+    provide { HandoverC } { assert HandoverC.private_only() == 0 }
+}

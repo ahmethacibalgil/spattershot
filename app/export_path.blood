@@ -18,6 +18,25 @@ pub enum CopyResult {
 
 pub struct SavedFile { pub path: str, pub kb: u64, pub ext: str }
 
+pub enum SaveResult {
+    /// Nobody asked for a file.
+    Skipped
+    Saved(SavedFile)
+    Failed(SaveFault)
+}
+
+fn save_fault_text(why: SaveFault, dir: str) -> str {
+    match why {
+        .NoHome => "your home folder was not found"
+        .Encode => "the image could not be turned into a file"
+        .DiskFull => "the disk is full"
+        .Denied => "no permission to write to ${dir}"
+        .NoFolder => "the folder ${dir} is missing"
+        .NotFull => "${dir} is not a full path to a folder on this computer"
+        .Other => "could not write to ${dir}"
+    }
+}
+
 /// What the user is told. `text` goes into the notification and `status` into the status bar.
 pub struct ExportNote {
     pub text: str
@@ -30,10 +49,14 @@ pub struct ExportNote {
 /// Follows the result in the message of an image that no finished scan has checked.
 const UNCHECKED: str = " - not checked for secrets, look before sharing"
 
-/// The note of an image that left the app; a warning unless the scan has finished.
+/// The same for an image with text that could not be read. It is as long, so it fits everywhere.
+const PARTLY_READ: str = " - some text was not read, look before sharing"
+
+/// The note of an image that left the app; a warning unless the scan has read everything.
 fn done_note(text: str, status: str, scan: spattershot.core.ScanState) -> ExportNote {
     if scan == .Done { return ExportNote { text: text.clone(), status: status.clone() } }
-    ExportNote { text: "${text}${UNCHECKED}", status: "${status}${UNCHECKED}", kind: .Warning }
+    let why = if scan == .Partial { PARTLY_READ } else { UNCHECKED }
+    ExportNote { text: "${text}${why}", status: "${status}${why}", kind: .Warning }
 }
 
 fn failed_note(text: str) -> ExportNote { ExportNote { text: text.clone(), status: text.clone(), kind: .Error } }
@@ -52,8 +75,12 @@ fn copy_note(copied: CopyResult, doc: spattershot.core.Document, export_1x: bool
 }
 
 /// `dir` is the folder as the user knows it, such as `~/Desktop`.
-fn save_note(saved: Option<SavedFile>, copied: CopyResult, doc: spattershot.core.Document, dir: str) -> ExportNote {
-    let .Some(f) = saved else { return failed_note("Save failed - check folder permissions") }
+fn save_note(saved: SaveResult, copied: CopyResult, doc: spattershot.core.Document, dir: str) -> ExportNote {
+    let f = match saved {
+        .Saved(file) => file
+        .Failed(why) => return failed_note("Save failed - ${save_fault_text(why, dir)}")
+        .Skipped => return failed_note("Save failed - ${save_fault_text(.Other, dir)}")
+    }
     let missed = copied == .EncodeFailed || copied == .Refused
     let both = copied is .Copied(_)
     let checked = doc.scan == .Done
@@ -62,14 +89,10 @@ fn save_note(saved: Option<SavedFile>, copied: CopyResult, doc: spattershot.core
     let note = done_note("Saved${file}${if both { " & copied" } else if missed { ", not copied" } else { "" }}", "", doc.scan)
     // A narrow window cuts the end of the status bar, so the path comes last.
     let head = if both { "Saved & copied" } else if missed && checked { "Saved, but not copied" } else if missed { "Saved, not copied" } else { "Saved" }
-    note.status = "${head}${if checked { "" } else { ", not checked for secrets" }}: ${f.path}"
+    note.status = "${head}${if checked { "" } else if doc.scan == .Partial { ", some text was not read" } else { ", not checked for secrets" }}: ${f.path}"
     if missed { note.kind = .Warning }
     note.folder = parent_dir(f.path)
     note
-}
-
-fn save_dir_label(settings: spattershot.core.AppSettings) -> str {
-    if std.os.target() is .Windows { settings.save_dir.subpath() } else { "~/${settings.save_dir.subpath()}" }
 }
 
 fn UiState.tell(mut s: UiState, how: ExportKind, note: ExportNote) {
@@ -99,8 +122,8 @@ fn copy_image(doc: spattershot.core.Document, cache: RenderCache, settings: spat
 }
 
 /// Tells the user how a copy or a save ended. True when the image left the app the way the user asked for.
-fn finish_export(how: ExportKind, saved: Option<SavedFile>, copied: CopyResult, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
-    let ok = if how == .Save { saved is .Some(_) } else { copied is .Copied(_) }
+fn finish_export(how: ExportKind, saved: SaveResult, copied: CopyResult, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
+    let ok = if how == .Save { saved is .Saved(_) } else { copied is .Copied(_) }
     let note = if how == .Save {
         save_note(saved, copied, doc, save_dir_label(ui_state.settings))
     } else {
@@ -115,17 +138,14 @@ fn finish_export(how: ExportKind, saved: Option<SavedFile>, copied: CopyResult, 
 pub fn export_copy(mut doc: spattershot.core.Document, cache: RenderCache, mut ui_state: UiState) -> bool needs { spattershot.native.Sys } {
     if scan_blocks(.Copy, doc, mut ui_state) { return false }
     let copied = copy_image(doc, cache, ui_state.settings)
-    finish_export(.Copy, .None, copied, mut doc, mut ui_state)
+    finish_export(.Copy, .Skipped, copied, mut doc, mut ui_state)
 }
 
 /// Saves the image, and copies it too when the user wants both. False when there is no file.
 pub fn export_save(mut doc: spattershot.core.Document, cache: RenderCache, mut ui_state: UiState) -> bool needs { spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
     if scan_blocks(.Save, doc, mut ui_state) { return false }
-    let saved: Option<SavedFile> = match save_clean_export_to_dir(doc, cache, ui_state.settings) {
-        .Some((path, kb, ext)) => .Some(SavedFile { path, kb, ext })
-        .None => .None
-    }
-    let copied: CopyResult = if saved is .Some(_) && ui_state.settings.auto_copy_on_save { copy_image(doc, cache, ui_state.settings) } else { .Skipped }
+    let saved = save_clean_export_to_dir(doc, cache, ui_state.settings)
+    let copied: CopyResult = if saved is .Saved(_) && ui_state.settings.auto_copy_on_save { copy_image(doc, cache, ui_state.settings) } else { .Skipped }
     finish_export(.Save, saved, copied, mut doc, mut ui_state)
 }
 

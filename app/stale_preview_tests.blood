@@ -12,7 +12,7 @@ fn editor_waiting_for_scan() -> AppState needs { ui.WindowHost, spattershot.nati
     ui_state.window_visible = true
     let app = AppState {
         doc: move doc, history: CaptureHistory.new(), cache: RenderCache {}, ui_state: move ui_state,
-        sh: ui.Window.headless(.Dark), slot: ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }, running: true, active_ocr_job: 0u64,
+        sh: ui.Window.headless(.Dark), slot: ui.ExternalSlot { raw: EXTERNAL_TEX_SLOT }, running: true, active_ocr_job: 0u64, ocr_deadline_ns: 0u64,
         timer: TimerState {}, scroll: ScrollSession.inactive(), pins: [],
         archive_seen: 0u64, archive_since_ns: 0u64,
     }

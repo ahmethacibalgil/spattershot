@@ -1,0 +1,52 @@
+/// An action that waits for the scan, such as "Area, pin on screen", also works without the quick menu.
+namespace spattershot.app
+
+/// A capture whose scan runs while `act` waits. The quick menu is turned off.
+fn waiting_for(act: spattershot.core.QuickKey) -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.ui_state.pending_action = .Some(act)
+    move app
+}
+
+test "pending capture action: it runs after the scan without a quick menu" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = waiting_for(.Pin)
+        assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+        quick_scan_done(mut app)
+        assert app.pins.len() == 1u64 && !app.pins[0u64].doc.auto_redacts.is_empty()
+        assert app.ui_state.toast_msg.contains("Pinned")
+        // Only once.
+        quick_scan_done(mut app)
+        assert app.pins.len() == 1u64
+    }
+}
+
+test "pending capture action: after a failed scan nothing happens and the user is told" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let cases: [(spattershot.core.QuickKey, str); 4] = [(.Copy, "Not copied"), (.Save, "Not saved"), (.Pin, "Not pinned"), (.Ocr, "Text not copied")]
+        for c in cases {
+            let app = waiting_for(c.0)
+            assert !apply_scan_result(.None, mut app.doc, mut app.ui_state)
+            quick_scan_done(mut app)
+            assert app.ui_state.pending_action is .None && app.pins.is_empty()
+            assert app.ui_state.toast_msg.starts_with("${c.1} - ") && app.ui_state.status_msg == app.ui_state.toast_msg
+            assert app.ui_state.toast_msg.len() <= 74u64
+        }
+        // Nobody waited for anything.
+        let app = waiting_for(.Copy)
+        app.ui_state.pending_action = .None
+        assert !apply_scan_result(.None, mut app.doc, mut app.ui_state)
+        assert app.ui_state.toast_msg == SCAN_FAILED
+    }
+}
+
+test "pending capture action: another image or the editor ends the wait" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = waiting_for(.Copy)
+        handle_quick_key(.Edit, mut app)
+        assert app.ui_state.pending_action is .None
+        let other = waiting_for(.Pin)
+        open_document_from_image(grey_image(), mut other)
+        assert other.ui_state.pending_action is .None
+    }
+}

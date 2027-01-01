@@ -540,15 +540,16 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "sf_jpg", "JPG", tool_btn_style(set.export_format == .Jpeg), .Dark, .SetExportFormat(.Jpeg))
                     }
                     v.text("s_fmt_hint", set.export_format.hint(), key_hint_st)
+                    let own_dir = !set.custom_save_dir.is_empty()
                     v.row("s_dir_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.text("s_dir_lbl", "Save to", sub_st)
                         v.space()
-                        ui.kit.button(mut v, "sd_desk", "Desktop", tool_btn_style(set.save_dir == .Desktop), .Dark, .SetSaveDir(.Desktop))
-                        ui.kit.button(mut v, "sd_down", "Downloads", tool_btn_style(set.save_dir == .Downloads), .Dark, .SetSaveDir(.Downloads))
-                        ui.kit.button(mut v, "sd_pics", "Pictures", tool_btn_style(set.save_dir == .Pictures), .Dark, .SetSaveDir(.Pictures))
+                        ui.kit.button(mut v, "sd_desk", "Desktop", tool_btn_style(!own_dir && set.save_dir == .Desktop), .Dark, .SetSaveDir(.Desktop))
+                        ui.kit.button(mut v, "sd_down", "Downloads", tool_btn_style(!own_dir && set.save_dir == .Downloads), .Dark, .SetSaveDir(.Downloads))
+                        ui.kit.button(mut v, "sd_pics", "Pictures", tool_btn_style(!own_dir && set.save_dir == .Pictures), .Dark, .SetSaveDir(.Pictures))
                     }
-                    let save_path_hint = if !s.custom_save_dir.is_empty() {
-                        "Saves to: ${s.custom_save_dir}"
+                    let save_path_hint = if own_dir {
+                        "Saves to: ${set.custom_save_dir}"
                     } else if std.os.target() is .Windows {
                         "Saves to: %USERPROFILE%\\${set.save_dir.subpath()}\\spattershot-*.${set.export_format.ext()}"
                     } else {
@@ -567,12 +568,16 @@ pub fn draw_settings_drawer(s: UiState, mut v: ui.View<Msg>) {
                     v.row("s_cdir_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.field(
                             "s_cdir_in",
-                            "Custom folder path (optional)",
+                            "Your own folder, such as ~/Shots",
                             s.custom_save_dir,
                             ui.FieldSpec { w: .Fill, h: .Fixed { pt: 28.0 }, style: dir_field_st },
                             |move next| Msg.SetCustomSaveDir(move next),
                         )
-                        if !s.custom_save_dir.is_empty() {
+                        v.on_key(ui.KeyIn.Enter, ui.Mods {}, .UseCustomSaveDir)
+                        if s.custom_save_dir != set.custom_save_dir {
+                            ui.kit.button(mut v, "s_cdir_use", "Use", tool_btn_style(true), .Dark, .UseCustomSaveDir)
+                        }
+                        if own_dir || !s.custom_save_dir.is_empty() {
                             ui.kit.button(mut v, "s_cdir_clr", "Clear", tool_btn_style(false), .Dark, .ClearCustomSaveDir)
                         }
                     }

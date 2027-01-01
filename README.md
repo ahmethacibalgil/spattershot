@@ -38,7 +38,7 @@ Inspired by forensic blood-spatter analysis and built with the [Blood](https://g
 
 ## Install
 
-### macOS (Apple Silicon, macOS 13+)
+### macOS (Apple Silicon, macOS 15+)
 
 **Homebrew (Recommended):**
 
@@ -144,7 +144,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 | Platform | Status | Graphics & OCR | Packaging |
 |---|---|---|---|
-| **macOS 13+ (`arm64`)** | Ready (v1.1.4) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
+| **macOS 15+ (`arm64`)** | Ready (v1.1.4) | Metal GPU + Apple Vision OCR | `.app`, `.dmg`, Homebrew Cask |
 | **Windows 10/11 (`x86_64`)** | Ready (v1.1.4) | Native GPU + WinRT `SpatterShotOcr.dll` | Portable `.zip`, Inno Setup `.exe`, Scoop |
 | **Linux (Wayland & X11)** | Ready (v1.1.4) | Vulkan GPU + Tesseract local OCR (`eng`+`tur`) | `.deb`, `.rpm`, Arch `.pkg.tar.zst` |
 
@@ -154,7 +154,7 @@ SpatterShot is a native compiled [Blood](https://github.com/anomalyco/blood) des
 
 - **Compiler-enforced capabilities:** `core/package.blood` declares `caps: []` (pure compute); `app/package.blood` declares `caps: [.Fs, .Process, .Stdio, .Env]` and omits `.Net` completely.
 - **Private local storage only:** Temporary capture and permission-resume files live only in user-private directories (`~/.cache/spattershot/` with `0700` on macOS, `%LOCALAPPDATA%\SpatterShot\` on Windows) and are deleted immediately after loading. Recent Captures is off by default; when you turn it on, it stores your last 50 finished images that were checked for secrets, with redactions burned in, in a folder that only your user can open.
-- **macOS binary audit:** `scripts/bundle_macos.sh` checks `otool -L` and fails if any network framework (`CFNetwork`, `Network.framework`, `WebKit`, `NSURLSession`, `libcurl`, `libssl`) is linked.
+- **macOS and Linux binary audit:** `scripts/check_network.sh` runs in every release build. It fails when the program links a network library, imports a network function or class such as `socket`, `connect`, or `NSURLSession`, or names one as text to load it later.
 - **Windows PE audit:** `scripts/build_windows.ps1` inspects PE imports: `SpatterShotOcr.dll` and the Win32 bridge link zero network DLLs (including zero `ws2_32.dll`), and `SpatterShot.exe` rejects `winhttp.dll`, `wininet.dll`, `urlmon.dll`, `dnsapi.dll`, and `mswsock.dll` *(Blood's Windows `std` runtime links `ws2_32.dll` at the toolchain level, while `.Net` omission prevents application code from opening sockets)*.
 
 ---

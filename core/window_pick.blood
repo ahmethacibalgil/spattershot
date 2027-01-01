@@ -97,6 +97,37 @@ pub fn parse_hyprland_windows(clients_json: str, monitors_json: str) -> Vec<Scre
     out
 }
 
+@derive(std.Json)
+priv struct SwayOutput { focused: bool, active: bool, rect: SwayRect }
+
+@derive(std.Json)
+priv struct HyprScreen { focused: bool, x: i32, y: i32, width: i32, height: i32, scale: f64, transform: i32 }
+
+/// The monitor in use, from `swaymsg -t get_outputs -r`.
+pub fn parse_sway_focused_output(json: str) -> Option<ScreenRect> {
+    let outputs = try { std.json.decode<Vec<SwayOutput>>(json)? } catch { _ => return .None }
+    for i in 0u64..outputs.len() {
+        let o = outputs[i]
+        if o.focused && o.active { return window_rect(o.rect.x, o.rect.y, o.rect.width, o.rect.height) }
+    }
+    .None
+}
+
+/// The monitor in use, from `hyprctl monitors -j`. Hyprland gives its size in pixels and before it is
+/// turned, but its place in the units of the desktop.
+pub fn parse_hyprland_focused_monitor(json: str) -> Option<ScreenRect> {
+    let monitors = try { std.json.decode<Vec<HyprScreen>>(json)? } catch { _ => return .None }
+    for i in 0u64..monitors.len() {
+        let m = monitors[i]
+        if !m.focused { continue }
+        if !(m.scale >= 0.1 && m.scale <= 20.0) { return .None }
+        let w = (m.width.to_f64() / m.scale).round().to_i32()
+        let h = (m.height.to_f64() / m.scale).round().to_i32()
+        return if m.transform % 2 == 1 { window_rect(m.x, m.y, h, w) } else { window_rect(m.x, m.y, w, h) }
+    }
+    .None
+}
+
 /// Parses the `x y` point printed by `slurp -p -f "%x %y"`.
 pub fn parse_point(text: str) -> Option<(i32, i32)> {
     let parts: Vec<str> = text.trim().split(" ")

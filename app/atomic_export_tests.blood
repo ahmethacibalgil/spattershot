@@ -1,0 +1,56 @@
+/// A saved image is there completely or not at all, and the message names the real reason.
+namespace spattershot.app
+
+fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    match try std.sys.Fs.list(dir) {
+        .Ok(entries) => { for i in 0..entries.len() { out.push(entries[i].name.clone()) } }
+        .Err(_) => {}
+    }
+    out
+}
+
+test "atomic export: a saved image leaves no temporary file" {
+    provide { spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        std.sys.Env.Test.set("USERPROFILE", "/h")
+        let _ = try std.sys.Fs.make_dir_all("/h/Desktop")
+        let doc = spattershot.core.Document.new(grey_image())
+        let set = spattershot.core.AppSettings { save_dir: .Desktop, ..spattershot.core.AppSettings.defaults() }
+        for n in 1u64..=2u64 {
+            let .Saved(f) = save_clean_export_to_dir(doc, RenderCache {}, set) else { assert false; return }
+            assert f.path.starts_with("/h/Desktop/spattershot-")
+            let names = names_in("/h/Desktop")
+            assert names.len() == n
+            for i in 0..names.len() { assert names[i].starts_with("spattershot-") && names[i].ends_with(f.ext) }
+        }
+    }
+}
+
+test "atomic export: a failure leaves nothing behind" {
+    provide { std.sys.MemFs } {
+        // The final name is taken by a folder, so the last step fails.
+        let _ = try std.sys.Fs.make_dir_all("/d/a.png/x")
+        assert write_whole_file("/d", "a.png", [1u8, 2u8]) is .Some(_)
+        let names = names_in("/d")
+        assert names.len() == 1u64 && names[0u64] == "a.png"
+        assert write_whole_file("/missing", "a.png", [1u8]) == .Some(.NoFolder)
+    }
+}
+
+test "atomic export: the message names the reason" {
+    assert save_fault(.Other { code: 28 }) == .DiskFull
+    assert save_fault(.Denied) == .Denied && save_fault(.NotPermitted) == .Denied
+    assert save_fault(.Other { code: 5 }) == .Other
+    let doc = spattershot.core.Document.new(grey_image())
+    let cases: [(SaveFault, str); 4] = [
+        (.DiskFull, "Save failed - the disk is full"),
+        (.Denied, "Save failed - no permission to write to ~/Desktop"),
+        (.NoFolder, "Save failed - the folder ~/Desktop is missing"),
+        (.Encode, "Save failed - the image could not be turned into a file"),
+    ]
+    for c in cases {
+        let note = save_note(.Failed(c.0), .Skipped, doc, "~/Desktop")
+        assert note.text == c.1 && note.status == c.1 && note.kind == .Error
+    }
+}

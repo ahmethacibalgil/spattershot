@@ -15,6 +15,8 @@ pub enum QuickBadge {
     Clean
     /// Nobody looked for secrets, or the search failed.
     Unchecked
+    /// Some text could not be read. This many secrets were found in the rest.
+    Partial(u64)
     Scanning
     Redacted(u64)
     /// Secrets were found, but the user uncovered this many again.
@@ -27,9 +29,9 @@ pub fn QuickBadge.of(doc: spattershot.core.Document) -> QuickBadge {
     match doc.scan {
         .Unchecked | .Failed => .Unchecked
         .Running => .Scanning
-        .Done => {
+        .Partial | .Done => {
             let open = doc.open_secrets()
-            if open > 0u64 { .Visible(open) } else if doc.found.is_empty() { .Clean } else { .Redacted(doc.found.len()) }
+            if open > 0u64 { .Visible(open) } else if doc.scan == .Partial { .Partial(doc.found.len()) } else if doc.found.is_empty() { .Clean } else { .Redacted(doc.found.len()) }
         }
     }
 }
@@ -38,6 +40,7 @@ pub fn QuickBadge.label(b: QuickBadge) -> str {
     match b {
         .Clean => "Clean capture"
         .Unchecked => "Not checked"
+        .Partial(_) => "Partly read, check it"
         .Scanning => "Scanning secrets..."
         .Redacted(n) => "${n} secret(s) redacted"
         .Visible(n) => "${n} secret(s) visible"
@@ -58,8 +61,6 @@ pub struct QuickMenuState {
 pub struct QuickMenu {
     /// A menu is open or about to open.
     pub active: bool = false
-    /// Action chosen while secrets were still being scanned; it runs after the scan.
-    pub pending: Option<spattershot.core.QuickKey> = .None
     preview: Option<image.Image> = .None
     ring: bool = true
     shield: bool = false
@@ -208,7 +209,7 @@ fn quick_label(k: spattershot.core.QuickKey) -> (str, str) {
 fn badge_colors(b: QuickBadge) -> (ui.Color, ui.Color) {
     match b {
         .Clean => (ui.Color.srgb(36u8, 51u8, 71u8, 0.95), ui.Color.srgb(199u8, 224u8, 250u8, 1.0))
-        .Unchecked | .Visible(_) => (ui.Color.srgb(110u8, 28u8, 28u8, 0.95), ui.Color.srgb(255u8, 200u8, 200u8, 1.0))
+        .Unchecked | .Partial(_) | .Visible(_) => (ui.Color.srgb(110u8, 28u8, 28u8, 0.95), ui.Color.srgb(255u8, 200u8, 200u8, 1.0))
         .Scanning => (ui.Color.srgb(115u8, 77u8, 15u8, 0.95), ui.Color.srgb(255u8, 219u8, 115u8, 1.0))
         .Redacted(_) => (ui.Color.srgb(20u8, 89u8, 51u8, 0.95), ui.Color.srgb(148u8, 245u8, 184u8, 1.0))
     }
@@ -434,7 +435,7 @@ pub fn QuickMenu.tick(mut m: QuickMenu, sh: ui.Window, timeout_s: u32, scanning:
     m.panel = .Some(move p)
 
     let now = std.perf.now_ns()
-    if inside || scanning || m.pending is .Some(_) || m.close_at_ns == 0u64 {
+    if inside || scanning || m.close_at_ns == 0u64 {
         m.close_at_ns = now + timeout_s.to_u64() * 1_000_000_000u64
     }
     if picked is .None && timeout_s > 0u32 && now >= m.close_at_ns { return .Some(.Dismiss) }

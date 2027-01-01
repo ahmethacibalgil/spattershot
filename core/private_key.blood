@@ -1,0 +1,119 @@
+/// Finds the lines of a private key in PEM form (`-----BEGIN PRIVATE KEY-----`).
+namespace spattershot.core
+
+/// What to cover on a line.
+@derive(Copy, Eq)
+pub enum KeyPart {
+    None
+    /// Everything after a line number or diff sign
+    Body
+    /// Only long words: the line names the block and can hold the whole key, as in a JSON file.
+    LongWords
+}
+
+/// Lines without a part of the key that may stand between two parts, such as those of another column.
+priv const KEY_LINE_GAP: u64 = 4u64
+/// A word this long on the line that names the block holds a part of the key.
+pub const LONG_KEY_WORD: u64 = 24u64
+
+/// The number of first words that are a line number, a diff sign, or a border, when other words follow.
+/// Groups of digits, as in a card or phone number, are none of these.
+pub fn gutter_words(words: [str]) -> u64 {
+    let n: u64 = 0u64
+    while n + 1u64 < words.len() && n < 3u64 && is_gutter(words[n]) { n += 1u64 }
+    if n > 0u64 && is_number(words[n]) { return 0u64 }
+    n
+}
+
+priv fn is_number(word: str) -> bool {
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        if !(b >= 48u8 && b <= 57u8) && b != 40u8 && b != 41u8 && b != 45u8 { return false }
+    }
+    true
+}
+
+pub fn is_border(word: str) -> bool { word == "|" || word == "│" || word == "┃" || word == "║" }
+
+priv fn is_gutter(word: str) -> bool {
+    if word == "+" || word == "-" || word == ">" || is_border(word) { return true }
+    let digits: u64 = 0u64
+    for i in 0..word.len() {
+        let b = word.byte(i)
+        let last = i + 1u64 == word.len()
+        if b >= 48u8 && b <= 57u8 { digits += 1u64 } else if !(last && i > 0u64 && (b == 46u8 || b == 58u8 || b == 124u8)) { return false }
+    }
+    digits > 0u64 && digits <= 5u64
+}
+
+priv fn without_spaces(text: str) -> str { text.replace(" ", "") }
+
+/// What the line shows of a key when it can be a line of one: the base64 text without spaces, else "".
+priv fn key_text(words: [str]) -> str {
+    let text = ""
+    for i in gutter_words(words)..words.len() { text = "${text}${words[i]}" }
+    let odd: u64 = 0u64
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let alnum = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        // `\n` and quotes, as in a JSON file
+        let sign = b == 43u8 || b == 47u8 || b == 61u8 || b == 92u8 || b == 34u8 || b == 39u8 || b == 44u8
+        if !alnum && !sign { odd += 1u64 }
+    }
+    if odd * 20u64 > text.len() { return "" }
+    text
+}
+
+priv fn is_long_part(words: [str]) -> bool {
+    if words.len() > 6u64 { return false }
+    let text = key_text(words)
+    (text.len() >= 40u64 && looks_like_opaque_token(text)) || (text.len() >= 12u64 && looks_like_rest(text, true, .BelowSecret))
+}
+
+/// What to cover on each line of a screen or text, given as its words. The line that names the block
+/// stays readable. The start or the end of the block can be missing. A certificate is public, so it
+/// is not covered.
+pub fn private_key_parts(lines: [Vec<str>]) -> Vec<KeyPart> {
+    let parts: Vec<KeyPart> = Vec.filled<KeyPart>(lines.len(), .None)
+    let inside = false
+    let seen = false
+    let gap: u64 = 0u64
+    for i in 0..lines.len() {
+        let joined = ""
+        for k in 0..lines[i].len() { joined = "${joined}${lines[i][k]}" }
+        let names_key = joined.len() >= 13u64 && joined.contains("PRIVATEKEY")
+        if names_key && joined.contains("BEGIN") {
+            parts[i] = .LongWords
+            inside = !joined.contains("END")
+            seen = false
+            gap = 0u64
+            continue
+        }
+        if names_key && joined.contains("END") {
+            parts[i] = .LongWords
+            // Upwards too, for when the start is not on the screen. The last line can be short.
+            let at = i
+            while at > 0u64 && parts[at - 1u64] == .None {
+                let above = lines[at - 1u64].view_of()
+                let short_end = at == i && above.len() == 1u64 && !key_text(above).is_empty()
+                if !is_long_part(above) && !short_end { break }
+                parts[at - 1u64] = .Body
+                at -= 1u64
+            }
+            inside = false
+            continue
+        }
+        if !inside || lines[i].is_empty() { continue }
+        let words = lines[i].view_of()
+        let text = key_text(words)
+        if is_long_part(words) || (seen && !text.is_empty() && text.ends_with("=")) {
+            parts[i] = .Body
+            seen = true
+            gap = 0u64
+        } else {
+            gap += 1u64
+            if gap > KEY_LINE_GAP { inside = false }
+        }
+    }
+    parts
+}

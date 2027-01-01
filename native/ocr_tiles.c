@@ -10,7 +10,7 @@ enum {
     TILE_OVERLAP = 600,
     SINGLE_MAX_W = 2880,
     SINGLE_MAX_H = 1800,
-    SPLIT_ABOVE = 300,
+    SPLIT_ABOVE = 150,
     SPLIT_OVERLAP = 120,
     AREA_H = 3200,
     AREA_OVERLAP = 200,
@@ -127,9 +127,13 @@ static size_t odd_letters(const OcrReading *l) {
 // Whether `b`, which was read later, is the better reading of the line that `a` shows too.
 static bool later_is_better(const OcrReading *a, const OcrReading *b, uint32_t image_h) {
     bool a_is_cut = is_cut(a, image_h);
-    if (a_is_cut != is_cut(b, image_h)) return a_is_cut;
     size_t a_odd = odd_letters(a), b_odd = odd_letters(b);
+    // A line near the edge of its tile can be read well. Then it has as many letters as the other one.
+    if (a_odd != b_odd && a->text_len <= b->text_len + 2 && b->text_len <= a->text_len + 2) return b_odd < a_odd;
+    if (a_is_cut != is_cut(b, image_h)) return a_is_cut;
     if (a_odd != b_odd) return b_odd < a_odd;
+    // One or two letters are missing at the ends of the narrower one.
+    if (fabs(a->w - b->w) > fmin(a->h, b->h) / 2) return b->w > a->w;
     if (a->confidence != b->confidence) return b->confidence > a->confidence;
     if (a->text_len != b->text_len) return b->text_len > a->text_len;
     return cut_distance(b, image_h) > cut_distance(a, image_h);
@@ -137,6 +141,11 @@ static bool later_is_better(const OcrReading *a, const OcrReading *b, uint32_t i
 
 static bool share_columns(const OcrReading *a, const OcrReading *b) {
     return a->x < b->x + b->w && b->x < a->x + a->w;
+}
+
+// Whether two lines lie beside each other in one row.
+static bool share_row(const OcrReading *a, const OcrReading *b) {
+    return fmin(a->y + a->h, b->y + b->h) - fmax(a->y, b->y) > fmin(a->h, b->h) / 2;
 }
 
 // Whether two requests may have read the same line, judged by the boxes only.
@@ -184,8 +193,8 @@ static bool can_stand_for(const OcrReading *lines, const Slot *slots, size_t cou
         if (kept_now(slots, j) != gone) continue;
         if (!may_be_same(&lines[j], &lines[kept], image_h)) return false;
         for (size_t k = 0; k < count; ++k) {
-            if (lines[k].request == lines[j].request && share_columns(&lines[k], &lines[j])
-                && kept_now(slots, k) == kept) return false;
+            if (lines[k].request == lines[j].request && kept_now(slots, k) == kept
+                && (share_columns(&lines[k], &lines[j]) || !share_row(&lines[k], &lines[j]))) return false;
         }
     }
     return true;

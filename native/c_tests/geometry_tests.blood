@@ -1,0 +1,30 @@
+/// Places on a Linux desktop with several monitors, and the autostart command.
+/// The checks are in geometry_check.c. A result other than 0 is the line there that failed.
+namespace spattershot.native_c_tests
+
+extern service GeometryC {
+    fn pick() -> i32 = "geometry_pick";
+    fn monitors() -> i32 = "geometry_monitors";
+    fn pixels() -> i32 = "geometry_pixels";
+    fn exec() -> i32 = "geometry_exec";
+}
+
+@target(os: "macos")
+test "linux screens: an area picked on another monitor is where it was drawn" {
+    provide { GeometryC } { assert GeometryC.pick() == 0 }
+}
+
+@target(os: "macos")
+test "linux screens: the monitor of the pointer and the whole desktop" {
+    provide { GeometryC } { assert GeometryC.monitors() == 0 }
+}
+
+@target(os: "macos")
+test "linux screens: units become pixels, and an area outside is refused" {
+    provide { GeometryC } { assert GeometryC.pixels() == 0 }
+}
+
+@target(os: "macos")
+test "linux autostart: the path of the program is quoted" {
+    provide { GeometryC } { assert GeometryC.exec() == 0 }
+}

@@ -1,0 +1,30 @@
+/// Linux helper programs such as xclip must not stop the app when they hang.
+/// The checks are in process_check.c. A result other than 0 is the line there that failed.
+namespace spattershot.native_c_tests
+
+extern service ProcessC {
+    fn ends() -> i32 = "process_ends";
+    fn hangs() -> i32 = "process_hangs";
+    fn group() -> i32 = "process_group";
+    fn no_half_output() -> i32 = "process_no_half_output";
+}
+
+@target(os: "macos")
+test "helper process: output and exit code of a program that ends" {
+    provide { ProcessC } { assert ProcessC.ends() == 0 }
+}
+
+@target(os: "macos")
+test "helper process: an xclip that hangs is ended in time" {
+    provide { ProcessC } { assert ProcessC.hangs() == 0 }
+}
+
+@target(os: "macos")
+test "helper process: what the hanging program started is ended too" {
+    provide { ProcessC } { assert ProcessC.group() == 0 }
+}
+
+@target(os: "macos")
+test "helper process: output that cannot be kept whole is dropped" {
+    provide { ProcessC } { assert ProcessC.no_half_output() == 0 }
+}

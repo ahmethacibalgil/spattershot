@@ -96,10 +96,9 @@ fn handle_window_event(ev: ui.engine.HostEvent, mut scene: ui.Scene<Msg>, mut in
         }
         commit_text(mut app)
         on_hide_window(mut app)
-        if !app.ui_state.settings.close_hint_shown {
-            let place = if std.os.target() is .MacOs { "menu bar" } else { "system tray" }
-            app.ui_state.hud_toast.show("SpatterShot keeps running in the ${place}", .Info, "", 6000u32)
-            app.ui_state.settings = spattershot.core.AppSettings { close_hint_shown: true, ..app.ui_state.settings }
+        if close_hint(app.tray, app.ui_state.settings.close_hint_shown) is .Some(hint) {
+            app.ui_state.hud_toast.show(hint, .Info, "", 6000u32)
+            app.ui_state.settings = spattershot.core.AppSettings { close_hint_shown: true, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         input.dirty = true
@@ -257,8 +256,10 @@ fn run_tray_commands(mut app: AppState) -> bool needs { ui.WindowHost, ui.Waylan
         else if code == spattershot.native.TRAY_SHOW_EDITOR { show_editor_window(mut app) }
         else if code == spattershot.native.TRAY_QUIT { on_quit_app(mut app) }
         else if code == spattershot.native.TRAY_OPEN_FILE {
-            if spattershot.native.poll_opened_file() is .Some(path) { open_document_from_path(path, mut app) }
-            else { on_open_file(mut app) }
+            on_open_file(mut app)
+        }
+        else if code == spattershot.native.TRAY_FILE_ARRIVED {
+            while spattershot.native.poll_opened_file() is .Some(path) { open_document_from_path(path, mut app) }
         }
     }
     any
@@ -360,6 +361,7 @@ fn save_session(mut doc: spattershot.core.Document, ui_state: UiState, pending_c
 /// An image whose scan was not finished, or that an older version saved, is checked again. `rescan` is the user's choice to look for secrets; `follow_scan` then starts the scan.
 fn unpack_scan(mut doc: spattershot.core.Document, rescan: bool) {
     doc.scan = if !doc.unscanned { .Done } else if rescan { .Running } else { .Unchecked }
+    doc.lines_lost = doc.scan == .Done
 }
 
 /// A stored capture may come from a version that also stored unchecked images, so it is scanned like a new one.
@@ -370,6 +372,26 @@ fn scan_opened_recent(mut app: AppState) needs { spattershot.native.Sys } {
     if opened { app.ui_state.status_msg = with_scan(app.ui_state.status_msg, app.doc.scan) }
 }
 
+/// The scan ended without a result, or takes too long. An action that waited for it does not run on an unchecked image, and the
+/// user is told so.
+fn fail_scan(slow: bool, mut doc: spattershot.core.Document, mut ui_state: UiState) {
+    doc.scan = .Failed
+    let undone: Option<str> = match ui_state.pending_action {
+        .Some(.Copy) => .Some("Not copied")
+        .Some(.Save) => .Some("Not saved")
+        .Some(.Pin) => .Some("Not pinned")
+        .Some(.Ocr) => .Some("Text not copied")
+        _ => .None
+    }
+    ui_state.pending_action = .None
+    let msg = match undone {
+        .Some(what) => "${what} - ${if slow { "looking for secrets takes too long" } else { "could not look for secrets, check the image first" }}"
+        .None => if slow { SCAN_SLOW.clone() } else { SCAN_FAILED.clone() }
+    }
+    ui_state.status_msg = msg.clone()
+    ui_state.show_toast(msg, std.perf.now_ns())
+}
+
 /// Puts the result of a scan into the document. False when it could not be read: the image stays unchecked.
 fn apply_scan_result(json: Option<str>, mut doc: spattershot.core.Document, mut ui_state: UiState) -> bool {
     let read: Option<Vec<spattershot.core.OcrLine>> = match json {
@@ -377,24 +399,26 @@ fn apply_scan_result(json: Option<str>, mut doc: spattershot.core.Document, mut 
         .None => .None
     }
     let .Some(lines) = move read else {
-        doc.scan = .Failed
-        ui_state.status_msg = SCAN_FAILED
-        ui_state.show_toast(SCAN_FAILED, std.perf.now_ns())
-        // An action that waited for the scan does not run on an unchecked image.
-        ui_state.quick_menu.pending = .None
+        fail_scan(false, mut doc, mut ui_state)
         return false
     }
     let was_stored = doc.version() == doc.stored_version
-    doc.scan = .Done
+    doc.scan = spattershot.core.scan_state_of(lines.view_of())
     doc.set_ocr_lines_and_apply(move lines, ui_state.settings.filter)
     let hc = doc.auto_redacts.len()
     // Nothing changed in a capture that is already stored, so it does not get a second entry.
     if was_stored && hc == 0u64 { doc.mark_stored() }
-    ui_state.status_msg = if QuickBadge.of(doc) == .Clean {
-        "Ready (${doc.base.w}x${doc.base.h}) - no secrets detected"
-    } else {
-        "Detected ${hc} secret(s) - click to edit, ${mod_key_label()}+C to copy"
-    }
+    drop_auto_selection(mut ui_state)
+    ui_state.status_msg = scan_summary(doc)
+    true
+}
+
+/// Stops waiting for a scan that does not come back, so the image can be copied and saved, with a warning.
+/// `active_ocr_job` stays: a late result still belongs to this image, until another one is opened or scanned.
+fn tick_scan_limit(now: u64, mut app: AppState) -> bool needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
+    if app.active_ocr_job == 0u64 || app.doc.scan != .Running || now < app.ocr_deadline_ns { return false }
+    fail_scan(true, mut app.doc, mut app.ui_state)
+    quick_scan_done(mut app)
     true
 }
 

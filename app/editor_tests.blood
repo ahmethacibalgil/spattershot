@@ -1017,7 +1017,7 @@ fn waiting_capture() -> (spattershot.core.Document, UiState) {
     doc.keep = true
     doc.scan = .Running
     let s = UiState.new(spattershot.core.AppSettings.defaults())
-    s.quick_menu.pending = .Some(.Copy)
+    s.pending_action = .Some(.Copy)
     (doc, s)
 }
 
@@ -1032,9 +1032,10 @@ test "an unreadable scan result leaves the image unchecked and says so" {
         assert !apply_scan_result(json, mut doc, mut s)
         assert doc.scan == .Failed
         assert !doc.wants_storing()
-        assert s.status_msg == SCAN_FAILED
-        assert s.toast_msg == SCAN_FAILED
-        assert s.quick_menu.pending is .None
+        // The copy that waited did not happen.
+        assert s.status_msg == "Not copied - could not look for secrets, check the image first"
+        assert s.toast_msg == s.status_msg
+        assert s.pending_action is .None
         assert doc.ocr_lines.len() == 1u64
         assert doc.auto_redacts.len() == 1u64
         assert doc.render_gen == gen

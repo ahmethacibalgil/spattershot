@@ -20,6 +20,9 @@ pub struct AutoRedactItem {
     pub solid_color: RgbaColor = RgbaColor { r: 18u8, g: 18u8, b: 24u8, a: 255u8 }
     pub blur_radius: u32 = 0u32
     pub pixelate_block: u32 = 0u32
+    /// Where the detection found the secret; missing in session files of older versions. It has no default
+    /// in the code, so that no copy of an item can forget it.
+    @std.Json(default: true) pub origin: Option<PxRect>
 }
 
 /// Point in base-image pixel coordinates for freehand stroke paths.
@@ -206,6 +209,7 @@ pub struct BeautifyConfig {
 pub struct DocSnapshot {
     pub annotations: Vec<Annotation>
     pub auto_redacts: Vec<AutoRedactItem>
+    pub parked: Vec<AutoRedactItem>
     pub auto_redact_active: bool
     pub crop: Option<PxRect>
     pub beautify: BeautifyConfig
@@ -231,10 +235,11 @@ pub fn clone_auto_item(item: AutoRedactItem) -> AutoRedactItem {
         solid_color: item.solid_color,
         blur_radius: item.blur_radius,
         pixelate_block: item.pixelate_block,
+        origin: item.origin,
     }
 }
 
-priv fn clone_auto_redacts(src: Vec<AutoRedactItem>) -> Vec<AutoRedactItem> {
+pub fn clone_auto_redacts(src: Vec<AutoRedactItem>) -> Vec<AutoRedactItem> {
     let out: Vec<AutoRedactItem> = []
     out.reserve(src.len())
     for i in 0..src.len() {
@@ -247,6 +252,7 @@ priv fn clone_snapshot(s: DocSnapshot) -> DocSnapshot {
     DocSnapshot {
         annotations: clone_annotations(s.annotations),
         auto_redacts: clone_auto_redacts(s.auto_redacts),
+        parked: clone_auto_redacts(s.parked),
         auto_redact_active: s.auto_redact_active,
         crop: s.crop,
         beautify: s.beautify,
@@ -262,6 +268,8 @@ pub enum ScanState {
     /// A scan is running, or stopped halfway because another image was opened.
     Running
     Failed
+    /// The scan ended, but some of the text in the image could not be read.
+    Partial
     Done
 }
 
@@ -270,6 +278,8 @@ pub struct Document {
     pub base: image.Image
     pub ocr_lines: Vec<OcrLine>
     pub auto_redacts: Vec<AutoRedactItem>
+    /// Redactions of kinds that are turned off, kept with the user's edits until the kind is turned on again.
+    pub parked: Vec<AutoRedactItem> = []
     pub auto_redact_active: bool = true
     pub redact_style: RedactStyle = .Solid
     pub blur_radius: u32 = DEFAULT_BLUR_RADIUS
@@ -288,6 +298,9 @@ pub struct Document {
     /// Where the last detection found secrets. Edits never change it, so it still knows a secret whose
     /// redaction was deleted, switched off, or moved away.
     pub found: Vec<PxRect> = []
+    /// The scan is done, but its text is gone: a session file does not keep it. Another filter then needs
+    /// a new scan, which leaves Auto-Redact as the user set it.
+    pub lines_lost: bool = false
     /// Carries `scan` through the session file and means nothing elsewhere; see `pack_scan`.
     pub unscanned: bool = true
     /// Name of the stored copy, empty when there is none, and the version that was stored.
@@ -335,6 +348,7 @@ priv fn Document.capture_snapshot(doc: Document) -> DocSnapshot {
     DocSnapshot {
         annotations: clone_annotations(doc.annotations),
         auto_redacts: clone_auto_redacts(doc.auto_redacts),
+        parked: clone_auto_redacts(doc.parked),
         auto_redact_active: doc.auto_redact_active,
         crop: doc.crop,
         beautify: doc.beautify,
@@ -345,6 +359,7 @@ priv fn Document.capture_snapshot(doc: Document) -> DocSnapshot {
 priv fn Document.restore_snapshot(mut doc: Document, move snap: DocSnapshot) {
     doc.annotations = snap.annotations
     doc.auto_redacts = snap.auto_redacts
+    doc.parked = snap.parked
     doc.auto_redact_active = snap.auto_redact_active
     doc.crop = snap.crop
     doc.beautify = snap.beautify
@@ -453,36 +468,97 @@ pub fn Document.set_beautify_bg_mode(mut doc: Document, mode: BeautifyBgMode) {
     doc.render_gen += 1u64
 }
 
-pub fn Document.set_suggestions(mut doc: Document, suggestions: Vec<RedactSuggestion>) {
-    doc.auto_redacts = []
-    doc.found = []
-    for i in 0..suggestions.len() {
-        let s = suggestions[i]
-        doc.found.push(s.rect)
-        doc.auto_redacts.push(AutoRedactItem {
-            rect: s.rect,
-            kind: s.kind,
-            preview: s.preview.clone(),
-            enabled: true,
-        })
+/// Where the detection found the secret, wherever the user moved its redaction.
+priv fn AutoRedactItem.found_at(item: AutoRedactItem) -> PxRect { item.origin ?? item.rect }
+
+priv fn index_of_hit(hits: Vec<RedactSuggestion>, used: Vec<bool>, at: PxRect) -> Option<u64> {
+    for h in 0..hits.len() {
+        if !used[h] && hits[h].rect == at { return .Some(h) }
     }
-    // Undo and redo go back to drawings, never to a time before the secrets were found.
-    for i in 0..doc.undo_stack.len() { doc.undo_stack[i].auto_redacts = clone_auto_redacts(doc.auto_redacts) }
-    for i in 0..doc.redo_stack.len() { doc.redo_stack[i].auto_redacts = clone_auto_redacts(doc.auto_redacts) }
+    .None
+}
+
+priv fn item_of(hit: RedactSuggestion) -> AutoRedactItem {
+    AutoRedactItem { rect: hit.rect, kind: hit.kind, preview: hit.preview.clone(), origin: .Some(hit.rect) }
+}
+
+/// Brings redactions in line with a new search. A secret that was known before keeps what the user changed
+/// on its redaction. With `narrow`, redactions of kinds that `filter` leaves out move to `parked`, from where
+/// they come back unchanged; all others stay, because a search can also miss what an earlier one found.
+priv fn merge_hits(mut items: Vec<AutoRedactItem>, mut parked: Vec<AutoRedactItem>, hits: Vec<RedactSuggestion>, filter: SecretFilter, narrow: bool) {
+    let next: Vec<AutoRedactItem> = []
+    let rest: Vec<AutoRedactItem> = []
+    let used = Vec<bool>.filled(hits.len(), false)
+    for i in 0..items.len() {
+        let item = clone_auto_item(items[i])
+        if index_of_hit(hits, used, item.found_at()) is .Some(h) {
+            used[h] = true
+            item.kind = hits[h].kind
+            item.preview = hits[h].preview.clone()
+            next.push(move item)
+        } else if narrow && !filter.allows(item.kind) {
+            rest.push(move item)
+        } else {
+            next.push(move item)
+        }
+    }
+    for i in 0..parked.len() {
+        let item = clone_auto_item(parked[i])
+        if index_of_hit(hits, used, item.found_at()) is .Some(h) {
+            used[h] = true
+            next.push(move item)
+        } else {
+            rest.push(move item)
+        }
+    }
+    for h in 0..hits.len() { if !used[h] { next.push(item_of(hits[h])) } }
+    items = move next
+    parked = move rest
+}
+
+/// Puts `hits` into the document and its undo steps: undo goes back to drawings and edits, never to a time
+/// before the secrets were found. True when the redactions of the document changed.
+priv fn Document.take_hits(mut doc: Document, hits: Vec<RedactSuggestion>, filter: SecretFilter, narrow: bool) -> bool {
+    let before = clone_auto_redacts(doc.auto_redacts)
+    merge_hits(mut doc.auto_redacts, mut doc.parked, hits, filter, narrow)
+    for i in 0..doc.undo_stack.len() { merge_hits(mut doc.undo_stack[i].auto_redacts, mut doc.undo_stack[i].parked, hits, filter, narrow) }
+    for i in 0..doc.redo_stack.len() { merge_hits(mut doc.redo_stack[i].auto_redacts, mut doc.redo_stack[i].parked, hits, filter, narrow) }
+    doc.found = []
+    for i in 0..doc.auto_redacts.len() { doc.found.push(doc.auto_redacts[i].found_at()) }
+    before != doc.auto_redacts
+}
+
+pub fn Document.set_suggestions(mut doc: Document, suggestions: Vec<RedactSuggestion>) {
+    let _ = doc.take_hits(suggestions, SecretFilter {}, false)
     doc.auto_redact_active = true
     doc.render_gen += 1u64
 }
 
+/// The result of a scan. Auto-Redact turns on, except when the image was only read again.
 pub fn Document.set_ocr_lines_and_apply(mut doc: Document, move lines: Vec<OcrLine>, filter: SecretFilter) {
     let hits = detect_redactions_from_lines_filtered(lines, doc.base.w, doc.base.h, filter)
     doc.ocr_lines = move lines
-    doc.set_suggestions(hits)
+    let _ = doc.take_hits(hits, filter, true)
+    if !doc.lines_lost { doc.auto_redact_active = true }
+    doc.lines_lost = false
+    doc.render_gen += 1u64
 }
 
-pub fn Document.reapply_filter(mut doc: Document, filter: SecretFilter) {
+priv fn Document.search_again(mut doc: Document, filter: SecretFilter, narrow: bool) -> bool {
+    // Without a finished scan there is no complete text to search; the scan uses the new filter when it ends.
+    if (doc.scan != .Done && doc.scan != .Partial) || doc.lines_lost { return false }
     let hits = detect_redactions_from_lines_filtered(doc.ocr_lines, doc.base.w, doc.base.h, filter)
-    doc.set_suggestions(hits)
+    let changed = doc.take_hits(hits, filter, narrow)
+    if changed { doc.render_gen += 1u64 }
+    changed
 }
+
+/// Applies a changed filter to the open image. True when its redactions changed.
+pub fn Document.reapply_filter(mut doc: Document, filter: SecretFilter) -> bool { doc.search_again(filter, true) }
+
+/// Applies a changed filter to an image the user is not looking at in the editor: it can hide more there,
+/// but nothing becomes visible behind the user's back.
+pub fn Document.widen_filter(mut doc: Document, filter: SecretFilter) -> bool { doc.search_again(filter, false) }
 
 /// Whether `inner` lies completely inside `r`.
 /// The places can come from a damaged session file, so the sums must not overflow.
@@ -563,6 +639,7 @@ pub fn Document.toggle_auto_idx(mut doc: Document, idx: u64) -> bool {
         solid_color: cur.solid_color,
         blur_radius: cur.blur_radius,
         pixelate_block: cur.pixelate_block,
+        origin: cur.origin,
     }
     doc.render_gen += 1u64
     true

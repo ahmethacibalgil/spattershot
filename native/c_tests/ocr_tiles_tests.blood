@@ -7,6 +7,7 @@ extern service TilesC {
     fn halve() -> i32 = "ocr_tiles_halve";
     fn two_readings() -> i32 = "ocr_tiles_two_readings";
     fn whole_line() -> i32 = "ocr_tiles_whole_line";
+    fn two_rows() -> i32 = "ocr_tiles_two_rows";
     fn neither() -> i32 = "ocr_tiles_neither";
     fn same_text() -> i32 = "ocr_tiles_same_text";
     fn order() -> i32 = "ocr_tiles_order";
@@ -27,7 +28,7 @@ test "ocr tiles cover the whole image and overlap" {
 }
 
 @target(os: "macos")
-test "ocr tiles halve an empty part down to 300 px" {
+test "ocr tiles halve an empty part down to 150 px" {
     provide { TilesC } { assert TilesC.halve() == 0 }
 }
 
@@ -39,6 +40,11 @@ test "ocr tiles keep one of two readings of a line" {
 @target(os: "macos")
 test "ocr tiles keep the whole line instead of a piece" {
     provide { TilesC } { assert TilesC.whole_line() == 0 }
+}
+
+@target(os: "macos")
+test "ocr tiles keep pieces of two lines beside one box" {
+    provide { TilesC } { assert TilesC.two_rows() == 0 }
 }
 
 @target(os: "macos")

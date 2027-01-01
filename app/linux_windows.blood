@@ -30,3 +30,16 @@ pub fn pick_wayland_window() -> Option<Option<spattershot.core.ScreenRect>> need
     let .Some((x, y)) = spattershot.core.parse_point(point) else { return .Some(.None) }
     .Some(spattershot.core.window_at_point(windows, x, y))
 }
+
+/// The monitor in use on Wayland, for the compositors that tell it. Others capture the whole desktop.
+pub fn wayland_monitor_in_use() -> Option<spattershot.core.ScreenRect> needs { std.sys.Process, std.sys.Env } {
+    if std.sys.Env.var("SWAYSOCK") is .Some(_) {
+        let .Some(outputs) = tool_output(["swaymsg", "-t", "get_outputs", "-r"]) else { return .None }
+        return spattershot.core.parse_sway_focused_output(outputs)
+    }
+    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") is .Some(_) {
+        let .Some(monitors) = tool_output(["hyprctl", "monitors", "-j"]) else { return .None }
+        return spattershot.core.parse_hyprland_focused_monitor(monitors)
+    }
+    .None
+}

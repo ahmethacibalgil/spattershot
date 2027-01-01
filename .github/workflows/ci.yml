@@ -16,6 +16,7 @@ jobs:
           if [[ ! -x "$HOME/.local/blood/blood" ]]; then
             mkdir -p "$HOME/.local/blood"
             curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-macos-arm64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+            echo "d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028  $RUNNER_TEMP/blood.tar.gz" | shasum -a 256 -c -
             tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
             BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -perm -u+x | head -n 1)"
             if [[ -z "$BLOOD_FOUND" ]]; then
@@ -48,7 +49,9 @@ jobs:
           $url = "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip"
           $zip = "$env:RUNNER_TEMP\blood.zip"
           $dest = "$env:RUNNER_TEMP\blood"
+          $sha256 = "99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb"
           Invoke-WebRequest -Uri $url -OutFile $zip
+          if ((Get-FileHash -Path $zip -Algorithm SHA256).Hash -ne $sha256) { throw "The SHA-256 of blood.zip is not the expected one" }
           Expand-Archive -Path $zip -DestinationPath $dest -Force
           $bin = Get-ChildItem -Path $dest -Recurse -Filter "blood.exe" | Select-Object -First 1
           if (-not $bin) { throw "blood.exe not found in archive" }
@@ -76,9 +79,16 @@ jobs:
           path: target/smoke/*.ppm
           if-no-files-found: ignore
 
-      - name: Install Inno Setup 6
+      - name: Install Inno Setup 6.7.4
         shell: pwsh
-        run: choco install innosetup --no-progress -y
+        run: |
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          $sha256 = "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+          Invoke-WebRequest -Uri $url -OutFile $setup
+          if ((Get-FileHash -Path $setup -Algorithm SHA256).Hash -ne $sha256) { throw "The SHA-256 of innosetup.exe is not the expected one" }
+          $run = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/ALLUSERS" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { throw "Inno Setup was not installed: exit code $($run.ExitCode)" }
 
       - name: Package Portable ZIP and Inno Setup installer
         shell: pwsh
@@ -117,6 +127,7 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/blood"
           curl -fsSL "https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-linux-x86_64.tar.gz" -o "$RUNNER_TEMP/blood.tar.gz"
+          echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP"
           BLOOD_FOUND="$(find "$RUNNER_TEMP" -maxdepth 4 -type f -name blood -executable | head -n 1)"
           if [[ -z "$BLOOD_FOUND" ]]; then
@@ -149,7 +160,7 @@ jobs:
 
       - name: Package Arch Linux .pkg.tar.zst (x86_64)
         run: |
-          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux/archlinux:base-devel bash -lc '
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" archlinux/archlinux:base-devel-20261230.0.656606@sha256:8963be9f37dbc65f8d97bdcf5e229d3341fb67ab314d269107ed43e26b6f7741 bash -lc '
             set -euo pipefail
             mkdir -p /work/dist/linux
             cp -r /src/LICENSE /src/assets /src/packaging /src/scripts /work/

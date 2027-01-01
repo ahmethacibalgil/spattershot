@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Turning a kind of secret on or off under "Secrets to Find" no longer resets the redactions you changed: their size, style, and the ones you switched off stay, undo still works, and Auto-Redact stays off if you turned it off. A redaction that you deleted comes back.
+- Turning on another kind of secret now also covers it in older captures that are still open and in pinned images. Before, only the image in the editor was searched again, and the others could still be called clean. Turning a kind off uncovers it only in the image in the editor.
+- After SpatterShot restarts and brings back your last image, changing "Secrets to Find" scans that image again, or shows it as not checked when "Hide Secrets Right After Capture" is off.
+- Saving writes the whole image or nothing: a full disk no longer leaves half a file. When saving fails, the message names the reason, such as a full disk, a missing folder, or no permission.
+- New captures no longer push out an older one with drawings that you did not save or copy. Five very large captures stay open where only four did before.
+- The shortcuts "Area, copy its text", "Area, copy image" and "Area, pin on screen" also work when the quick menu is turned off. Before, nothing happened. When the search for secrets fails, the message says what was not done, such as "Not copied".
+- When looking for secrets takes too long, the image no longer stays locked: you can copy, save, and pin it, with a warning that it was not checked. If the result still comes, it is used.
+- An image that was not checked for secrets can now be checked: press R or the button, which then says "Find Secrets", or "Scan Again" after a failed search. Before, the button only said "Secrets ON (0/0)". The status bar shows "Not checked" for such an image.
+- macOS: lines that text recognition skips, often on screens full of small text or under a watermark, are now noticed and read again. When some text still cannot be read, the app says "Partly read, check it" instead of calling the image clean, warns when you copy or save it, and does not keep it in Recent Captures.
+- macOS: in large images, which are read in parts that overlap, a secret is now also found when only one of the two readings of its line is right.
+- macOS: small text that text recognition skipped without an error is now read, for example black 12-pixel text on white. Before, the app could say "no secrets detected" for such an image. When an image shows text but no line of it can be read, the search now counts as failed. In most cases, text recognition also recovers when macOS empties its caches while SpatterShot runs; before, every search failed until you restarted the app.
+- More secrets in addresses and settings are found: a name or token before `@` with any scheme, every parameter such as `&api_key=` and `&sig=`, Slack, Discord, and Office webhooks, Telegram bot addresses, and settings such as `DB_PASS=`. The body of a private key (`BEGIN PRIVATE KEY`) is covered too.
+- The short end of a token that text recognition splits off is now covered in most cases, also when it has only 3 to 8 characters. An AWS key ID with one misread character is found.
+- Keys and JWTs that are split over several lines are also covered next to line numbers, in a diff, in a table, in indented lines, and as quoted parts in code.
+- A secret that touches the border of a table, such as `|AKIA...|`, is found.
+- A save folder of your own (Settings, "Save to") is now used and kept. Before, the settings showed it, but images still went to the usual folder. When images cannot be saved there, the app says why and does not save them somewhere else. Windows network shares (`\\server\...`) are not accepted.
+- Linux: a clipboard program or another helper that hangs no longer freezes the window. It is stopped after a few seconds.
+- Linux and Windows: a file that you open with "Open With" while SpatterShot runs now opens in its window. Before, it was lost. Starting SpatterShot a second time shows the window on Linux too. The Windows part was not tested yet.
+- Windows: the first "Open Image File..." no longer opens the file from the start again.
+- Linux: on a desktop without a system tray, such as GNOME, SpatterShot no longer starts without anything to see. After 5 seconds its window opens and says why. When you close it, start SpatterShot again to bring it back.
+- Linux: with several monitors, an area that you pick on the second one is now captured from there, the picker covers all monitors on X11, and a full screen capture takes only the monitor in use. On Wayland this works on Sway and Hyprland; other desktops still give all monitors.
+- Linux: an area captured right after you picked it no longer shows the dark shade of the picker.
+- Linux: starting at login works when the path of the program has a space or another special sign.
+
+### Changed
+- The Mac app, the Homebrew cask, and the README now name macOS 15 as the lowest version. The program was already built for macOS 15, although they said 13.
+
+### Known limits
+- macOS: when the disk is almost full, macOS can delete the files that text recognition needs. The search for secrets then usually fails and says so, but in two tests it covered fewer secrets without a warning. Keep some disk space free, and look at the image yourself before you share it.
+- Very small text can still be misread. In the hardest test image, 230 of 252 secrets were covered.
+- The Windows changes and the Sway and Hyprland support were not tried on real desktops yet.
+
 ## 1.1.4 - 2026-12-30
 
 ### Added

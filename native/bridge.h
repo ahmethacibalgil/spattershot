@@ -14,6 +14,7 @@
 #define SPATTER_TRAY_TIMER_5S_AREA            10u
 #define SPATTER_TRAY_TIMER_3S_FULLSCREEN      11u
 #define SPATTER_TRAY_SCROLL_CAPTURE           12u
+#define SPATTER_TRAY_FILE_ARRIVED             13u  // another program gave a file: poll_opened_file
 
 
 
@@ -68,6 +69,8 @@ void spatter_relaunch_self(void);
 int32_t spatter_tray_init(void);
 int32_t spatter_tray_poll_fd(void);
 void spatter_tray_destroy(void);
+// 1 when the desktop shows the icon. A tray that starts late takes the icon then.
+uint32_t spatter_tray_visible(void);
 
 // Clipboard image read/write; the flag keeps it out of clipboard histories
 uint64_t spatter_clipboard_write_png(const uint8_t *png_ptr, uint64_t png_len);
@@ -79,6 +82,9 @@ void spatter_clipboard_free(void);
 // Single-instance lock (returns 1 if primary instance acquired, 0 if another instance is already running).
 uint32_t spatter_single_instance_acquire(void);
 void spatter_single_instance_release(void);
+// After acquire returned 0: gives the running app the file `path`, or asks it to show its window when
+// `len` is 0. Returns 1 when it got there. On macOS the system itself does this, so a path returns 0.
+uint32_t spatter_single_instance_hand_over(const uint8_t *path, uint64_t len);
 
 // Files the system asks the app to open, as a queue of UTF-8 paths.
 void spatter_install_open_file_handler(void);

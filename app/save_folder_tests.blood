@@ -1,0 +1,66 @@
+/// A folder of the user's own is checked, kept, and really used.
+namespace spattershot.app
+
+priv fn saving_to(folder: str) -> spattershot.core.AppSettings {
+    spattershot.core.AppSettings { save_dir: .Desktop, custom_save_dir: folder.clone(), ..spattershot.core.AppSettings.defaults() }
+}
+
+test "custom folder: an image is saved there, and nowhere else when that fails" {
+    provide { spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        std.sys.Env.Test.set("USERPROFILE", "/h")
+        let _ = try std.sys.Fs.make_dir_all("/h/Desktop")
+        let _ = try std.sys.Fs.make_dir_all("/h/shots")
+        let doc = spattershot.core.Document.new(grey_image())
+        let .Saved(f) = save_clean_export_to_dir(doc, RenderCache {}, saving_to("~/shots")) else { assert false; return }
+        assert f.path.starts_with("/h/shots/spattershot-") && names_in("/h/shots").len() == 1u64
+
+        assert save_clean_export_to_dir(doc, RenderCache {}, saving_to("~/gone")) is .Failed(.NoFolder)
+        assert save_clean_export_to_dir(doc, RenderCache {}, saving_to("shots")) is .Failed(.NotFull)
+        assert names_in("/h/Desktop").is_empty()
+        let note = save_note(.Failed(.NoFolder), .Skipped, doc, save_dir_label(saving_to("~/gone")))
+        assert note.text == "Save failed - the folder ~/gone is missing"
+    }
+}
+
+test "custom folder: a folder is used and kept only after it was checked" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Env.Test.set("HOME", "/h")
+        std.sys.Env.Test.set("USERPROFILE", "/h")
+        std.sys.Env.Test.set("APPDATA", "/h/.config")
+        let _ = try std.sys.Fs.make_dir_all("/h/shots")
+        let s = UiState.new(spattershot.core.AppSettings { save_dir: .Pictures, ..spattershot.core.AppSettings.defaults() })
+
+        s.custom_save_dir = "~/gone"
+        assert !use_custom_save_dir(mut s)
+        assert s.settings.custom_save_dir == "" && s.custom_save_dir == "~/gone"
+        assert s.toast_msg == "Save folder not changed - the folder ~/gone is missing"
+
+        s.custom_save_dir = " \"~/shots\" "
+        assert use_custom_save_dir(mut s)
+        assert s.settings.custom_save_dir == "~/shots" && s.custom_save_dir == "~/shots" && s.settings.save_dir == .Pictures
+        assert names_in("/h/shots").is_empty()
+        assert load_persisted_settings().custom_save_dir == "~/shots"
+        assert UiState.new(load_persisted_settings()).custom_save_dir == "~/shots"
+
+        // One of the usual folders takes its place.
+        set_save_dir(.Downloads, "", mut s)
+        assert s.custom_save_dir == "" && load_persisted_settings().custom_save_dir == "" && load_persisted_settings().save_dir == .Downloads
+    }
+}
+
+test "custom folder: only a full local path is accepted" {
+    assert full_save_folder("~/a b", "/h", false) == .Some("/h/a b") && full_save_folder("~", "/h", false) == .Some("/h")
+    assert full_save_folder("/x/y", "/h", false) == .Some("/x/y")
+    for bad in ["", "shots", "./shots", "~joe/x", "/a\nb", "C:\\x"] { assert full_save_folder(bad, "/h", false) is .None }
+    assert full_save_folder("D:\\shots", "C:\\Users\\j", true) == .Some("D:\\shots")
+    assert full_save_folder("~\\shots", "C:\\Users\\j", true) == .Some("C:\\Users\\j/shots")
+    for bad in ["", "shots", "\\\\server\\share", "//server/share", "\\\\?\\C:\\x", "C:", "C:x", "/x", "1:\\x"] { assert full_save_folder(bad, "C:\\Users\\j", true) is .None }
+}
+
+test "custom folder: a settings file from before it exists is still read" {
+    let old = spattershot.core.AppSettings.read_json("{\"save_dir\":\"Downloads\",\"blur_radius\":20}", spattershot.core.AppSettings.defaults())
+    assert !old.damaged && old.settings.custom_save_dir == "" && old.settings.save_dir == .Downloads
+    let now = spattershot.core.AppSettings.read_json(saving_to("~/shots").to_json(), spattershot.core.AppSettings.defaults())
+    assert !now.damaged && now.settings.custom_save_dir == "~/shots"
+}

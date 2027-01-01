@@ -1,0 +1,43 @@
+/// The app never runs without anything that the user can see.
+namespace spattershot.app
+
+fn hidden_app() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.ui_state.window_visible = false
+    app.ui_state.status_msg = ""
+    app.tray = TrayWatch.start(1000u64)
+    move app
+}
+
+test "start hidden: without a tray the window opens and says why" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = hidden_app()
+        assert !tick_tray_watch(false, 1000u64 + TRAY_WAIT_NS - 1u64, mut app) && !app.ui_state.window_visible
+        assert tick_tray_watch(false, 1000u64 + TRAY_WAIT_NS, mut app)
+        assert app.ui_state.window_visible && app.ui_state.status_msg == NO_TRAY_OPENED && app.tray.missing
+        // Once: the user may close it.
+        app.ui_state.window_visible = false
+        assert !tick_tray_watch(false, 9_000_000_000_000u64, mut app) && !app.ui_state.window_visible
+    }
+}
+
+test "start hidden: with a tray, also a late one, the window stays closed" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = hidden_app()
+        assert !tick_tray_watch(false, 2000u64, mut app) && !tick_tray_watch(true, 3000u64, mut app)
+        // An icon that goes away later, as when the desktop restarts its panel, does not open it.
+        assert !tick_tray_watch(false, 9_000_000_000_000u64, mut app)
+        assert !app.ui_state.window_visible && !app.tray.missing
+    }
+}
+
+test "start hidden: an open window is left alone, and closing it says how to get it back" {
+    provide { ui.WindowHost, spattershot.native.Sys } {
+        let app = hidden_app()
+        app.ui_state.window_visible = true
+        assert !tick_tray_watch(false, 9_000_000_000_000u64, mut app) && app.ui_state.status_msg == ""
+        assert close_hint(app.tray, true) == .Some(NO_TRAY_CLOSED)
+        assert close_hint(TrayWatch {}, true) is .None
+        assert close_hint(TrayWatch {}, false) is .Some(m) && m.starts_with("SpatterShot keeps running in the ")
+    }
+}

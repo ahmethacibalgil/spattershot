@@ -175,7 +175,7 @@ static void tray_emit(uint8_t code) {
             if (!g_open_file_queue) g_open_file_queue = [NSMutableArray array];
             [g_open_file_queue addObject:single.path];
             os_unfair_lock_unlock(&g_open_file_lock);
-            tray_emit(SPATTER_TRAY_OPEN_FILE);
+            tray_emit(SPATTER_TRAY_FILE_ARRIVED);
         }
         return;
     }
@@ -191,7 +191,7 @@ static void tray_emit(uint8_t code) {
         }
     }
     os_unfair_lock_unlock(&g_open_file_lock);
-    if (added) tray_emit(SPATTER_TRAY_OPEN_FILE);
+    if (added) tray_emit(SPATTER_TRAY_FILE_ARRIVED);
 }
 @end
 
@@ -309,6 +309,8 @@ int32_t spatter_tray_poll_fd(void) {
     if (n == 1) return (int32_t)code;
     return 0;
 }
+
+uint32_t spatter_tray_visible(void) { return g_status_item != nil ? 1u : 0u; }
 
 void spatter_tray_destroy(void) {
     void (^cleanup)(void) = ^{
@@ -441,6 +443,12 @@ void spatter_single_instance_release(void) {
         close(g_instance_lock_fd);
         g_instance_lock_fd = -1;
     }
+}
+
+// Finder gives files to the running app itself, and acquire has already asked for the window.
+uint32_t spatter_single_instance_hand_over(const uint8_t *path, uint64_t len) {
+    (void)path;
+    return len == 0 ? 1u : 0u;
 }
 
 // ---- Finder "Open With" / Dock Drop Handler ----

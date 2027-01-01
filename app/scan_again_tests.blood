@@ -1,0 +1,48 @@
+/// An image that was not checked can be checked with the same switch that hides secrets.
+namespace spattershot.app
+
+fn unchecked(scan: spattershot.core.ScanState) -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.doc.scan = scan
+    app.doc.auto_redact_active = false
+    move app
+}
+
+test "scan again: the switch looks for secrets in an image that was not checked" {
+    provide { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process.Test, std.sys.MemFs, std.sys.Env.Empty } {
+        let states: [spattershot.core.ScanState; 2] = [.Unchecked, .Failed]
+        for s in states {
+            let app = unchecked(s)
+            on_toggle_auto_redact(mut app)
+            // Whether recognition starts depends on the computer.
+            assert app.doc.scan == .Running && app.active_ocr_job > 0u64 || app.doc.scan == .Failed
+            assert app.doc.auto_redact_active && app.doc.undo_stack.is_empty()
+            assert !app.ui_state.status_msg.contains("OFF")
+        }
+    }
+}
+
+test "scan again: a running or finished scan is not started again" {
+    provide { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process.Test, std.sys.MemFs, std.sys.Env.Empty } {
+        let states: [spattershot.core.ScanState; 2] = [.Running, .Done]
+        for s in states {
+            let app = unchecked(s)
+            on_toggle_auto_redact(mut app)
+            assert app.doc.scan == s && app.active_ocr_job == 0u64 && app.doc.auto_redact_active
+            on_toggle_auto_redact(mut app)
+            assert !app.doc.auto_redact_active && app.ui_state.status_msg == "Auto-Redact OFF"
+        }
+    }
+}
+
+test "scan again: the switch says what it does" {
+    let s = UiState.new(spattershot.core.AppSettings.defaults())
+    s.auto_active = true
+    let cases: [(spattershot.core.ScanState, str); 4] = [(.Unchecked, "Find Secrets"), (.Failed, "Scan Again"), (.Running, "Secrets ON (0/0)"), (.Done, "Secrets ON (0/0)")]
+    for c in cases {
+        s.scan = c.0
+        assert s.auto_label() == c.1
+    }
+    s.auto_active = false
+    assert s.auto_label() == "Secrets OFF"
+}

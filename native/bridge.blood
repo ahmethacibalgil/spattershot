@@ -14,6 +14,7 @@ pub const TRAY_QUIT: i32 = 9
 pub const TRAY_TIMER_5S_AREA: i32 = 10
 pub const TRAY_TIMER_3S_FULLSCREEN: i32 = 11
 pub const TRAY_SCROLL_CAPTURE: i32 = 12
+pub const TRAY_FILE_ARRIVED: i32 = 13
 
 
 
@@ -74,6 +75,7 @@ pub shareable extern service Sys {
     priv fn tray_init() -> i32 = "spatter_tray_init";
     priv fn tray_poll_fd() -> i32 = "spatter_tray_poll_fd";
     priv fn tray_destroy() = "spatter_tray_destroy";
+    priv fn tray_visible() -> u32 = "spatter_tray_visible";
     priv fn clipboard_write_png(png: [u8]) -> u64 = "spatter_clipboard_write_png";
     priv fn clipboard_write_png_ex(png: [u8], transient: u32) -> u64 = "spatter_clipboard_write_png_ex";
     priv fn clipboard_read_png_len() -> u64 = "spatter_clipboard_read_png_len";
@@ -81,6 +83,7 @@ pub shareable extern service Sys {
     priv fn clipboard_free() = "spatter_clipboard_free";
     priv fn single_instance_acquire() -> u32 = "spatter_single_instance_acquire";
     priv fn single_instance_release() = "spatter_single_instance_release";
+    priv fn single_instance_hand_over(path: [u8]) -> u32 = "spatter_single_instance_hand_over";
     priv fn install_open_file_handler() = "spatter_install_open_file_handler";
     priv fn poll_opened_file_len() -> u64 = "spatter_poll_opened_file_len";
     priv fn poll_opened_file_copy(mut out: [u8]) -> u64 = "spatter_poll_opened_file_copy";
@@ -242,6 +245,8 @@ pub fn relaunch_self() needs { Sys } {
 pub fn tray_init() -> i32 needs { Sys } { Sys.tray_init() }
 pub fn tray_poll() -> i32 needs { Sys } { Sys.tray_poll_fd() }
 pub fn tray_destroy() needs { Sys } { Sys.tray_destroy() }
+/// Whether the desktop shows the icon of the app in its menu bar or tray.
+pub fn tray_visible() -> bool needs { Sys } { Sys.tray_visible() != 0u32 }
 
 pub fn clipboard_write_png(png: [u8]) -> bool needs { Sys } {
     Sys.clipboard_write_png(png) != 0u64
@@ -265,14 +270,19 @@ pub fn clipboard_read_png() -> Option<Vec<u8>> needs { Sys } {
     .Some(move out)
 }
 
-/// Acquires single-instance advisory lock. Returns `false` if another SpatterShot instance is running
-/// (and wakes the existing instance to show its editor window).
+/// Acquires single-instance advisory lock. Returns `false` if another SpatterShot instance is running.
 pub fn single_instance_acquire() -> bool needs { Sys } {
     Sys.single_instance_acquire() != 0u32
 }
 
 pub fn single_instance_release() needs { Sys } {
     Sys.single_instance_release()
+}
+
+/// Gives the running app a file, or asks it to show its window when `path` is empty. False when that failed.
+pub fn single_instance_hand_over(path: str) -> bool needs { Sys } {
+    let bytes = std.bytes.of_str(path)
+    Sys.single_instance_hand_over(bytes.view_of()) != 0u32
 }
 
 /// Installs AppleEvent handler for Finder "Open With" and Dock drag-and-drop image launches.

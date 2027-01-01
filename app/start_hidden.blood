@@ -1,0 +1,38 @@
+/// The app starts without its window when it has an icon in the menu bar or system tray. Some desktops, such
+/// as GNOME, have no tray; then nothing would be visible, so the window opens.
+namespace spattershot.app
+
+/// The desktop may start its tray after this app, when both start with the session.
+const TRAY_WAIT_NS: u64 = 5_000_000_000
+
+const NO_TRAY_OPENED: str = "No system tray found, so the window opened. After you close it, start SpatterShot again to bring it back."
+const NO_TRAY_CLOSED: str = "SpatterShot keeps running. Start it again to bring the window back."
+
+pub struct TrayWatch {
+    /// When the wait for the tray ends; 0 when it is over.
+    pub until_ns: u64 = 0
+    pub missing: bool = false
+}
+
+pub fn TrayWatch.start(now: u64) -> TrayWatch { TrayWatch { until_ns: now + TRAY_WAIT_NS } }
+
+/// Waits for the icon after the start, and opens the window when there is none.
+fn tick_tray_watch(tray_visible: bool, now: u64, mut app: AppState) -> bool needs { ui.WindowHost, spattershot.native.Sys } {
+    if app.tray.until_ns == 0u64 { return false }
+    if tray_visible { app.tray.until_ns = 0u64; return false }
+    if now < app.tray.until_ns { return false }
+    app.tray = TrayWatch { missing: true }
+    if app.ui_state.window_visible { return false }
+    show_editor_window(mut app)
+    app.ui_state.status_msg = NO_TRAY_OPENED
+    app.ui_state.hud_toast.show(NO_TRAY_OPENED, .Info, "", 8000u32)
+    true
+}
+
+/// What the user is told when the window closes for the first time, or each time when there is no tray.
+fn close_hint(tray: TrayWatch, hint_shown: bool) -> Option<str> {
+    if tray.missing { return .Some(NO_TRAY_CLOSED) }
+    if hint_shown { return .None }
+    let place = if std.os.target() is .MacOs { "menu bar" } else { "system tray" }
+    .Some("SpatterShot keeps running in the ${place}")
+}

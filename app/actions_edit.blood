@@ -39,7 +39,7 @@ pub fn on_select_color(idx: u32, mut app: AppState) needs { ui.WindowHost, ui.Wa
     }
     if c == app.ui_state.active_color_idx { return }
     app.ui_state.active_color_idx = c
-    app.ui_state.settings = spattershot.core.AppSettings { annotation_color_idx: c, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { annotation_color_idx: c, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     app.ui_state.status_msg = "Color: ${spattershot.core.annotation_color_name(c)}"
 }
@@ -55,7 +55,7 @@ pub fn on_set_stroke_width(w: u32, mut app: AppState) needs { ui.WindowHost, ui.
     }
     if cw == app.ui_state.stroke_width { return }
     app.ui_state.stroke_width = cw
-    app.ui_state.settings = spattershot.core.AppSettings { stroke_thickness: cw, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { stroke_thickness: cw, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     app.ui_state.status_msg = "Stroke width: ${cw}"
 }
@@ -221,7 +221,7 @@ pub fn on_step_blur_radius(delta: i32, mut app: AppState) needs { ui.WindowHost,
     let cur = app.ui_state.settings.blur_radius.to_i32() + delta
     let cr = if cur < 16 { 16u32 } else if cur > 32 { 32u32 } else { cur.to_u32() }
     if cr == app.ui_state.settings.blur_radius { return }
-    app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings.clone() }
     apply_settings_change(false, mut app)
 }
 
@@ -236,12 +236,20 @@ pub fn on_step_pixelate_block(delta: i32, mut app: AppState) needs { ui.WindowHo
     let cur = app.ui_state.settings.pixelate_block.to_i32() + delta
     let cb = if cur < 16 { 16u32 } else if cur > 40 { 40u32 } else { cur.to_u32() }
     if cb == app.ui_state.settings.pixelate_block { return }
-    app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings.clone() }
     apply_settings_change(false, mut app)
 }
 
 pub fn on_toggle_auto_redact(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    if app.ui_state.has_image {
+    if app.ui_state.has_image && (app.doc.scan == .Unchecked || app.doc.scan == .Failed) {
+        // Nobody knows yet what to hide, so there is nothing to switch: look for it.
+        app.doc.auto_redact_active = true
+        app.doc.bump_gen()
+        start_scan(mut app)
+        app.redraw()
+        app.ui_state.status_msg = scan_summary(app.doc)
+        if app.ui_state.quick_menu.active { app.ui_state.quick_menu.update(render_qa_thumbnail(app.doc), QuickBadge.of(app.doc)) }
+    } else if app.ui_state.has_image {
         app.doc.push_undo_snapshot()
         app.doc.auto_redact_active = !app.doc.auto_redact_active
         app.doc.bump_gen()
@@ -308,7 +316,7 @@ pub fn on_cycle_redact_style(mut app: AppState) needs { ui.WindowHost, ui.Waylan
     }
     let next_st = app.ui_state.redact_style.next()
     app.ui_state.redact_style = next_st
-    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: next_st, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: next_st, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.redact_style = next_st
@@ -328,7 +336,7 @@ pub fn on_set_redact_style(st: spattershot.core.RedactStyle, mut app: AppState) 
     }
     if st == app.ui_state.redact_style && st == app.ui_state.settings.default_redact_style { return }
     app.ui_state.redact_style = st
-    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: st, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { default_redact_style: st, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.redact_style = st
@@ -340,7 +348,7 @@ pub fn on_set_redact_style(st: spattershot.core.RedactStyle, mut app: AppState) 
 
 pub fn on_cycle_beautify_preset(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let next_p = app.ui_state.settings.beautify_preset.next()
-    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: next_p, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: next_p, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.set_beautify_preset(next_p, true)
@@ -351,7 +359,7 @@ pub fn on_cycle_beautify_preset(mut app: AppState) needs { ui.WindowHost, ui.Way
 
 pub fn on_set_beautify_preset(p: spattershot.core.BeautifyPreset, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     if p == app.ui_state.settings.beautify_preset && p == app.doc.beautify.preset { return }
-    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: p, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_preset: p, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.set_beautify_preset(p, false)
@@ -362,7 +370,7 @@ pub fn on_set_beautify_preset(p: spattershot.core.BeautifyPreset, mut app: AppSt
 
 pub fn on_cycle_beautify_aspect(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let next_a = app.ui_state.settings.beautify_aspect.next()
-    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: next_a, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: next_a, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.set_beautify_aspect(next_a, true)
@@ -372,7 +380,7 @@ pub fn on_cycle_beautify_aspect(mut app: AppState) needs { ui.WindowHost, ui.Way
 }
 
 pub fn on_set_beautify_aspect(a: spattershot.core.BeautifyAspect, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: a, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { beautify_aspect: a, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         app.doc.set_beautify_aspect(a, true)
@@ -421,7 +429,7 @@ pub fn on_set_beautify_bg_mode(mode: spattershot.core.BeautifyBgMode, mut app: A
 }
 
 pub fn on_toggle_high_quality_preview(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    app.ui_state.settings = spattershot.core.AppSettings { high_quality_preview: !app.ui_state.settings.high_quality_preview, ..app.ui_state.settings }
+    app.ui_state.settings = spattershot.core.AppSettings { high_quality_preview: !app.ui_state.settings.high_quality_preview, ..app.ui_state.settings.clone() }
     persist_settings_or_toast(mut app.ui_state)
     if app.ui_state.has_image {
         let (sx, sy, sw, sh_px, dw, dh) = upload_display_texture(app.cache, mut app.ui_state, mut app.sh, app.slot, true)

@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "geometry.h"
 #include <cairo/cairo.h>
 #include <dbus/dbus.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -77,6 +78,8 @@ static bool store_png_bytes(const uint8_t *data, size_t len) {
     return ok;
 }
 
+enum { GRIM_LIMIT_MS = 10000, XDOTOOL_LIMIT_MS = 3000 };
+
 static bool capture_wayland_grim_rect(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     if (!spatter_lnx_has_cmd("grim")) return false;
     char geom[64];
@@ -85,7 +88,7 @@ static bool capture_wayland_grim_rect(int32_t x, int32_t y, uint32_t w, uint32_t
     uint8_t *png = NULL;
     size_t png_len = 0;
     bool ok = false;
-    if (spatter_lnx_run_argv(argv, NULL, 0, &png, &png_len) == 0 && png && png_len > 8) {
+    if (spatter_lnx_run(argv, NULL, 0, &png, &png_len, SPATTER_RUN_MAX_OUTPUT, GRIM_LIMIT_MS) == 0 && png && png_len > 8) {
         ok = store_png_bytes(png, png_len);
     }
     free(png);
@@ -98,7 +101,7 @@ static bool capture_wayland_grim_full(void) {
     uint8_t *png = NULL;
     size_t png_len = 0;
     bool ok = false;
-    if (spatter_lnx_run_argv(argv, NULL, 0, &png, &png_len) == 0 && png && png_len > 8) {
+    if (spatter_lnx_run(argv, NULL, 0, &png, &png_len, SPATTER_RUN_MAX_OUTPUT, GRIM_LIMIT_MS) == 0 && png && png_len > 8) {
         ok = store_png_bytes(png, png_len);
     }
     free(png);
@@ -182,7 +185,7 @@ static bool capture_wayland_portal(bool interactive) {
     bool ok = false;
     time_t deadline = time(NULL) + 60;
     while (time(NULL) < deadline) {
-        dbus_connection_read_write(conn, 200);
+        if (!dbus_connection_read_write(conn, 200)) break;  // the connection is closed
         DBusMessage *sig = dbus_connection_pop_message(conn);
         if (!sig) continue;
         if (dbus_message_is_signal(sig, "org.freedesktop.portal.Request", "Response")) {
@@ -245,42 +248,52 @@ static bool capture_x11_gdk_rect(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     return ok;
 }
 
+enum { MAX_MONITORS = 32 };
+
+static int list_monitors(SpatterRect out[MAX_MONITORS]) {
+    GdkDisplay *disp = spatter_lnx_gtk_ensure() ? gdk_display_get_default() : NULL;
+    int n = disp ? gdk_display_get_n_monitors(disp) : 0;
+    if (n > MAX_MONITORS) n = MAX_MONITORS;
+    for (int i = 0; i < n; ++i) {
+        GdkRectangle m;
+        gdk_monitor_get_geometry(gdk_display_get_monitor(disp, i), &m);
+        out[i] = (SpatterRect){ m.x, m.y, m.width, m.height };
+    }
+    return n;
+}
+
+// The pointer in desktop units, and how many pixels make one there. Wayland does not tell it.
+static bool pointer_units(int *x, int *y, int *scale) {
+    if (spatter_lnx_is_wayland() || !spatter_lnx_gtk_ensure()) return false;
+    GdkDisplay *disp = gdk_display_get_default();
+    GdkSeat *seat = gdk_display_get_default_seat(disp);
+    GdkDevice *ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
+    if (!ptr) return false;
+    gdk_device_get_position(ptr, NULL, x, y);
+    GdkMonitor *mon = gdk_display_get_monitor_at_point(disp, *x, *y);
+    *scale = mon ? gdk_monitor_get_scale_factor(mon) : 1;
+    return true;
+}
+
 // The portal always returns the whole desktop, so cut the requested logical rect out of it.
 // Fails (instead of returning the full desktop) when the rect cannot be mapped.
 static bool crop_capture_to_rect(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     if (!g_cap_rgba || !spatter_lnx_gtk_ensure()) return false;
-    GdkDisplay *disp = gdk_display_get_default();
-    int n = disp ? gdk_display_get_n_monitors(disp) : 0;
-    GdkRectangle desk = {0, 0, 0, 0};
-    for (int i = 0; i < n; ++i) {
-        GdkRectangle m;
-        gdk_monitor_get_geometry(gdk_display_get_monitor(disp, i), &m);
-        if (i == 0) desk = m;
-        else gdk_rectangle_union(&desk, &m, &desk);
-    }
-    if (desk.width <= 0 || desk.height <= 0) return false;
-    double sx = (double)g_cap_w / desk.width;
-    double sy = (double)g_cap_h / desk.height;
-    int64_t x0 = llround((x - desk.x) * sx);
-    int64_t y0 = llround((y - desk.y) * sy);
-    int64_t x1 = llround(((double)x - desk.x + w) * sx);
-    int64_t y1 = llround(((double)y - desk.y + h) * sy);
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > (int64_t)g_cap_w) x1 = (int64_t)g_cap_w;
-    if (y1 > (int64_t)g_cap_h) y1 = (int64_t)g_cap_h;
-    if (x1 <= x0 || y1 <= y0) return false;
-    size_t row = (size_t)(x1 - x0) * 4u;
-    uint64_t len = (uint64_t)row * (uint64_t)(y1 - y0);
-    uint8_t *buf = (uint8_t *)malloc((size_t)len);
+    SpatterRect monitors[MAX_MONITORS], part;
+    int n = list_monitors(monitors);
+    SpatterRect area = { x, y, (int)w, (int)h };
+    if (!spatter_rect_in_image(area, spatter_desktop_of(monitors, n), g_cap_w, g_cap_h, &part)) return false;
+    size_t x0 = (size_t)part.x, y0 = (size_t)part.y;
+    size_t row = (size_t)part.w * 4u, len = row * (size_t)part.h;
+    uint8_t *buf = (uint8_t *)malloc(len);
     if (!buf) return false;
-    for (int64_t cy = y0; cy < y1; ++cy) {
-        memcpy(buf + (size_t)(cy - y0) * row, g_cap_rgba + ((size_t)cy * g_cap_w + (size_t)x0) * 4u, row);
+    for (size_t line = 0; line < (size_t)part.h; ++line) {
+        memcpy(buf + line * row, g_cap_rgba + ((y0 + line) * g_cap_w + x0) * 4u, row);
     }
     free(g_cap_rgba);
     g_cap_rgba = buf;
-    g_cap_w = (uint64_t)(x1 - x0);
-    g_cap_h = (uint64_t)(y1 - y0);
+    g_cap_w = (uint64_t)part.w;
+    g_cap_h = (uint64_t)part.h;
     g_cap_len = len;
     return true;
 }
@@ -297,10 +310,18 @@ static uint64_t capture_rect_now(int32_t x, int32_t y, uint32_t w, uint32_t h) {
     return 0u;
 }
 
-static uint64_t capture_fullscreen_now(void) {
+// `display_idx` counts from 1. The whole desktop is taken for 0, and on Wayland, where the app
+// looks for the monitor in use itself (app/linux_windows.blood).
+static uint64_t capture_fullscreen_now(uint32_t display_idx) {
     if (spatter_lnx_is_wayland()) {
         if (capture_wayland_grim_full()) return g_cap_len;
         if (capture_wayland_portal(false)) return g_cap_len;
+    }
+    SpatterRect monitors[MAX_MONITORS];
+    uint32_t n = (uint32_t)list_monitors(monitors);
+    if (display_idx > 0 && n > 0) {
+        SpatterRect m = monitors[display_idx <= n ? display_idx - 1 : 0];
+        return capture_x11_gdk_rect(m.x, m.y, (uint32_t)m.w, (uint32_t)m.h) ? g_cap_len : 0u;
     }
     if (spatter_lnx_gtk_ensure()) {
         GdkWindow *root = gdk_get_default_root_window();
@@ -322,9 +343,8 @@ uint64_t spatter_capture_rect_begin(int32_t x, int32_t y, uint32_t w, uint32_t h
 }
 
 uint64_t spatter_capture_fullscreen_begin(uint32_t display_idx) {
-    (void)display_idx;
     spatter_capture_free();
-    return capture_fullscreen_now();
+    return capture_fullscreen_now(display_idx);
 }
 
 uint64_t spatter_capture_w(void) { return g_cap_w; }
@@ -351,8 +371,8 @@ typedef struct {
     bool dragging;
     bool accepted;
     bool done;
-    double x0, y0;
-    double x1, y1;
+    // Corners in the units of the picker window, whose own place on the desktop is `origin`
+    SpatterPoint from, to, origin;
 } PickerState;
 
 static PickerState g_pick = {0};
@@ -391,14 +411,12 @@ static int window_at(double x, double y) {
 }
 
 static void hover_window(double x, double y) {
-    g_win_hover = window_at(x, y);
+    g_win_hover = window_at(x + g_pick.origin.x, y + g_pick.origin.y);
     g_pick.dragging = g_win_hover >= 0;
     if (g_win_hover < 0) return;
     const GdkRectangle *r = &g_win_rects[g_win_hover];
-    g_pick.x0 = r->x;
-    g_pick.y0 = r->y;
-    g_pick.x1 = r->x + r->width;
-    g_pick.y1 = r->y + r->height;
+    g_pick.from = (SpatterPoint){ r->x - g_pick.origin.x, r->y - g_pick.origin.y };
+    g_pick.to = (SpatterPoint){ g_pick.from.x + r->width, g_pick.from.y + r->height };
 }
 
 static gboolean on_pick_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
@@ -409,10 +427,10 @@ static gboolean on_pick_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     cairo_set_source_rgba(cr, 0.02, 0.03, 0.05, 0.34);
     cairo_paint(cr);
     if (g_pick.dragging) {
-        double rx = fmin(g_pick.x0, g_pick.x1);
-        double ry = fmin(g_pick.y0, g_pick.y1);
-        double rw = fabs(g_pick.x1 - g_pick.x0);
-        double rh = fabs(g_pick.y1 - g_pick.y0);
+        double rx = fmin(g_pick.from.x, g_pick.to.x);
+        double ry = fmin(g_pick.from.y, g_pick.to.y);
+        double rw = fabs(g_pick.to.x - g_pick.from.x);
+        double rh = fabs(g_pick.to.y - g_pick.from.y);
         cairo_set_source_rgba(cr, 0, 0, 0, 0);
         cairo_rectangle(cr, rx, ry, rw, rh);
         cairo_fill(cr);
@@ -439,13 +457,31 @@ static gboolean on_pick_draw(GtkWidget *widget, cairo_t *cr, gpointer data) {
     return FALSE;
 }
 
+// Where the picker window is on the desktop: it covers one monitor or all of them.
+static void find_picker_origin(GtkWidget *w) {
+    GdkWindow *gw = gtk_widget_get_window(w);
+    if (!gw) return;
+    int x = 0, y = 0;
+    if (spatter_lnx_is_wayland()) {
+        // Wayland does not tell the place of a window, but a fullscreen one starts at its monitor.
+        GdkMonitor *mon = gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw);
+        GdkRectangle m = { 0, 0, 0, 0 };
+        if (mon) gdk_monitor_get_geometry(mon, &m);
+        x = m.x;
+        y = m.y;
+    } else {
+        gdk_window_get_origin(gw, &x, &y);
+    }
+    g_pick.origin = (SpatterPoint){ x, y };
+}
+
 static gboolean on_pick_press(GtkWidget *w, GdkEventButton *ev, gpointer data) {
-    (void)w; (void)data;
+    (void)data;
+    find_picker_origin(w);
     if (ev->button != 1) { g_pick.done = true; g_pick.accepted = false; gtk_main_quit(); return TRUE; }
-    if (g_pick.window_mode) { hover_window(ev->x_root, ev->y_root); return TRUE; }
+    if (g_pick.window_mode) { hover_window(ev->x, ev->y); return TRUE; }
     g_pick.dragging = true;
-    g_pick.x0 = g_pick.x1 = ev->x;
-    g_pick.y0 = g_pick.y1 = ev->y;
+    g_pick.from = g_pick.to = (SpatterPoint){ ev->x, ev->y };
     return TRUE;
 }
 
@@ -453,13 +489,13 @@ static gboolean on_pick_motion(GtkWidget *w, GdkEventMotion *ev, gpointer data) 
     (void)data;
     if (g_pick.window_mode) {
         int before = g_win_hover;
-        hover_window(ev->x_root, ev->y_root);
+        find_picker_origin(w);
+        hover_window(ev->x, ev->y);
         if (g_win_hover != before) gtk_widget_queue_draw(w);
         return TRUE;
     }
     if (!g_pick.dragging) return FALSE;
-    g_pick.x1 = ev->x;
-    g_pick.y1 = ev->y;
+    g_pick.to = (SpatterPoint){ ev->x, ev->y };
     gtk_widget_queue_draw(w);
     return TRUE;
 }
@@ -467,17 +503,13 @@ static gboolean on_pick_motion(GtkWidget *w, GdkEventMotion *ev, gpointer data) 
 static gboolean on_pick_release(GtkWidget *w, GdkEventButton *ev, gpointer data) {
     (void)w; (void)data;
     if (!g_pick.dragging) return FALSE;
-    if (!g_pick.window_mode) {
-        g_pick.x1 = ev->x;
-        g_pick.y1 = ev->y;
-    }
-    double rw = fabs(g_pick.x1 - g_pick.x0);
-    double rh = fabs(g_pick.y1 - g_pick.y0);
-    if (rw >= 4.0 && rh >= 4.0) {
-        g_sel_x = (int32_t)llround(fmin(g_pick.x0, g_pick.x1));
-        g_sel_y = (int32_t)llround(fmin(g_pick.y0, g_pick.y1));
-        g_sel_w = (uint32_t)llround(rw);
-        g_sel_h = (uint32_t)llround(rh);
+    if (!g_pick.window_mode) g_pick.to = (SpatterPoint){ ev->x, ev->y };
+    SpatterRect r;
+    if (spatter_drag_rect(g_pick.from, g_pick.to, g_pick.origin, &r)) {
+        g_sel_x = r.x;
+        g_sel_y = r.y;
+        g_sel_w = (uint32_t)r.w;
+        g_sel_h = (uint32_t)r.h;
         g_pick.accepted = true;
     }
     g_pick.done = true;
@@ -506,7 +538,7 @@ uint32_t spatter_select_screen_rect(void) {
         char *argv[] = { "slurp", "-f", "%x %y %w %h", NULL };
         uint8_t *out = NULL;
         size_t out_len = 0;
-        int rc = spatter_lnx_run_argv_cap(argv, NULL, 0, &out, &out_len, 256);
+        int rc = spatter_lnx_run(argv, NULL, 0, &out, &out_len, 256, SPATTER_RUN_NO_LIMIT);
         int x = 0, y = 0;
         unsigned w = 0, h = 0;
         bool ok = (rc == 0 && out && sscanf((char *)out, "%d %d %u %u", &x, &y, &w, &h) == 4 && w > 0 && h > 0);
@@ -531,10 +563,15 @@ static uint32_t run_gtk_picker(bool window_mode) {
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
     gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
-    gtk_window_fullscreen(GTK_WINDOW(win));
     gtk_widget_set_app_paintable(win, TRUE);
     GdkVisual *vis = gdk_screen_get_rgba_visual(gtk_widget_get_screen(win));
     if (vis) gtk_widget_set_visual(win, vis);
+    // Over all monitors where the window manager can do that, else over the one with the pointer.
+    gtk_widget_realize(win);
+    gdk_window_set_fullscreen_mode(gtk_widget_get_window(win), GDK_FULLSCREEN_ON_ALL_MONITORS);
+    int px = 0, py = 0, scale = 1;
+    if (pointer_units(&px, &py, &scale)) gtk_window_move(GTK_WINDOW(win), px, py);
+    gtk_window_fullscreen(GTK_WINDOW(win));
 
     GtkWidget *area = gtk_drawing_area_new();
     gtk_widget_add_events(area, GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK | GDK_POINTER_MOTION_MASK);
@@ -554,6 +591,10 @@ static uint32_t run_gtk_picker(bool window_mode) {
 
     gtk_main();
     gtk_widget_destroy(win);
+    // The screen still shows the dark picker for a moment, and the capture follows at once.
+    enum { PICKER_GONE_MS = 120 };
+    spatter_lnx_gtk_pump();
+    spatter_sleep_ms(PICKER_GONE_MS);
     spatter_lnx_gtk_pump();
     return g_pick.accepted ? 1u : 0u;
 }
@@ -580,7 +621,11 @@ uint32_t spatter_selected_w(void) { return g_sel_w; }
 uint32_t spatter_selected_h(void) { return g_sel_h; }
 
 uint32_t spatter_display_index_at_cursor(void) {
-    return 1u;
+    SpatterRect monitors[MAX_MONITORS];
+    int x = 0, y = 0, scale = 1;
+    if (!pointer_units(&x, &y, &scale)) return 1u;
+    int at = spatter_monitor_at(monitors, list_monitors(monitors), x, y);
+    return at < 0 ? 1u : (uint32_t)at + 1u;
 }
 
 void spatter_sleep_ms(uint32_t ms) {
@@ -606,30 +651,26 @@ uint32_t spatter_scroll_send_wheel(int32_t screen_x, int32_t screen_y, int32_t d
     int32_t notches = (abs(delta_px) + 50) / 100;
     if (notches < 1) notches = 1;
     if (notches > 5) notches = 5;
-    snprintf(xs, sizeof(xs), "%d", screen_x);
-    snprintf(ys, sizeof(ys), "%d", screen_y);
+    int px = 0, py = 0, scale = 1;
+    (void)pointer_units(&px, &py, &scale);  // one scale for all monitors on X11
+    snprintf(xs, sizeof(xs), "%d", spatter_to_pixels(screen_x, scale));
+    snprintf(ys, sizeof(ys), "%d", spatter_to_pixels(screen_y, scale));
     snprintf(reps, sizeof(reps), "%d", notches);
     char *argv[] = {
         "xdotool", "mousemove", xs, ys,
         "click", "--repeat", reps, "--delay", "10", delta_px < 0 ? "5" : "4",
         "mousemove", "restore", NULL
     };
-    return spatter_lnx_run_argv(argv, NULL, 0, NULL, NULL) == 0 ? 1u : 0u;
+    return spatter_lnx_run(argv, NULL, 0, NULL, NULL, 0, XDOTOOL_LIMIT_MS) == 0 ? 1u : 0u;
 }
 
 float spatter_primary_screen_height(void) { return 0.0f; }
 
 uint32_t spatter_pointer_position(float *xy_out, uint64_t cap) {
-    if (!xy_out || cap < 2u || spatter_lnx_is_wayland() || !spatter_lnx_gtk_ensure()) return 0u;
-    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
-    GdkDevice *ptr = seat ? gdk_seat_get_pointer(seat) : NULL;
-    if (!ptr) return 0u;
-    int x = 0, y = 0;
-    gdk_device_get_position(ptr, NULL, &x, &y);
+    int x = 0, y = 0, scale = 1;
+    if (!xy_out || cap < 2u || !pointer_units(&x, &y, &scale)) return 0u;
     // GDK counts in its own units; the app expects pixels.
-    GdkMonitor *mon = gdk_display_get_monitor_at_point(gdk_display_get_default(), x, y);
-    int k = mon ? gdk_monitor_get_scale_factor(mon) : 1;
-    xy_out[0] = (float)(x * k);
-    xy_out[1] = (float)(y * k);
+    xy_out[0] = (float)spatter_to_pixels(x, scale);
+    xy_out[1] = (float)spatter_to_pixels(y, scale);
     return 1u;
 }

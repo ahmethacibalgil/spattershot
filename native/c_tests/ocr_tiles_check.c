@@ -75,15 +75,15 @@ int32_t ocr_tiles_cover(void) {
 }
 
 int32_t ocr_tiles_halve(void) {
-    const uint32_t heights[] = { 1200, 660, 390, 255 };
+    const uint32_t heights[] = { 1200, 660, 390, 255, 188, 154, 137 };
     OcrTile a, b;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 6; ++i) {
         CHECK(spatter_ocr_tile_halves((OcrTile){ 50, heights[i] }, &a, &b));
         CHECK(a.height == heights[i + 1] && b.height == heights[i + 1]);
     }
-    CHECK(!spatter_ocr_tile_halves((OcrTile){ 50, 255 }, &a, &b));
-    CHECK(!spatter_ocr_tile_halves((OcrTile){ 50, 300 }, &a, &b));
-    for (uint32_t h = 301; h <= 16384; ++h) {
+    CHECK(!spatter_ocr_tile_halves((OcrTile){ 50, 137 }, &a, &b));
+    CHECK(!spatter_ocr_tile_halves((OcrTile){ 50, 150 }, &a, &b));
+    for (uint32_t h = 151; h <= 16384; ++h) {
         CHECK(spatter_ocr_tile_halves((OcrTile){ 50, h }, &a, &b));
         CHECK(a.top == 50 && b.top + b.height == 50 + h);
         CHECK(a.height < h && b.height < h);
@@ -132,6 +132,20 @@ int32_t ocr_tiles_two_readings(void) {
         CHECK(wins(c, d));
     }
 
+    // Also when the better one is near the edge of its tile, unless letters are missing.
+    c = reading(0, FIRST, 100, 1176, 200); d = reading(1, SECOND, 100, 1176, 200);
+    d.text = odd; d.text_len = 8; d.confidence = 1;
+    CHECK(wins(c, d));
+    c.text_len = 5;
+    CHECK(wins(d, c));
+
+    // A reading without the last two letters does not win, however sure it is.
+    c = a; d = b;
+    c.w = 218; d.w = 200; d.confidence = 1;
+    CHECK(wins(c, d));
+    c.w = 210;
+    CHECK(wins(d, c));
+
     // 3. Higher confidence.
     c = a; d = b;
     c.confidence = 0.6; c.text_len = 6;
@@ -161,6 +175,22 @@ int32_t ocr_tiles_whole_line(void) {
     // The ends may differ by the height of a line.
     left.x = 81;
     CHECK(KEEPS(((OcrReading[]){ whole, left, right }), 3, 0));
+    return 0;
+}
+
+// One box never stands for two pieces that are on different lines.
+int32_t ocr_tiles_two_rows(void) {
+    OcrReading box = sized(reading(0, FIRST, 100, 900, 400), 36, 0.9);
+    OcrReading left = sized(reading(1, SECOND, 100, 900, 180), 19, 0.5), right = sized(reading(1, SECOND, 300, 917, 200), 19, 0.5);
+    CHECK(KEEPS(((OcrReading[]){ box, left, right }), 3, 0, 2));
+    box.request = 1;
+    left.request = right.request = 0;
+    box.tile = SECOND;
+    left.tile = right.tile = FIRST;
+    CHECK(KEEPS(((OcrReading[]){ left, right, box }), 3, 2, 1));
+    // In one row they are pieces of the line.
+    right.y = 905;
+    CHECK(KEEPS(((OcrReading[]){ left, right, box }), 3, 2));
     return 0;
 }
 

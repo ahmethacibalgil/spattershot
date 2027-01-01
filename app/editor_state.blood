@@ -161,6 +161,7 @@ pub enum Msg {
     CycleSaveDir
     SetSaveDir(spattershot.core.SaveDirPreset)
     SetCustomSaveDir(str)
+    UseCustomSaveDir
     ClearCustomSaveDir
     ResetSettings
     ToggleKeepHistory
@@ -675,7 +676,8 @@ pub struct UiState {
     pub auto_enabled_count: u64 = 0u64
     pub auto_total_count: u64 = 0u64
     /// Only for drawing: the main loop copies it from `Document.scan` before each frame.
-    pub scanning: bool = false
+    /// What is known about the secrets in the open image.
+    pub scan: spattershot.core.ScanState = .Unchecked
     pub redact_style: spattershot.core.RedactStyle = .Solid
     pub beautify_enabled: bool = false
     pub beautify_preset: spattershot.core.BeautifyPreset = .Crimson
@@ -701,6 +703,7 @@ pub struct UiState {
     pub custom_hk_recording: bool = false
     pub custom_hk_text: str = ""
     pub settings_tab: u32 = 0u32
+    /// The text in the settings field; `settings.custom_save_dir` is the folder that is used.
     pub custom_save_dir: str = ""
     pub launch_at_login: bool = false
     pub history_count: u64 = 0u64
@@ -717,6 +720,8 @@ pub struct UiState {
     pub frame_menu_open: bool = false
     pub last_capture_rect: Option<spattershot.core.ScreenRect> = .None
     pub quick_menu: QuickMenu = QuickMenu {}
+    /// Action chosen while secrets were still being scanned; it runs after the scan, with or without the menu.
+    pub pending_action: Option<spattershot.core.QuickKey> = .None
     pub text_ed: TextEditorState = TextEditorState {}
     pub selected: Option<spattershot.core.Selection> = .None
     pub sel_overlay: SelectedOverlay = SelectedOverlay {}
@@ -752,6 +757,7 @@ pub fn UiState.new(settings: spattershot.core.AppSettings) -> UiState {
         beautify_aspect: s.beautify_aspect,
         privacy_shield: s.privacy_shield_default,
         last_capture_rect: s.last_capture_rect,
+        custom_save_dir: s.custom_save_dir.clone(),
         settings: s,
     }
 }
@@ -966,6 +972,15 @@ pub fn UiState.sync_selection_overlay(mut s: UiState, doc: spattershot.core.Docu
             }
             s.sel_label = item.preview.clone()
         }
+    }
+}
+
+/// Text of the switch for automatic redactions; for an image that was not checked it starts the check.
+pub fn UiState.auto_label(s: UiState) -> str {
+    match s.scan {
+        .Unchecked => "Find Secrets"
+        .Failed => "Scan Again"
+        .Running | .Partial | .Done => if s.auto_active { "Secrets ON (${s.auto_enabled_count}/${s.auto_total_count})" } else { "Secrets OFF" }
     }
 }
 

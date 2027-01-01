@@ -308,12 +308,8 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                         .Picker => v.text("pick_hint", "Click to copy the color", muted_style)
                         .Ruler => v.text("ruler_hint", "Point at a gap or drag an area; click to copy the size", muted_style)
                         .AutoToggle => {
-                            let auto_label = if s.auto_active {
-                                "Secrets ON (${s.auto_enabled_count}/${s.auto_total_count})"
-                            } else {
-                                "Secrets OFF"
-                            }
-                            ui.kit.button(mut v, "auto_btn", auto_label, tool_btn_style(s.auto_active), .Dark, .ToggleAutoRedact)
+                            let on = s.auto_active && (s.scan == .Running || s.scan == .Done || s.scan == .Partial)
+                            ui.kit.button(mut v, "auto_btn", s.auto_label(), tool_btn_style(on), .Dark, .ToggleAutoRedact)
                             v.row("auto_style_pill", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, style: pill_track_st }) { mut v =>
                                 ui.kit.button(mut v, "as_solid", "Solid", seg_btn_style(s.redact_style == .Solid), .Dark, .SetRedactStyle(.Solid))
                                 ui.kit.button(mut v, "as_pix", "Pixel", seg_btn_style(s.redact_style == .Pixelate), .Dark, .SetRedactStyle(.Pixelate))
@@ -450,8 +446,12 @@ pub fn draw_editor(s: UiState, mut v: ui.View<Msg>) {
                 v.text("net_badge", "0-Network", safe_style)
                 if s.has_image {
                     v.text("dim_lbl", "${s.img_w}x${s.img_h} (${s.zoom.label()})", muted_style)
-                    if s.scanning {
+                    if s.scan == .Running {
                         v.text("ocr_lbl", "Scanning secrets...", scan_style)
+                    } else if s.scan == .Partial {
+                        v.text("partial_lbl", "Partly read, ${s.auto_enabled_count}/${s.auto_total_count} secrets", scan_style)
+                    } else if s.scan != .Done {
+                        v.text("unchecked_lbl", "Not checked", scan_style)
                     } else if s.auto_total_count > 0u64 {
                         v.text("sec_lbl", "${s.auto_enabled_count}/${s.auto_total_count} secrets", badge_style)
                     }

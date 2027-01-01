@@ -31,6 +31,7 @@ Package {
             "spatter_tray_init",
             "spatter_tray_poll_fd",
             "spatter_tray_destroy",
+            "spatter_tray_visible",
             "spatter_clipboard_write_png",
             "spatter_clipboard_write_png_ex",
             "spatter_clipboard_read_png_len",
@@ -38,6 +39,7 @@ Package {
             "spatter_clipboard_free",
             "spatter_single_instance_acquire",
             "spatter_single_instance_release",
+            "spatter_single_instance_hand_over",
             "spatter_install_open_file_handler",
             "spatter_poll_opened_file_len",
             "spatter_poll_opened_file_copy",
@@ -81,7 +83,7 @@ Package {
             ]
             include_dirs: ["."]
             c_flags: ["-std=c23", "-fobjc-arc"]
-            frameworks: ["Vision", "AppKit", "CoreGraphics", "CoreText", "ImageIO", "Foundation", "UniformTypeIdentifiers", "ServiceManagement"]
+            frameworks: ["Vision", "CoreML", "AppKit", "CoreGraphics", "CoreText", "ImageIO", "Foundation", "UniformTypeIdentifiers", "ServiceManagement"]
         }
         windows: Link {
             c_sources: [
@@ -112,6 +114,9 @@ Package {
                 "linux/ocr.c",
                 "linux/ocr_json.c",
                 "linux/image.c",
+                "linux/process.c",
+                "linux/handover.c",
+                "linux/geometry.c",
                 "linux/tray.c",
                 "linux/gtk.c",
                 "linux/capture.c",

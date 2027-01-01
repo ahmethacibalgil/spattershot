@@ -1,0 +1,168 @@
+/// Turning kinds of secrets on or off keeps the user's edits and reaches every image that is still in memory.
+namespace spattershot.app
+
+fn word(text: str, y: f64) -> spattershot.core.OcrLine {
+    spattershot.core.OcrLine {
+        text: text.clone(), x: 0.1, y, w: 0.6, h: 0.05,
+        tokens: [spattershot.core.OcrToken { text: text.clone(), x: 0.1, y, w: 0.6, h: 0.05 }],
+    }
+}
+
+fn no_emails() -> spattershot.core.SecretFilter { spattershot.core.SecretFilter { emails: false, ..spattershot.core.SecretFilter {} } }
+fn no_ips() -> spattershot.core.SecretFilter { spattershot.core.SecretFilter { ip_addresses: false, ..spattershot.core.SecretFilter {} } }
+
+/// A scanned image with an email (first) and an IP address.
+fn scanned(filter: spattershot.core.SecretFilter) -> spattershot.core.Document {
+    let doc = spattershot.core.Document.new(grey_image())
+    doc.scan = .Done
+    doc.set_ocr_lines_and_apply([word("anna@firma-mail.com", 0.8), word("83.12.44.91", 0.4)], filter)
+    doc
+}
+
+fn widen_first(mut doc: spattershot.core.Document) -> spattershot.core.PxRect {
+    let wide = spattershot.core.PxRect.new(0u32, 0u32, 95u32, 30u32)
+    let next = spattershot.core.clone_auto_item(doc.auto_redacts[0u64])
+    next.rect = wide
+    next.style = .Some(.Blur)
+    assert doc.update_auto_item(0u64, move next)
+    wide
+}
+
+test "filter keeps edits: size, style and a switched off box stay" {
+    let doc = scanned(spattershot.core.SecretFilter {})
+    assert doc.auto_redacts.len() == 2u64
+    let wide = widen_first(mut doc)
+    assert doc.toggle_auto_idx(1u64)
+    let _ = doc.reapply_filter(spattershot.core.SecretFilter { phones: false, ..spattershot.core.SecretFilter {} })
+    assert doc.auto_redacts.len() == 2u64
+    assert doc.auto_redacts[0u64].rect == wide && doc.auto_redacts[0u64].style == .Some(.Blur)
+    assert !doc.auto_redacts[1u64].enabled && doc.open_secrets() == 1u64
+}
+
+test "filter keeps edits: a kind that is turned off and on again comes back as it was" {
+    let doc = scanned(spattershot.core.SecretFilter {})
+    let wide = widen_first(mut doc)
+    let _ = doc.reapply_filter(no_emails())
+    assert doc.auto_redacts.len() == 1u64 && doc.auto_redacts[0u64].kind == .IpAddress && doc.found.len() == 1u64
+    let _ = doc.reapply_filter(spattershot.core.SecretFilter {})
+    assert doc.auto_redacts.len() == 2u64 && doc.found.len() == 2u64
+    assert doc.auto_redacts[1u64].rect == wide && doc.auto_redacts[1u64].style == .Some(.Blur)
+}
+
+test "filter keeps edits: Auto-Redact that is off stays off, and the image is not called clean" {
+    let doc = scanned(no_emails())
+    doc.auto_redact_active = false
+    let _ = doc.reapply_filter(spattershot.core.SecretFilter {})
+    assert !doc.auto_redact_active && QuickBadge.of(doc) == .Visible(2u64)
+}
+
+test "filter keeps edits: undo and redo still work, and never lose a new redaction" {
+    let doc = scanned(no_ips())
+    let first = doc.auto_redacts[0u64].rect
+    let wide = widen_first(mut doc)
+    let _ = doc.reapply_filter(spattershot.core.SecretFilter {})
+    assert doc.undo()
+    assert doc.auto_redacts.len() == 2u64 && doc.auto_redacts[0u64].rect == first && doc.open_secrets() == 0u64
+    assert doc.redo()
+    assert doc.auto_redacts.len() == 2u64 && doc.auto_redacts[0u64].rect == wide && doc.open_secrets() == 0u64
+}
+
+/// An editor with one older capture, the open one, and a pin, all scanned while emails were not looked for.
+fn three_images() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.ui_state.settings = spattershot.core.AppSettings { filter: no_emails(), ..app.ui_state.settings.clone() }
+    app.history.docs = [scanned(no_emails()), spattershot.core.Document.empty()]
+    app.history.active_idx = 1u64
+    app.doc = scanned(no_emails())
+    app.pins.push(PinEntry { doc: clone_doc_for_pin(app.doc) })
+    move app
+}
+
+fn set_filter(f: spattershot.core.SecretFilter, mut app: AppState) needs { ui.WindowHost, spattershot.native.Sys, std.sys.Fs, std.sys.Env } {
+    app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
+    apply_settings_change(true, mut app)
+}
+
+test "filter change: a new kind is hidden in the open image, older captures and pins" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = three_images()
+        app.ui_state.status_msg = "Ready (100x100) - no secrets detected"
+        app.ui_state.selected = .Some(.Auto { idx: 0u64 })
+        set_filter(spattershot.core.SecretFilter {}, mut app)
+        assert app.doc.auto_redacts.len() == 2u64
+        assert app.history.docs[0u64].auto_redacts.len() == 2u64
+        assert app.pins[0u64].doc.auto_redacts.len() == 2u64
+        // The pin on the screen is drawn again, and nothing points at a box that may have another number now.
+        assert app.pins[0u64].preview is .Some(_)
+        assert app.ui_state.selected is .None
+        assert app.ui_state.status_msg.contains("Detected 2 secret(s)")
+    }
+}
+
+test "filter change: turning a kind off uncovers nothing in older captures and pins" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = three_images()
+        set_filter(spattershot.core.SecretFilter {}, mut app)
+        app.pins[0u64].preview = .None
+        set_filter(no_emails(), mut app)
+        assert app.doc.auto_redacts.len() == 1u64
+        assert app.history.docs[0u64].auto_redacts.len() == 2u64 && app.history.docs[0u64].open_secrets() == 0u64
+        assert app.pins[0u64].doc.auto_redacts.len() == 2u64 && app.pins[0u64].preview is .None
+    }
+}
+
+/// The open image after a session file was written and read.
+fn resumed(rescan: bool) -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = three_images()
+    app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: rescan, ..app.ui_state.settings.clone() }
+    let _ = widen_first(mut app.doc)
+    app.doc.auto_redact_active = false
+    pack_scan(mut app.doc)
+    let .Some(json) = encode_session_json(build_session_snapshot(app.doc, app.ui_state, false, false, false)) else { assert false; return move app }
+    let .Some(snap) = decode_session_json(json) else { assert false; return move app }
+    app.doc = restore_document_from_session(grey_image(), snap, app.ui_state.settings)
+    unpack_scan(mut app.doc, rescan)
+    assert app.doc.scan == .Done
+    move app
+}
+
+test "filter change: a resumed session is scanned again and keeps the user's edits" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = resumed(true)
+        set_filter(spattershot.core.SecretFilter {}, mut app)
+        // Whether recognition starts depends on the computer; the old result counts in neither case.
+        assert app.doc.scan == .Running || app.doc.scan == .Failed
+        app.doc.set_ocr_lines_and_apply([word("anna@firma-mail.com", 0.8), word("83.12.44.91", 0.4)], app.ui_state.settings.filter)
+        app.doc.scan = .Done
+        assert app.doc.auto_redacts.len() == 2u64 && !app.doc.auto_redact_active
+        assert app.doc.auto_redacts[0u64].rect == spattershot.core.PxRect.new(0u32, 0u32, 95u32, 30u32)
+        assert QuickBadge.of(app.doc) == .Visible(2u64)
+    }
+}
+
+test "filter change: a resumed session is not called checked when nothing is scanned automatically" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = resumed(false)
+        app.pins.push(PinEntry { doc: clone_doc_for_pin(app.doc) })
+        set_filter(spattershot.core.SecretFilter {}, mut app)
+        assert QuickBadge.of(app.doc) == .Unchecked && QuickBadge.of(app.pins[1u64].doc) == .Unchecked
+        assert app.ui_state.status_msg == "Ready (100x100) - not checked for secrets"
+    }
+}
+
+test "filter change: an image without any text stays clean" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = three_images()
+        app.doc = spattershot.core.Document.new(grey_image())
+        app.doc.scan = .Done
+        app.doc.set_ocr_lines_and_apply([], no_emails())
+        set_filter(spattershot.core.SecretFilter {}, mut app)
+        assert QuickBadge.of(app.doc) == .Clean
+    }
+}
+
+test "filter change: a session file without the place of a redaction can still be read" {
+    let old = "{\"had_image\":true,\"found\":[],\"auto_redacts\":[{\"rect\":{\"x\":1,\"y\":2,\"w\":3,\"h\":4},\"kind\":\"Email\",\"preview\":\"x\",\"enabled\":true,\"style\":null,\"solid_color\":{\"r\":1,\"g\":2,\"b\":3,\"a\":255},\"blur_radius\":0,\"pixelate_block\":0}]}"
+    let .Some(snap) = decode_session_json(old) else { assert false; return }
+    assert snap.auto_redacts.len() == 1u64 && snap.auto_redacts[0u64].origin is .None
+}

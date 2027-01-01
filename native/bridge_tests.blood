@@ -137,7 +137,7 @@ test "CoreText pill exceeds plain size, clips out-of-bounds text safely" {
 }
 
 @derive(std.Json)
-struct ReadLine { text: str, x: f64, y: f64, w: f64, h: f64 }
+struct ReadLine { text: str, x: f64, y: f64, w: f64, h: f64, other: bool = false }
 
 /// Draws `n` numbered lines of about the same length and reads the image. Two of them have the same text.
 fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.Sys } {
@@ -153,15 +153,57 @@ fn read_similar_lines(w: u32, h: u32, n: u32) -> str needs { spattershot.native.
     }
 }
 
+/// How many lines are read from an image with `n` lines of 12 px text. A failed scan is -1, not 0.
+fn count_small_lines(n: u32, ground: u8, ink: u8) -> i64 needs { spattershot.native.Sys } {
+    let w: u32 = 1440u32
+    let h: u32 = 200u32
+    let px: Vec<u8> = Vec.filled<u8>(w.to_u64() * h.to_u64() * 4u64, ground)
+    for i in 0u64..(w.to_u64() * h.to_u64()) { px[i * 4u64 + 3u64] = 255u8 }
+    for i in 0u32..n {
+        let text = "server ${1000u32 + i * 37u32} is waiting for review"
+        if !spattershot.native.draw_text_rgba(mut px, w, h, 40, (6u32 + i * 18u32).to_i32(), text, 12u32, ink, ink, ink, false) { return -2i64 }
+    }
+    let json = match try spattershot.native.ocr_rgba_json(px.view_of(), w.to_u64(), h.to_u64()) {
+        .Ok(t) => t
+        .Err(_) => return -1i64
+    }
+    let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => return -3i64 }
+    return lines.len().to_i64()
+}
+
 // Usually takes 2 seconds, but the first run of a new test program can exceed the default of 30.
+// This is the only test that makes Vision read. Tests run at the same time in processes of the same
+// name, which share the compiled models of Vision and replace them under each other.
 @target(os: "macos")
 @timeout(secs: 180)
-test "tall images of similar lines are read" {
+test "Vision OCR reads small text, and tall images of similar lines are read" {
     provide { spattershot.native.Sys } {
+        // Vision returns no lines and no error for the black text on white.
+        assert count_small_lines(10u32, 255u8, 0u8) == 10i64
+        assert count_small_lines(10u32, 0u8, 255u8) == 10i64
+        // An image with shapes but no text is read, and has no lines.
+        let w: u64 = 640u64
+        let h: u64 = 200u64
+        let px: Vec<u8> = Vec.filled<u8>(w * h * 4u64, 255u8)
+        for y in 0u64..h {
+            for x in 0u64..w {
+                if (x / 40u64 + y / 40u64) % 2u64 == 0u64 { px[(y * w + x) * 4u64] = 60u8 }
+            }
+        }
+        let read = match try spattershot.native.ocr_rgba_json(px.view_of(), w, h) {
+            .Ok(t) => t
+            .Err(e) => e.message
+        }
+        assert read == "[]"
         for (h, n) in [(900u32, 42u32), (4000u32, 190u32)] {
             let json = read_similar_lines(1440u32, h, n)
+            // A scan that failed gives its message here. It must not look like an image without lines.
+            if !json.starts_with("[") { assert json == "a list of lines" }
             let none: Vec<ReadLine> = []
-            let lines = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+            let all = try { std.json.decode<Vec<ReadLine>>(json)? } catch { std.json.Bad { .. } => none }
+            // The other readings of a line are in the list too, and say so.
+            let lines: Vec<ReadLine> = []
+            for i in 0..all.len() { let l = all[i]; if !l.other { lines.push(ReadLine { text: l.text.clone(), x: l.x, y: l.y, w: l.w, h: l.h }) } }
             assert lines.len() * 100u64 >= n.to_u64() * 95u64
             assert lines.len() <= n.to_u64()
             // The two lines with the same text are both there, from top to bottom, where they were drawn.

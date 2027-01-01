@@ -1,0 +1,55 @@
+/// New captures push out old ones, but never drawings that exist nowhere else.
+namespace spattershot.app
+
+/// An image of `w` x 10 pixels whose pixel buffer has `bytes` bytes.
+fn capture(w: u32, bytes: u64) -> spattershot.core.Document {
+    spattershot.core.Document.new(image.Image { w, h: 10u32, pixels: Vec<u8>.filled(bytes, 100u8) })
+}
+
+fn with_drawing(w: u32) -> spattershot.core.Document {
+    let doc = capture(w, 400u64)
+    doc.push_annotation(.Spotlight { rect: spattershot.core.PxRect.new(1u32, 1u32, 5u32, 5u32), dim_opacity: 90u8 })
+    doc
+}
+
+/// Opens captures of the widths 1, 2, 3, ... one after the other; `first` is the first one.
+fn open_many(move first: spattershot.core.Document, more: u32, bytes: u64) -> (CaptureHistory, spattershot.core.Document) {
+    let h = CaptureHistory.new()
+    let cur = h.push_new(false, spattershot.core.Document.empty(), move first)
+    for k in 0u32..more {
+        let prev = std.mem.replace(mut cur, spattershot.core.Document.empty())
+        cur = h.push_new(true, move prev, capture(k + 2u32, bytes))
+    }
+    (move h, move cur)
+}
+
+test "history eviction: a drawing that was not saved stays" {
+    let (h, cur) = open_many(with_drawing(1u32), 8u32, 400u64)
+    assert h.docs[0u64].base.w == 1u32 && h.docs[0u64].annotations.len() == 1u64
+    // The others made room for it.
+    assert h.len() == MAX_HISTORY && h.docs[1u64].base.w == 6u32 && cur.base.w == 9u32
+    assert h.active_idx == MAX_HISTORY - 1u64
+}
+
+test "history eviction: a saved drawing can go" {
+    let doc = with_drawing(1u32)
+    doc.mark_exported()
+    let (h, _) = open_many(move doc, 5u32, 400u64)
+    assert h.len() == MAX_HISTORY && h.docs[0u64].base.w == 2u32
+}
+
+test "history eviction: many unsaved drawings all stay" {
+    let h = CaptureHistory.new()
+    let cur = h.push_new(false, spattershot.core.Document.empty(), with_drawing(1u32))
+    for k in 2u32..=7u32 {
+        let prev = std.mem.replace(mut cur, spattershot.core.Document.empty())
+        cur = h.push_new(true, move prev, with_drawing(k))
+    }
+    assert h.len() == 7u64 && h.unsaved_slot() == .Some(0u64)
+}
+
+test "history eviction: five of six images of 43.7 MB fit" {
+    let bytes = 43_700_000u64
+    let (h, cur) = open_many(capture(1u32, bytes), 5u32, bytes)
+    assert h.len() == 5u64 && h.docs[0u64].base.w == 2u32 && cur.base.w == 6u32
+}

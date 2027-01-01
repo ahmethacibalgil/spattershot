@@ -50,7 +50,7 @@ priv fn hk_code(mac_code: u32, win_vk: u32) -> u32 {
     if is_windows_env() { win_vk } else { mac_code }
 }
 
-priv fn user_home_dir() -> Option<str> needs { std.sys.Env } {
+fn user_home_dir() -> Option<str> needs { std.sys.Env } {
     if std.os.target() is .Windows {
         if std.sys.Env.var("USERPROFILE") is .Some(up) { return .Some(up) }
     }
@@ -342,6 +342,9 @@ pub fn run_screencapture_rect(r: spattershot.core.ScreenRect) -> Option<image.Im
 
 /// Captures a full display (native bridge on Windows/Linux; macOS screencapture `-D/-m` on macOS).
 pub fn run_screencapture_fullscreen(display_idx: u32) -> Option<image.Image> needs { std.sys.Process, std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    if std.os.target() is .Linux && wayland_monitor_in_use() is .Some(r) {
+        if run_screencapture_rect(r) is .Some(img) { return .Some(move img) }
+    }
     if spattershot.native.capture_fullscreen_rgba(display_idx) is .Some(dec) {
         return .Some(image.Image { w: dec.w, h: dec.h, pixels: dec.pixels })
     }
@@ -441,35 +444,74 @@ priv fn resolve_export_dir(home: str, sub: str) -> str needs { std.sys.Fs, std.s
     primary
 }
 
-/// Saves clean PNG/JPEG to the configured directory (`~/Desktop`, `~/Downloads`, or `~/Pictures`)
+/// Why an image did not become a file.
+@derive(Copy, Eq, Show)
+pub enum SaveFault { NoHome, Encode, DiskFull, Denied, NoFolder, NotFull, Other }
+
+pub fn save_fault(kind: std.sys.IoKind) -> SaveFault {
+    match kind {
+        .Denied | .NotPermitted => .Denied
+        .NotFound | .NotDir => .NoFolder
+        .Other { code } => {
+            // No space left, or the user's quota is used up.
+            let full = match std.os.target() {
+                .Windows => code == 112 || code == 39 || code == 28
+                .MacOs => code == 28 || code == 69
+                _ => code == 28 || code == 122
+            }
+            if full { .DiskFull } else if code == 30 && !(std.os.target() is .Windows) { .Denied } else { .Other }
+        }
+        _ => .Other
+    }
+}
+
+/// Writes the file under another name first, so a failure never leaves half of it under `name`.
+/// Returns why it failed.
+pub fn write_whole_file(dir: str, name: str, bytes: Vec<u8>) -> Option<SaveFault> needs { std.sys.Fs } {
+    let tmp = "${dir}/.${name}.tmp"
+    let fault: Option<SaveFault> = match try std.sys.Fs.write(tmp, bytes) {
+        .Ok(_) => match try std.sys.Fs.rename(tmp, "${dir}/${name}") {
+            .Ok(_) => .None
+            .Err(e) => .Some(save_fault(e.kind))
+        }
+        .Err(e) => .Some(save_fault(e.kind))
+    }
+    if fault is .Some(_) { let _ = try std.sys.Fs.remove(tmp) }
+    fault
+}
+
+/// Saves clean PNG/JPEG to the configured directory (`~/Desktop`, `~/Downloads`, `~/Pictures`, or the user's own)
 /// with OneDrive/missing-folder resilience and collision-safe unique filenames (never overwrites prior exports).
 pub fn save_clean_export_to_dir(
     doc: spattershot.core.Document,
     cache: RenderCache,
     settings: spattershot.core.AppSettings,
-) -> Option<(str, u64, str)> needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
-    let .Some(home) = user_home_dir() else { return .None }
+) -> SaveResult needs { std.sys.Fs, std.sys.Env, spattershot.native.Sys } {
+    let .Some(home) = user_home_dir() else { return .Failed(.NoHome) }
     let ts = spattershot.native.format_local_timestamp()
-    let sub = settings.save_dir.subpath()
-    let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else {
-        return .None
+    let own: Option<str> = .None
+    if !settings.custom_save_dir.is_empty() {
+        own = full_save_folder(settings.custom_save_dir, home, std.os.target() is .Windows)
+        if own is .None { return .Failed(.NotFull) }
     }
+    let .Some((file_bytes, ext)) = export_configured_file_bytes(doc, cache, settings) else { return .Failed(.Encode) }
     let size_kb = if file_bytes.len() < 1024u64 { 1u64 } else { file_bytes.len() / 1024u64 }
-    let base_dir = resolve_export_dir(home, sub)
+    // A missing folder of the user's own is an error; another one in its place would surprise them.
+    let base_dir = own ?? resolve_export_dir(home, settings.save_dir.subpath())
     let seq: u32 = 0u32
-    let chosen = "${base_dir}/spattershot-${ts}.${ext}"
+    let chosen = "spattershot-${ts}.${ext}"
     while seq < 1000u32 {
-        let candidate = if seq == 0u32 { "${base_dir}/spattershot-${ts}.${ext}" } else { "${base_dir}/spattershot-${ts}-${seq}.${ext}" }
-        let exists_opt: Option<bool> = try std.sys.Fs.exists(candidate)
+        let candidate = if seq == 0u32 { "spattershot-${ts}.${ext}" } else { "spattershot-${ts}-${seq}.${ext}" }
+        let exists_opt: Option<bool> = try std.sys.Fs.exists("${base_dir}/${candidate}")
         if !(exists_opt ?? false) {
             chosen = candidate
             break
         }
         seq += 1u32
     }
-    match try std.sys.Fs.write(chosen, file_bytes) {
-        .Ok(_) => .Some((chosen, size_kb, ext))
-        .Err(_) => .None
+    match write_whole_file(base_dir, chosen, file_bytes) {
+        .None => .Saved(SavedFile { path: "${base_dir}/${chosen}", kb: size_kb, ext })
+        .Some(why) => .Failed(why)
     }
 }
 

@@ -1,4 +1,6 @@
 #include "internal.h"
+#include "geometry.h"
+#include "handover.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,7 +13,6 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -81,6 +82,11 @@ bool spatter_lnx_cache_dir(char *out_buf, size_t out_size) {
         n = snprintf(out_buf, out_size, "/tmp/spattershot-%u", (unsigned)getuid());
     }
     if (n <= 0 || (size_t)n >= out_size) return false;
+    // A new user may have no ~/.cache yet.
+    char *slash = strrchr(out_buf, '/');
+    *slash = '\0';
+    mkdir(out_buf, 0700);
+    *slash = '/';
     mkdir(out_buf, 0700);
     chmod(out_buf, 0700);
     return true;
@@ -98,168 +104,6 @@ void spatter_lnx_pipe_write_u8(int fd, uint8_t val) {
     do {
         r = write(fd, &val, 1);
     } while (r < 0 && errno == EINTR);
-}
-
-int spatter_lnx_run_argv_cap(
-    char *const argv[],
-    const uint8_t *stdin_buf,
-    size_t stdin_len,
-    uint8_t **stdout_buf,
-    size_t *stdout_len,
-    size_t max_stdout_bytes
-) {
-    if (stdout_buf) *stdout_buf = NULL;
-    if (stdout_len) *stdout_len = 0;
-    if (!argv || !argv[0]) return -1;
-
-    int in_pipe[2] = { -1, -1 };
-    int out_pipe[2] = { -1, -1 };
-    // Close-on-exec from the start: a child started by another thread would otherwise inherit our
-    // write end, and two OCR runs would each wait forever for the other's end of input.
-    if (stdin_buf && stdin_len > 0) {
-        if (pipe2(in_pipe, O_CLOEXEC) != 0) return -1;
-    }
-    if (stdout_buf) {
-        if (pipe2(out_pipe, O_CLOEXEC) != 0) {
-            if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
-            return -1;
-        }
-    }
-
-    // A command that ends without reading its input must not end this app.
-    struct sigaction pipe_act;
-    if (sigaction(SIGPIPE, NULL, &pipe_act) == 0 && pipe_act.sa_handler == SIG_DFL) signal(SIGPIPE, SIG_IGN);
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
-        if (out_pipe[0] >= 0) { close(out_pipe[0]); close(out_pipe[1]); }
-        return -1;
-    }
-
-    if (pid == 0) {
-        if (in_pipe[0] >= 0) {
-            dup2(in_pipe[0], STDIN_FILENO);
-            close(in_pipe[0]);
-            close(in_pipe[1]);
-        } else {
-            int dn = open("/dev/null", O_RDONLY);
-            if (dn >= 0) { dup2(dn, STDIN_FILENO); close(dn); }
-        }
-        if (out_pipe[1] >= 0) {
-            dup2(out_pipe[1], STDOUT_FILENO);
-            close(out_pipe[0]);
-            close(out_pipe[1]);
-        } else {
-            int dn = open("/dev/null", O_WRONLY);
-            if (dn >= 0) { dup2(dn, STDOUT_FILENO); close(dn); }
-        }
-        int errdn = open("/dev/null", O_WRONLY);
-        if (errdn >= 0) { dup2(errdn, STDERR_FILENO); close(errdn); }
-        signal(SIGPIPE, SIG_DFL);
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-
-    if (in_pipe[0] >= 0) close(in_pipe[0]);
-    if (out_pipe[1] >= 0) close(out_pipe[1]);
-
-    // Write stdin and read stdout concurrently to avoid pipe deadlocks.
-    size_t sent = 0;
-    size_t cap = 0, rlen = 0;
-    uint8_t *rbuf = NULL;
-    if (in_pipe[1] >= 0) {
-        int fl = fcntl(in_pipe[1], F_GETFL, 0);
-        if (fl >= 0) fcntl(in_pipe[1], F_SETFL, fl | O_NONBLOCK);
-    }
-    if (out_pipe[0] >= 0) {
-        int fl = fcntl(out_pipe[0], F_GETFL, 0);
-        if (fl >= 0) fcntl(out_pipe[0], F_SETFL, fl | O_NONBLOCK);
-    }
-
-    while (in_pipe[1] >= 0 || out_pipe[0] >= 0) {
-        fd_set rfds, wfds;
-        FD_ZERO(&rfds);
-        FD_ZERO(&wfds);
-        int maxfd = -1;
-        if (out_pipe[0] >= 0) {
-            FD_SET(out_pipe[0], &rfds);
-            if (out_pipe[0] > maxfd) maxfd = out_pipe[0];
-        }
-        if (in_pipe[1] >= 0) {
-            FD_SET(in_pipe[1], &wfds);
-            if (in_pipe[1] > maxfd) maxfd = in_pipe[1];
-        }
-        struct timeval tv = { 0, 50000 };
-        int sel = select(maxfd + 1, out_pipe[0] >= 0 ? &rfds : NULL, in_pipe[1] >= 0 ? &wfds : NULL, NULL, &tv);
-        if (sel < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        if (in_pipe[1] >= 0 && FD_ISSET(in_pipe[1], &wfds)) {
-            ssize_t w = write(in_pipe[1], stdin_buf + sent, stdin_len - sent);
-            if (w > 0) {
-                sent += (size_t)w;
-                if (sent >= stdin_len) { close(in_pipe[1]); in_pipe[1] = -1; }
-            } else if (w < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                close(in_pipe[1]); in_pipe[1] = -1;
-            }
-        }
-        if (out_pipe[0] >= 0 && FD_ISSET(out_pipe[0], &rfds)) {
-            uint8_t tmp[16384];
-            ssize_t r = read(out_pipe[0], tmp, sizeof(tmp));
-            if (r > 0) {
-                if (rlen + (size_t)r > max_stdout_bytes) {
-                    close(out_pipe[0]); out_pipe[0] = -1;
-                } else {
-                    if (rlen + (size_t)r + 1 > cap) {
-                        size_t ncap = cap == 0 ? 16384 : cap * 2;
-                        while (ncap < rlen + (size_t)r + 1) ncap *= 2;
-                        if (ncap > max_stdout_bytes + 1) ncap = max_stdout_bytes + 1;
-                        uint8_t *nb = (uint8_t *)realloc(rbuf, ncap);
-                        if (!nb) {
-                            close(out_pipe[0]); out_pipe[0] = -1;
-                        } else {
-                            rbuf = nb;
-                            cap = ncap;
-                        }
-                    }
-                    if (rbuf) {
-                        memcpy(rbuf + rlen, tmp, (size_t)r);
-                        rlen += (size_t)r;
-                        rbuf[rlen] = '\0';
-                    }
-                }
-            } else if (r == 0) {
-                close(out_pipe[0]); out_pipe[0] = -1;
-            } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                close(out_pipe[0]); out_pipe[0] = -1;
-            }
-        }
-    }
-
-    if (in_pipe[1] >= 0) close(in_pipe[1]);
-    if (out_pipe[0] >= 0) close(out_pipe[0]);
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    if (stdout_buf) {
-        *stdout_buf = rbuf;
-        if (stdout_len) *stdout_len = rlen;
-    } else {
-        free(rbuf);
-    }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-int spatter_lnx_run_argv(
-    char *const argv[],
-    const uint8_t *stdin_buf,
-    size_t stdin_len,
-    uint8_t **stdout_buf,
-    size_t *stdout_len
-) {
-    return spatter_lnx_run_argv_cap(argv, stdin_buf, stdin_len, stdout_buf, stdout_len, 64ULL * 1024ULL * 1024ULL);
 }
 
 // ---- Permissions, Relaunch & HUD Toast Notification ----
@@ -506,12 +350,31 @@ int32_t spatter_tray_init(void) {
     return rfd;
 }
 
+// What a second start of the app gave to this one
+static int g_handover_fd = -1;
+static SpatterHandover g_handover;
+static char *g_opened_path = NULL;
+
 int32_t spatter_tray_poll_fd(void) {
     spatter_lnx_gtk_pump();
+    char *path = NULL;
+    // The app takes one path before it asks for the next one.
+    if (g_handover_fd >= 0 && !g_opened_path && spatter_handover_next(&g_handover, g_handover_fd, &path)) {
+        g_opened_path = path;
+        return path ? SPATTER_TRAY_FILE_ARRIVED : SPATTER_TRAY_SHOW_EDITOR;
+    }
     if (g_tray_pipe[0] < 0) return 0;
     uint8_t code = 0;
     ssize_t r = read(g_tray_pipe[0], &code, 1);
     return (r == 1) ? (int32_t)code : 0;
+}
+
+uint32_t spatter_tray_visible(void) {
+    spatter_lnx_gtk_pump();
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    return g_tray_icon && gtk_status_icon_is_embedded(g_tray_icon) ? 1u : 0u;
+#pragma GCC diagnostic pop
 }
 
 void spatter_tray_destroy(void) {
@@ -541,21 +404,33 @@ void spatter_tray_destroy(void) {
 static uint8_t *g_clip_buf = NULL;
 static uint64_t g_clip_len = 0;
 
+// The window does not answer meanwhile, and the program that owns the clipboard may hang.
+enum { CLIPBOARD_LIMIT_MS = 4000 };
+
+static int clipboard_write(char *const argv[], const uint8_t *bytes, uint64_t len) {
+    return spatter_lnx_run(argv, bytes, (size_t)len, NULL, NULL, 0, CLIPBOARD_LIMIT_MS);
+}
+
+static int clipboard_read(char *const argv[], uint8_t **out, size_t *out_len) {
+    return spatter_lnx_run(argv, NULL, 0, out, out_len, SPATTER_RUN_MAX_OUTPUT, CLIPBOARD_LIMIT_MS);
+}
+
 uint64_t spatter_clipboard_write_png_ex(const uint8_t *png_ptr, uint64_t png_len, uint32_t transient) {
     if (!png_ptr || png_len == 0) return 0u;
     if (spatter_lnx_is_wayland() && spatter_lnx_has_cmd("wl-copy")) {
         char *argv_norm[] = { "wl-copy", "--type", "image/png", NULL };
         char *argv_priv[] = { "wl-copy", "--sensitive", "--type", "image/png", NULL };
-        int rc = spatter_lnx_run_argv(transient ? argv_priv : argv_norm, png_ptr, (size_t)png_len, NULL, NULL);
+        int rc = clipboard_write(transient ? argv_priv : argv_norm, png_ptr, png_len);
         if (rc == 0) return 1u;
-        if (transient) {
-            rc = spatter_lnx_run_argv(argv_norm, png_ptr, (size_t)png_len, NULL, NULL);
+        // An older wl-copy does not know --sensitive. One that hangs is not asked again.
+        if (transient && rc != SPATTER_RUN_TIMED_OUT) {
+            rc = clipboard_write(argv_norm, png_ptr, png_len);
             if (rc == 0) return 1u;
         }
     }
     if (spatter_lnx_has_x11() && spatter_lnx_has_cmd("xclip")) {
         char *argv[] = { "xclip", "-selection", "clipboard", "-t", "image/png", "-i", NULL };
-        if (spatter_lnx_run_argv(argv, png_ptr, (size_t)png_len, NULL, NULL) == 0) return 1u;
+        if (clipboard_write(argv, png_ptr, png_len) == 0) return 1u;
     }
     if (spatter_lnx_gtk_ensure()) {
         GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
@@ -585,16 +460,17 @@ uint64_t spatter_clipboard_write_text_ex(const uint8_t *utf8_ptr, uint64_t utf8_
     if (spatter_lnx_is_wayland() && spatter_lnx_has_cmd("wl-copy")) {
         char *argv_norm[] = { "wl-copy", "--type", "text/plain;charset=utf-8", NULL };
         char *argv_priv[] = { "wl-copy", "--sensitive", "--type", "text/plain;charset=utf-8", NULL };
-        int rc = spatter_lnx_run_argv(transient ? argv_priv : argv_norm, utf8_ptr, (size_t)utf8_len, NULL, NULL);
+        int rc = clipboard_write(transient ? argv_priv : argv_norm, utf8_ptr, utf8_len);
         if (rc == 0) return 1u;
-        if (transient) {
-            rc = spatter_lnx_run_argv(argv_norm, utf8_ptr, (size_t)utf8_len, NULL, NULL);
+        // An older wl-copy does not know --sensitive. One that hangs is not asked again.
+        if (transient && rc != SPATTER_RUN_TIMED_OUT) {
+            rc = clipboard_write(argv_norm, utf8_ptr, utf8_len);
             if (rc == 0) return 1u;
         }
     }
     if (spatter_lnx_has_x11() && spatter_lnx_has_cmd("xclip")) {
         char *argv[] = { "xclip", "-selection", "clipboard", "-t", "UTF8_STRING", "-i", NULL };
-        if (spatter_lnx_run_argv(argv, utf8_ptr, (size_t)utf8_len, NULL, NULL) == 0) return 1u;
+        if (clipboard_write(argv, utf8_ptr, utf8_len) == 0) return 1u;
     }
     if (spatter_lnx_gtk_ensure()) {
         GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
@@ -612,7 +488,7 @@ uint64_t spatter_clipboard_read_png_len(void) {
     size_t out_len = 0;
     if (spatter_lnx_is_wayland() && spatter_lnx_has_cmd("wl-paste")) {
         char *argv[] = { "wl-paste", "--type", "image/png", NULL };
-        if (spatter_lnx_run_argv(argv, NULL, 0, &out, &out_len) == 0 && out && out_len > 8) {
+        if (clipboard_read(argv, &out, &out_len) == 0 && out && out_len > 8) {
             g_clip_buf = out;
             g_clip_len = (uint64_t)out_len;
             return g_clip_len;
@@ -623,7 +499,7 @@ uint64_t spatter_clipboard_read_png_len(void) {
     }
     if (spatter_lnx_has_x11() && spatter_lnx_has_cmd("xclip")) {
         char *argv[] = { "xclip", "-selection", "clipboard", "-t", "image/png", "-o", NULL };
-        if (spatter_lnx_run_argv(argv, NULL, 0, &out, &out_len) == 0 && out && out_len > 8) {
+        if (clipboard_read(argv, &out, &out_len) == 0 && out && out_len > 8) {
             g_clip_buf = out;
             g_clip_len = (uint64_t)out_len;
             return g_clip_len;
@@ -649,6 +525,14 @@ void spatter_clipboard_free(void) {
 
 static int g_lock_fd = -1;
 
+// Folder of the pipe on which a second start hands over its file
+static bool handover_dir(char *out, size_t size) {
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || rt[0] == '\0') return spatter_lnx_cache_dir(out, size);
+    int n = snprintf(out, size, "%s/spattershot", rt);
+    return n > 0 && (size_t)n < size;
+}
+
 uint32_t spatter_single_instance_acquire(void) {
     if (g_lock_fd >= 0) return 1u;
     char dir[PATH_MAX];
@@ -668,10 +552,24 @@ uint32_t spatter_single_instance_acquire(void) {
         return 0u;
     }
     g_lock_fd = fd;
+    if (handover_dir(dir, sizeof(dir))) g_handover_fd = spatter_handover_open(dir);
     return 1u;
 }
 
+uint32_t spatter_single_instance_hand_over(const uint8_t *path, uint64_t len) {
+    enum { HANDOVER_LIMIT_MS = 3000 };  // the other app may still be starting
+    char dir[PATH_MAX];
+    if (len >= PATH_MAX || !handover_dir(dir, sizeof(dir))) return 0u;
+    char *text = spatter_lnx_strndup(len ? (const char *)path : "", (size_t)len);
+    bool sent = text && strlen(text) == len && spatter_handover_send(dir, text, HANDOVER_LIMIT_MS);
+    free(text);
+    return sent ? 1u : 0u;
+}
+
 void spatter_single_instance_release(void) {
+    char dir[PATH_MAX];
+    if (g_handover_fd >= 0 && handover_dir(dir, sizeof(dir))) spatter_handover_close(dir, g_handover_fd);
+    g_handover_fd = -1;
     if (g_lock_fd >= 0) {
         flock(g_lock_fd, LOCK_UN);
         close(g_lock_fd);
@@ -685,12 +583,17 @@ static char *g_picked_path = NULL;
 static uint64_t g_picked_len = 0;
 
 void spatter_install_open_file_handler(void) {}
-uint64_t spatter_poll_opened_file_len(void) { return 0u; }
+uint64_t spatter_poll_opened_file_len(void) { return g_opened_path ? strlen(g_opened_path) : 0u; }
 uint64_t spatter_poll_opened_file_copy(uint8_t *out_ptr, uint64_t out_len) {
-    (void)out_ptr; (void)out_len;
-    return 0u;
+    uint64_t len = spatter_poll_opened_file_len();
+    if (!out_ptr || len == 0 || out_len < len) return 0u;
+    memcpy(out_ptr, g_opened_path, (size_t)len);
+    return len;
 }
-void spatter_poll_opened_file_free(void) {}
+void spatter_poll_opened_file_free(void) {
+    free(g_opened_path);
+    g_opened_path = NULL;
+}
 
 uint64_t spatter_pick_image_file_len(void) {
     spatter_pick_image_file_free();
@@ -702,7 +605,7 @@ uint64_t spatter_pick_image_file_len(void) {
             "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.tif *.tiff *.bmp",
             NULL
         };
-        if (spatter_lnx_run_argv_cap(argv, NULL, 0, &out, &out_len, PATH_MAX + 16) == 0 && out && out_len > 0) {
+        if (spatter_lnx_run(argv, NULL, 0, &out, &out_len, PATH_MAX + 16, SPATTER_RUN_NO_LIMIT) == 0 && out && out_len > 0) {
             while (out_len > 0 && (out[out_len - 1] == '\n' || out[out_len - 1] == '\r')) out[--out_len] = '\0';
             if (out_len > 0) {
                 g_picked_path = (char *)out;
@@ -715,7 +618,7 @@ uint64_t spatter_pick_image_file_len(void) {
     }
     if (spatter_lnx_has_cmd("kdialog")) {
         char *argv[] = { "kdialog", "--getopenfilename", ".", "*.png *.jpg *.jpeg *.webp *.tif *.tiff", NULL };
-        if (spatter_lnx_run_argv_cap(argv, NULL, 0, &out, &out_len, PATH_MAX + 16) == 0 && out && out_len > 0) {
+        if (spatter_lnx_run(argv, NULL, 0, &out, &out_len, PATH_MAX + 16, SPATTER_RUN_NO_LIMIT) == 0 && out && out_len > 0) {
             while (out_len > 0 && (out[out_len - 1] == '\n' || out[out_len - 1] == '\r')) out[--out_len] = '\0';
             if (out_len > 0) {
                 g_picked_path = (char *)out;
@@ -802,6 +705,8 @@ uint32_t spatter_set_launch_at_login(uint32_t enabled) {
     ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
     if (n <= 0) strcpy(exe, "spattershot");
     else exe[n] = '\0';
+    char command[PATH_MAX * 4];
+    if (!spatter_exec_value(exe, command, sizeof(command))) return 0u;
 
     FILE *f = fopen(p, "w");
     if (!f) return 0u;
@@ -815,7 +720,7 @@ uint32_t spatter_set_launch_at_login(uint32_t enabled) {
         "Terminal=false\n"
         "Categories=Graphics;Utility;\n"
         "X-GNOME-Autostart-enabled=true\n",
-        exe
+        command
     );
     fclose(f);
     return 1u;

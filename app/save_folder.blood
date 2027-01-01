@@ -1,0 +1,73 @@
+/// The folder that saved images go to: one of the three usual ones, or the user's own.
+namespace spattershot.app
+
+/// `raw` as it is stored: without the spaces and quotes that come along when a path is copied.
+pub fn tidy_save_folder(raw: str) -> str {
+    let s = raw.trim()
+    let n = s.len()
+    if n >= 2u64 && (s.byte(0u64) == 34u8 || s.byte(0u64) == 39u8) && s.byte(n - 1u64) == s.byte(0u64) {
+        return s[1u64..(n - 1u64)].trim().clone()
+    }
+    s.clone()
+}
+
+/// The full path of the user's own folder. None when it is not one: a path relative to something, one with
+/// control characters, or a Windows network share, which would make Windows open a connection.
+pub fn full_save_folder(folder: str, home: str, win: bool) -> Option<str> {
+    if folder.len() > 1024u64 { return .None }
+    for i in 0..folder.len() { if folder.byte(i) < 32u8 || folder.byte(i) == 127u8 { return .None } }
+    if folder == "~" { return .Some(home.clone()) }
+    if folder.starts_with("~/") || (win && folder.starts_with("~\\")) {
+        return .Some("${home}/${folder[2u64..folder.len()]}")
+    }
+    if win {
+        if folder.len() < 3u64 || folder.byte(1u64) != 58u8 { return .None }
+        let drive = folder.byte(0u64)
+        let letter = (drive >= 65u8 && drive <= 90u8) || (drive >= 97u8 && drive <= 122u8)
+        let root = folder.byte(2u64) == 92u8 || folder.byte(2u64) == 47u8
+        return if letter && root { .Some(folder.clone()) } else { .None }
+    }
+    if folder.starts_with("/") { .Some(folder.clone()) } else { .None }
+}
+
+/// Why images cannot be saved in the user's own folder, found out by writing a small file there.
+pub fn save_folder_fault(folder: str) -> Option<SaveFault> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(home) = user_home_dir() else { return .Some(.NoHome) }
+    let .Some(dir) = full_save_folder(folder, home, std.os.target() is .Windows) else { return .Some(.NotFull) }
+    let name = "spattershot-test-${std.perf.now_ns()}"
+    let fault = write_whole_file(dir, name, [0u8])
+    if fault is .None { let _ = try std.sys.Fs.remove("${dir}/${name}") }
+    fault
+}
+
+/// The folder as the user knows it, such as `~/Desktop`.
+fn save_dir_label(settings: spattershot.core.AppSettings) -> str {
+    if !settings.custom_save_dir.is_empty() { return settings.custom_save_dir.clone() }
+    if std.os.target() is .Windows { settings.save_dir.subpath() } else { "~/${settings.save_dir.subpath()}" }
+}
+
+/// Uses the folder in the settings field from now on. When images cannot be saved there, says why, keeps
+/// the folder that was used before, and returns false.
+pub fn use_custom_save_dir(mut ui_state: UiState) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let folder = tidy_save_folder(ui_state.custom_save_dir)
+    if folder == ui_state.settings.custom_save_dir { ui_state.custom_save_dir = folder; return true }
+    if !folder.is_empty() && save_folder_fault(folder) is .Some(why) {
+        let msg = "Save folder not changed - ${save_fault_text(why, folder)}"
+        ui_state.status_msg = msg.clone()
+        ui_state.show_toast(msg, std.perf.now_ns())
+        return false
+    }
+    let preset = ui_state.settings.save_dir
+    set_save_dir(preset, folder, mut ui_state)
+    true
+}
+
+/// Saves go to `own` from now on, or to `preset` when `own` is empty.
+pub fn set_save_dir(preset: spattershot.core.SaveDirPreset, own: str, mut ui_state: UiState) needs { std.sys.Fs, std.sys.Env } {
+    ui_state.settings = spattershot.core.AppSettings { save_dir: preset, custom_save_dir: own.clone(), ..ui_state.settings.clone() }
+    ui_state.custom_save_dir = own.clone()
+    let msg = "Save folder: ${save_dir_label(ui_state.settings)}"
+    ui_state.status_msg = msg.clone()
+    ui_state.show_toast(msg, std.perf.now_ns())
+    persist_settings_or_toast(mut ui_state)
+}

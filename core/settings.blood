@@ -365,7 +365,7 @@ priv fn usable_or_none(hk: Option<CustomHotkey>) -> Option<CustomHotkey> {
     hk
 }
 
-@derive(Copy, Eq, Show, std.Json)
+@derive(Eq, Show, std.Json)
 pub struct AppSettings {
     pub default_redact_style: RedactStyle = .Solid
     pub blur_radius: u32 = 18u32
@@ -384,6 +384,8 @@ pub struct AppSettings {
     pub hide_after_copy: bool = false
     pub auto_copy_on_save: bool = false
     pub save_dir: SaveDirPreset = .Desktop
+    /// A folder of the user's own, used instead of `save_dir` unless empty. May start with `~/`.
+    pub custom_save_dir: str = ""
     pub export_format: ExportFormat = .Png
     pub jpeg_quality: u32 = 88u32
     pub export_1x: bool = false
@@ -446,6 +448,7 @@ priv struct AppSettingsWire {
     @std.Json(default: true) hide_after_copy: Option<bool>
     @std.Json(default: true) auto_copy_on_save: Option<bool>
     @std.Json(default: true) save_dir: Option<SaveDirPreset>
+    @std.Json(default: true) custom_save_dir: Option<str>
     @std.Json(default: true) export_format: Option<ExportFormat>
     @std.Json(default: true) jpeg_quality: Option<u32>
     @std.Json(default: true) export_1x: Option<bool>
@@ -501,6 +504,7 @@ pub fn AppSettings.sanitized(s: AppSettings) -> AppSettings {
         hide_after_copy: s.hide_after_copy,
         auto_copy_on_save: s.auto_copy_on_save,
         save_dir: s.save_dir,
+        custom_save_dir: s.custom_save_dir.clone(),
         export_format: s.export_format,
         jpeg_quality: clamp_u32(s.jpeg_quality, 60u32, 100u32),
         export_1x: s.export_1x,
@@ -540,7 +544,7 @@ pub fn AppSettings.from_json_or_default(raw: str) -> AppSettings { AppSettings.f
 pub fn AppSettings.from_json_or(raw: str, def: AppSettings) -> AppSettings { AppSettings.read_json(raw, def).settings }
 
 /// What a settings file gave, and whether anything in it had to be replaced by a default.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct SettingsRead {
     pub settings: AppSettings
     pub damaged: bool = false
@@ -612,7 +616,7 @@ priv fn good_filter(raw: str) -> GoodMembers {
 /// Reads a settings file member by member, so a bad one costs only itself. Text that is not a JSON object
 /// is damaged as a whole. Missing and unknown members are not damage.
 pub fn AppSettings.read_json(raw: str, def: AppSettings) -> SettingsRead {
-    let nothing = SettingsRead { settings: def, damaged: true }
+    let nothing = SettingsRead { settings: def.clone(), damaged: true }
     let good = try { keep_good_members(raw, accept_setting)? } catch {
         std.json.Bad { .. } => return nothing
         std.Malformed { .. } => return nothing
@@ -656,6 +660,7 @@ pub fn AppSettings.read_json(raw: str, def: AppSettings) -> SettingsRead {
         hide_after_copy: wire.hide_after_copy ?? def.hide_after_copy,
         auto_copy_on_save: wire.auto_copy_on_save ?? def.auto_copy_on_save,
         save_dir: wire.save_dir ?? def.save_dir,
+        custom_save_dir: wire.custom_save_dir ?? def.custom_save_dir.clone(),
         export_format: wire.export_format ?? def.export_format,
         jpeg_quality: wire.jpeg_quality ?? def.jpeg_quality,
         export_1x: wire.export_1x ?? def.export_1x,

@@ -74,7 +74,7 @@ pub fn on_toggle_record_hotkey(slot_id: u32, mut app: AppState) needs { ui.Windo
 }
 
 pub fn on_clear_custom_hotkey(slot_id: u32, mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let cur = app.ui_state.settings
+    let cur = app.ui_state.settings.clone()
     app.ui_state.settings = match slot_id {
         HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .None, ..cur }
         HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .None, ..cur }
@@ -115,16 +115,16 @@ pub fn on_apply_custom_hotkey(mut app: AppState) needs { ui.WindowHost, ui.Wayla
         app.ui_state.show_toast("Shortcut already used by ${other_name}", std.perf.now_ns())
         return
     }
-    let prev = app.ui_state.settings
+    let prev = app.ui_state.settings.clone()
     let candidate = match slot_id {
-        HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..prev }
-        HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..prev }
-        _ => prev
+        HOTKEY_CAPTURE_AREA => spattershot.core.AppSettings { custom_hotkey_area: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_FULLSCREEN => spattershot.core.AppSettings { custom_hotkey_fullscreen: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_PREV => spattershot.core.AppSettings { custom_hotkey_prev_area: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_SCROLL => spattershot.core.AppSettings { custom_hotkey_scrolling: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_OCR => spattershot.core.AppSettings { custom_hotkey_ocr: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_COPY => spattershot.core.AppSettings { custom_hotkey_copy_redacted: .Some(hk), ..prev.clone() }
+        HOTKEY_CAPTURE_PIN => spattershot.core.AppSettings { custom_hotkey_pin: .Some(hk), ..prev.clone() }
+        _ => prev.clone()
     }
     let ok = apply_slot_hotkey(mut app.sh, slot_id, candidate)
     let lbl = hk.label(is_windows_env())
@@ -173,7 +173,8 @@ pub fn on_toggle_launch_at_login(mut app: AppState) needs { ui.WindowHost, ui.Wa
 
 pub fn on_reset_settings(mut app: AppState) needs { ui.WindowHost, ui.WaylandHost, spattershot.native.Sys, std.sys.Process, std.sys.Fs, std.sys.Env } {
     let def = default_settings_for_os()
-    app.ui_state.settings = def
+    app.ui_state.settings = def.clone()
+    app.ui_state.custom_save_dir = ""
     app.ui_state.active_color_idx = def.annotation_color_idx
     app.ui_state.stroke_width = def.stroke_thickness
     app.ui_state.redact_style = def.default_redact_style

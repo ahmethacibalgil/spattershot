@@ -93,3 +93,23 @@ test "large image result lines keep the form that the gate reads" {
     assert large_result("5120x2880 dense", .Err(OCR_FAILED)) == "  Image 5120x2880 dense: text recognition failed"
     assert large_result("5120x2880 dense", .Err(OCR_UNREADABLE)) == "  Image 5120x2880 dense: the result of text recognition could not be read"
 }
+
+test "small and watermarked images keep their names and cell counts, and the letters are mixed in" {
+    let names = ["2880x1800 small", "3024x1964 watermarks", "3840x2160 watermarks", "3840x2160 wide watermarks", "2880x4000 one watermark"]
+    let cells: Vec<u64> = [252u64, 34u64, 50u64, 33u64, 70u64]
+    let images = hard_images()
+    assert images.len() == 5u64
+    for i in 0..images.len() {
+        assert images[i].name == names[i] && (images[i].mark is .Some(_)) == (i > 0u64)
+        assert images[i].grid.cells() == cells[i]
+    }
+
+    // A word of 4 x 2 pixels with one black one, turned by 90 degrees on a grey image of 10 x 10
+    let word = Vec.filled<u8>(32u64, 255u8)
+    for k in 0u64..3u64 { word[k + 4u64] = 55u8 }
+    let px = Vec.filled<u8>(400u64, 200u8)
+    stamp(mut px, 10u32, 10u32, word, 4u32, 2u32, 5u32, 5u32, 90.0)
+    let changed: u64 = 0u64
+    for i in 0u64..100u64 { if px[i * 4u64] == 150u8 { changed += 1u64 } else { assert px[i * 4u64] == 200u8 } }
+    assert changed == 1u64
+}

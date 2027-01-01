@@ -52,8 +52,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         }
 
         if !spattershot.native.single_instance_acquire() {
-            // Another SpatterShot instance is running and has been signaled to surface its window.
-            return 0u8
+            // The app that already runs opens the file, or shows its window.
+            if spattershot.native.single_instance_hand_over(open_file ?? "") { return 0u8 }
+            std.sys.Stdio.eprintln("spattershot: already running, but it could not be reached; open the file in its window")
+            return 1u8
         }
 
         // Sweep any leftover unredacted temp captures from a prior crash/SIGKILL.
@@ -129,9 +131,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
         let pins: Vec<PinEntry> = []
         let app = AppState {
             doc: move doc, history: move history, cache: move cache, ui_state: move ui_state,
-            sh: move sh, slot, running: true, active_ocr_job: 0u64,
+            sh: move sh, slot, running: true, active_ocr_job: 0u64, ocr_deadline_ns: 0u64,
             timer: move timer, scroll: move scroll, pins: move pins,
-            archive_seen: 0u64, archive_since_ns: 0u64,
+            archive_seen: 0u64, archive_since_ns: 0u64, tray: TrayWatch.start(std.perf.now_ns()),
         }
 
         if open_file is .Some(path) {
@@ -151,7 +153,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             // Only on the desktop: the editor may already show why a file or a scan failed.
             app.ui_state.hud_toast.show(m, .Error, "", 8000u32)
         }
-        app.ui_state.scanning = app.doc.scan == .Running
+        app.ui_state.scan = app.doc.scan
         scene.invalidate()
         scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)
         let first_kind = scene.step_host_with(app.ui_state, mut app.sh, draw_editor)
@@ -189,12 +191,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
                 if tray_wake is .Some(wfd) { let _ = wfd.rearm() }
             }
 
+            if app.tray.until_ns > 0u64 && tick_tray_watch(spattershot.native.tray_visible(), now, mut app) { input.dirty = true }
             if tick_panels(mut app) { input.dirty = true }
             if tick_timer(mut app) { input.dirty = true }
             if tick_scrolling(mut app) { input.dirty = true }
 
-            if input.ocr_woke || app.doc.scan == .Running {
-                if take_ocr_result(mut app) { input.dirty = true }
+            if input.ocr_woke || app.active_ocr_job > 0u64 {
+                if take_ocr_result(mut app) || tick_scan_limit(now, mut app) { input.dirty = true }
                 if input.ocr_woke {
                     if ocr_wake is .Some(wfd) { let _ = wfd.rearm() }
                 }
@@ -222,7 +225,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Proc
             if app.running { tick_archive(now, mut app) }
 
             if app.running {
-                app.ui_state.scanning = app.doc.scan == .Running
+                app.ui_state.scan = app.doc.scan
                 if input.dirty {
                     scene.invalidate()
                     scene.input_with(mut app.ui_state, .Tick { now_ns: std.perf.now_ns() }, draw_editor, handle_msg)

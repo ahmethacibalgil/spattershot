@@ -257,7 +257,7 @@ pub fn handle_canvas_pointer(ev: ui.engine.HostEvent, scene: ui.Scene<Msg>, mut 
                                 let cur = app.doc.auto_redacts[idx]
                                 let nr = spattershot.core.transform_rect(cur.rect, ed.handle, dx, dy, app.doc.base.w, app.doc.base.h)
                                 let next = spattershot.core.AutoRedactItem {
-                                    rect: nr, kind: cur.kind, preview: cur.preview.clone(),
+                                    rect: nr, kind: cur.kind, preview: cur.preview.clone(), origin: cur.origin,
                                     enabled: cur.enabled, style: cur.style, solid_color: cur.solid_color,
                                     blur_radius: cur.blur_radius, pixelate_block: cur.pixelate_block,
                                 }

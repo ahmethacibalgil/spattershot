@@ -1,0 +1,55 @@
+/// A scan that never comes back does not lock the image.
+namespace spattershot.app
+
+/// The open image waits for job 7 until the time 1000.
+fn stuck() -> AppState needs { ui.WindowHost, spattershot.native.Sys } {
+    let app = editor_waiting_for_scan()
+    app.active_ocr_job = 7u64
+    app.ocr_deadline_ns = 1000u64
+    move app
+}
+
+test "scan timeout: the image can leave the app again, with a warning" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = stuck()
+        assert !tick_scan_limit(999u64, mut app) && app.doc.scan == .Running
+        assert !export_pin(mut app)
+        assert tick_scan_limit(1000u64, mut app) && app.doc.scan == .Failed
+        assert app.ui_state.toast_msg == SCAN_SLOW && app.ui_state.status_msg == SCAN_SLOW
+        // Said once.
+        assert !tick_scan_limit(2000u64, mut app)
+        assert export_pin(mut app) && app.ui_state.toast_msg.contains("not checked for secrets")
+        assert QuickBadge.of(app.doc) == .Unchecked
+    }
+}
+
+test "scan timeout: an action that waited is not done, and the user is told" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = stuck()
+        app.ui_state.pending_action = .Some(.Pin)
+        assert tick_scan_limit(1000u64, mut app)
+        assert app.pins.is_empty() && app.ui_state.pending_action is .None
+        assert app.ui_state.toast_msg == "Not pinned - looking for secrets takes too long"
+    }
+}
+
+test "scan timeout: a late result counts for the same image only" {
+    provide { ui.WindowHost, spattershot.native.Sys, std.sys.MemFs, std.sys.Env.Empty } {
+        let app = stuck()
+        assert tick_scan_limit(1000u64, mut app)
+        // `take_ocr_result` compares the number of the job.
+        assert app.active_ocr_job == 7u64
+        assert apply_scan_result(.Some(BEARER_JSON), mut app.doc, mut app.ui_state)
+        assert app.doc.scan == .Done && !app.doc.auto_redacts.is_empty()
+        let other = stuck()
+        assert tick_scan_limit(1000u64, mut other)
+        other.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: false, ..other.ui_state.settings.clone() }
+        open_document_from_image(grey_image(), mut other)
+        assert other.active_ocr_job == 0u64
+    }
+}
+
+test "scan timeout: a slow first scan and large images get enough time" {
+    assert scan_limit_ns(1440u32, 900u32) > 28_000_000_000u64
+    assert scan_limit_ns(2880u32, 12000u32) > 28_000_000_000u64 + 60_000_000_000u64
+}

@@ -282,6 +282,12 @@ fn PinEntry.tick(mut e: PinEntry, sh: ui.Window, shield: bool) -> Option<PinMsg>
         e.shield = shield
         let _ = p.sh.set_screen_share_private(shield)
     }
+    // The redactions changed while the pin was on the screen.
+    let fresh = std.mem.replace(mut e.preview, Option<image.Image>.None)
+    if move fresh is .Some(img) {
+        p.state.image = p.sh.replace_image(p.state.image, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+        p.dirty = true
+    }
     p.pump(draw_pin, on_pin)
     let (w, h) = pin_size(p.state.image_w, p.state.image_h)
     let clicked = std.mem.replace(mut p.state.clicked, Option<PinMsg>.None)

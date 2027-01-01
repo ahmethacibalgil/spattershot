@@ -7,6 +7,7 @@
 #endif
 
 #include "../bridge.h"
+#include "process.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -20,27 +21,6 @@ bool spatter_lnx_has_cmd(const char *cmd);
 // Private 0700 cache directory helper (~/.cache/spattershot).
 // Writes null-terminated path to out_buf and returns true on success.
 bool spatter_lnx_cache_dir(char *out_buf, size_t out_size);
-
-// Safe fork/execvp subprocess execution (no shell invocation, zero injection).
-// Optionally feeds stdin_buf (stdin_len bytes) and captures stdout into a malloc'd buffer.
-// Returns exit code (0 on success), or -1 on spawn/exec error.
-int spatter_lnx_run_argv(
-    char *const argv[],
-    const uint8_t *stdin_buf,
-    size_t stdin_len,
-    uint8_t **stdout_buf,
-    size_t *stdout_len
-);
-
-// Same as above, but also sets stdout capture cap (default 64 MiB).
-int spatter_lnx_run_argv_cap(
-    char *const argv[],
-    const uint8_t *stdin_buf,
-    size_t stdin_len,
-    uint8_t **stdout_buf,
-    size_t *stdout_len,
-    size_t max_stdout_bytes
-);
 
 // Non-blocking pipe helpers (O_NONBLOCK | O_CLOEXEC).
 int spatter_lnx_make_pipe(int fds[2]);

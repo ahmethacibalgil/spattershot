@@ -882,6 +882,20 @@ test "window picker reads Sway and Hyprland lists topmost first and skips hidden
     assert parse_sway_windows("not json").len() == 0u64
 }
 
+test "the monitor in use is found on Sway and Hyprland" {
+    let sway = "[{\"name\":\"DP-1\",\"active\":true,\"focused\":false,\"rect\":{\"x\":0,\"y\":0,\"width\":1920,\"height\":1080}},{\"name\":\"DP-2\",\"active\":true,\"focused\":true,\"rect\":{\"x\":-1280,\"y\":40,\"width\":1280,\"height\":720}}]"
+    assert parse_sway_focused_output(sway) == .Some(ScreenRect { x: -1280, y: 40, w: 1280u32, h: 720u32 })
+    assert parse_sway_focused_output("[]") is .None && parse_sway_focused_output("not json") is .None
+
+    // 4K at 150 %, and a monitor that stands on its side
+    let wide = "{\"id\":0,\"focused\":true,\"x\":1080,\"y\":0,\"width\":3840,\"height\":2160,\"scale\":1.50,\"transform\":0}"
+    let tall = "{\"id\":1,\"focused\":true,\"x\":0,\"y\":0,\"width\":1920,\"height\":1080,\"scale\":1.00,\"transform\":1}"
+    assert parse_hyprland_focused_monitor("[${wide}]") == .Some(ScreenRect { x: 1080, y: 0, w: 2560u32, h: 1440u32 })
+    assert parse_hyprland_focused_monitor("[${tall}]") == .Some(ScreenRect { x: 0, y: 0, w: 1080u32, h: 1920u32 })
+    assert parse_hyprland_focused_monitor("[${wide.replace("true", "false")},${tall}]") == .Some(ScreenRect { x: 0, y: 0, w: 1080u32, h: 1920u32 })
+    assert parse_hyprland_focused_monitor("[${wide.replace("1.50", "0.00")}]") is .None
+}
+
 test "resample_subrect preserves top-left orientation, straight alpha, and high-quality downscaling" {
     // 16x16 image with 4 distinct 8x8 quadrants:
     // TL=(255,0,0,255) red, TR=(0,255,0,255) green, BL=(0,0,255,255) blue, BR=(200,100,50,128) semi-transparent

@@ -1,5 +1,5 @@
-/// Tests for the C code that needs no system libraries: the Linux scan result and the tiles of a
-/// large image. They run on macOS, where the Turkish and German locales are always installed. The
+/// Tests for the C code that needs no system libraries: the Linux scan result, the tiles of a
+/// large image, the Linux helper programs, the second start on Linux, and its screens. They run on macOS, where the Turkish and German locales are always installed. The
 /// app does not depend on this package.
 Package {
     name: "spattershot.native_c_tests"
@@ -14,7 +14,7 @@ Package {
             "ocr_tiles_halve",
             "ocr_tiles_two_readings",
             "ocr_tiles_whole_line",
-            "ocr_tiles_neither",
+            "ocr_tiles_two_rows", "ocr_tiles_neither",
             "ocr_tiles_same_text",
             "ocr_tiles_order",
             "ocr_tiles_loser",
@@ -26,9 +26,19 @@ Package {
             "ocr_tiles_seam_pieces",
             "ocr_tiles_seam_last_letter",
             "ocr_tiles_seam_other_texts",
+            "process_ends",
+            "process_hangs",
+            "process_group",
+            "process_no_half_output",
+            "handover_messages",
+            "handover_private",
+            "geometry_pick",
+            "geometry_monitors",
+            "geometry_pixels",
+            "geometry_exec",
         ]
         macos: Link {
-            c_sources: ["ocr_json_locale.c", "ocr_tiles_check.c"]
+            c_sources: ["ocr_json_locale.c", "ocr_tiles_check.c", "process_check.c", "handover_check.c", "geometry_check.c"]
             c_flags: ["-std=c17", "-Wall", "-Wextra", "-Werror"]
         }
     }

@@ -269,6 +269,9 @@ static uint8_t *preprocess_tile_to_pgm(
     return pgm;
 }
 
+// One area takes a few seconds at most; a scan that fails is better than one that never ends.
+enum { LANGS_LIMIT_MS = 10000, READ_LIMIT_MS = 60000 };
+
 static pthread_once_t g_lang_once = PTHREAD_ONCE_INIT;
 static const char *g_tess_lang = "eng";
 
@@ -280,7 +283,7 @@ static void detect_tess_lang(void) {
     char *argv[] = { "tesseract", "--list-langs", NULL };
     uint8_t *out = NULL;
     size_t out_len = 0;
-    int rc = spatter_lnx_run_argv_cap(argv, NULL, 0, &out, &out_len, 256u * 1024u);
+    int rc = spatter_lnx_run(argv, NULL, 0, &out, &out_len, 256u * 1024u, LANGS_LIMIT_MS);
     if (rc == 0 && out) {
         bool has_eng = false;
         bool has_tur = false;
@@ -444,7 +447,7 @@ static bool read_area(const uint8_t *rgba, uint32_t full_w, uint32_t full_h, Ocr
     };
     uint8_t *tsv_buf = NULL;
     size_t tsv_len = 0;
-    int rc = spatter_lnx_run_argv_cap(argv, pgm, pgm_len, &tsv_buf, &tsv_len, 16u * 1024u * 1024u);
+    int rc = spatter_lnx_run(argv, pgm, pgm_len, &tsv_buf, &tsv_len, 16u * 1024u * 1024u, READ_LIMIT_MS);
     free(pgm);
     if (rc == 0 && tsv_buf && tsv_len > 0) {
         parse_tesseract_tsv(

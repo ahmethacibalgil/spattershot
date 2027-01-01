@@ -1,0 +1,81 @@
+/// A large image is read in parts that overlap, so a line can be read twice.
+namespace spattershot.core
+
+/// One line on a 1000 x 1000 pixel image, 20 pixels high, with letters that are 10 pixels wide.
+/// A `~` is left out: it keeps secret scanners from reporting this file. Every key is made up.
+priv fn read_at(x: u64, y: u64, raw: str, part: u32, nr: u32, other: bool) -> OcrLine {
+    let toks: Vec<OcrToken> = []
+    let bottom = 1.0 - (y + 20u64).to_f64() / 1000.0
+    let at: u64 = 0u64
+    let text = raw.replace("~", "")
+    let words = text.split(" ")
+    for i in 0..words.len() {
+        let n = words[i].len()
+        toks.push(OcrToken { text: words[i].clone(), x: (x + at * 10u64).to_f64() / 1000.0, y: bottom, w: n.to_f64() / 100.0, h: 0.02 })
+        at += n + 1u64
+    }
+    OcrLine { text: text.clone(), x: x.to_f64() / 1000.0, y: bottom, w: text.len().to_f64() / 100.0, h: 0.02, tokens: move toks, part, nr, other }
+}
+
+priv fn hits_in(lines: Vec<OcrLine>) -> Vec<RedactSuggestion> {
+    detect_redactions_from_lines_filtered(lines, 1000u32, 1000u32, SecretFilter {})
+}
+
+test "a secret that only the other reading of a line shows is found" {
+    let lines: Vec<OcrLine> = [
+        read_at(40u64, 300u64, "Sеrvеr kеу АКD24492597АРLКо", 1u32, 1u32, false),
+        read_at(40u64, 300u64, "server key AK~IAQ7MZ4825RTXWPLKD", 0u32, 0u32, true),
+    ]
+    let hits = hits_in(lines)
+    assert hits.len() == 1u64 && hits[0].kind == .ApiKey
+    assert hits[0].rect.contains(151u32, 310u32) && hits[0].rect.contains(349u32, 310u32)
+}
+
+test "a secret that two readings show is one suggestion that covers both" {
+    let same: Vec<OcrLine> = [
+        read_at(40u64, 300u64, "key AK~IAQ7MZ4825RTXWPLKD", 0u32, 0u32, false),
+        read_at(42u64, 301u64, "key AK~IAQ7MZ4825RTXWPLKD", 1u32, 1u32, true),
+    ]
+    let hits = hits_in(same)
+    assert hits.len() == 1u64
+
+    // The reading on screen lost the last letters
+    let short: Vec<OcrLine> = [
+        read_at(40u64, 300u64, "key gh~p_x9Kd82mQpL4vRt7Zn3Wb6Yc1Hs5Jf0AaQ", 0u32, 0u32, false),
+        read_at(40u64, 300u64, "key gh~p_x9Kd82mQpL4vRt7Zn3Wb6Yc1Hs5Jf0AaQ9T", 1u32, 1u32, true),
+    ]
+    let found = hits_in(short)
+    assert found.len() == 1u64 && found[0].rect.contains(468u32, 310u32)
+}
+
+test "a reading from another part does not come between the halves of a wrapped key" {
+    let first = "token = gh~p_x9Kd82mQpL4v"
+    let rest = "Rt7Zn3Wb6Yc1Hs5Jf0AaQ9Tg"
+    let alone = hits_in([read_at(40u64, 300u64, first, 0u32, 0u32, false), read_at(40u64, 330u64, rest, 0u32, 1u32, false)])
+    let lines: Vec<OcrLine> = [read_at(40u64, 300u64, first, 0u32, 0u32, false)]
+    for i in 0u32..12u32 { lines.push(read_at(40u64, 315u64, "CONFIDENTIAL draft", 1u32, i + 2u32, false)) }
+    lines.push(read_at(40u64, 330u64, rest, 0u32, 1u32, false))
+    let between = hits_in(lines)
+    assert alone.len() == 2u64
+    for i in 0..alone.len() {
+        let r = alone[i].rect
+        let inside = false
+        for k in 0..between.len() { if between[k].rect.union(r) == between[k].rect { inside = true } }
+        assert inside
+    }
+}
+
+test "the other reading of a line is not copied" {
+    let lines: Vec<OcrLine> = [
+        read_at(40u64, 300u64, "total 12 files", 0u32, 0u32, false),
+        read_at(40u64, 300u64, "total 12 flles", 1u32, 1u32, true),
+    ]
+    assert extract_ocr_plain_text(lines.view_of(), .None, 1000u32, 1000u32) == "total 12 files"
+    assert uncovered_lines(lines.view_of(), [], 1000u32, 1000u32).len() == 1u64
+}
+
+test "lines without a part, as from an image that is read at once, can be parsed" {
+    let .Some(lines) = parse_ocr_lines("[{\"text\":\"a\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[]},{\"part\":2,\"nr\":5,\"other\":true,\"text\":\"b\",\"x\":0.1,\"y\":0.8,\"w\":0.6,\"h\":0.05,\"tokens\":[]}]") else { assert false; return }
+    assert lines[0].part == 0u32 && !lines[0].other
+    assert lines[1].part == 2u32 && lines[1].nr == 5u32 && lines[1].other
+}

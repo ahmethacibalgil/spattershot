@@ -10,6 +10,8 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RES_DIR="$CONTENTS_DIR/Resources"
 BLOOD_BIN="${BLOOD_BIN:-$HOME/.local/blood/blood}"
 VERSION="1.1.4"
+# The Blood compiler builds for this version. Info.plist, the cask, and the README name it too.
+MIN_MACOS="15.0"
 
 if [[ ! -x "$BLOOD_BIN" ]]; then
   echo "error: blood compiler not found at $BLOOD_BIN (set BLOOD_BIN)" >&2
@@ -28,11 +30,13 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 cp "$APP_SRC_DIR/app" "$MACOS_DIR/SpatterShot"
 chmod +x "$MACOS_DIR/SpatterShot"
 
-echo "==> Verifying 0-Network binary linkage..."
-OTOOL_OUT="$(otool -L "$MACOS_DIR/SpatterShot")"
-if echo "$OTOOL_OUT" | grep -Eqi '(CFNetwork|Network\.framework|WebKit|NSURLSession|libcurl|libssl)'; then
-  echo "error: unexpected network framework linked into SpatterShot binary:" >&2
-  echo "$OTOOL_OUT" >&2
+echo "==> Verifying that the binary cannot use the network..."
+"$ROOT_DIR/scripts/check_network.sh" "$MACOS_DIR/SpatterShot"
+
+echo "==> Verifying the lowest macOS version..."
+BINARY_MIN="$(otool -l "$MACOS_DIR/SpatterShot" | awk '$1 == "minos" { print $2; exit }')"
+if [[ "$BINARY_MIN" != "$MIN_MACOS" ]]; then
+  echo "error: the binary needs macOS ${BINARY_MIN:-?}, but Info.plist says $MIN_MACOS" >&2
   exit 1
 fi
 
@@ -340,7 +344,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>$MIN_MACOS</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key>

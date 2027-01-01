@@ -73,7 +73,7 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .DeleteRecentItem(id) => on_delete_recent_item(id, mut app)
         .DeleteAllRecent => on_delete_all_recent(mut app)
         .ToggleKeepHistory => {
-            app.ui_state.settings = spattershot.core.AppSettings { keep_history: !app.ui_state.settings.keep_history, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { keep_history: !app.ui_state.settings.keep_history, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .OpenClipboard => on_open_clipboard(mut app)
@@ -219,6 +219,8 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .TogglePrivacyShield => on_toggle_privacy_shield(mut app)
         .ToggleSettings => on_toggle_settings(mut app)
         .CloseSettings => {
+            // A folder that was typed but cannot be used keeps the settings open.
+            if !use_custom_save_dir(mut app.ui_state) { return }
             app.ui_state.settings_open = false
             app.ui_state.custom_hk_editing = 0u32
             app.ui_state.custom_hk_recording = false
@@ -231,66 +233,66 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .SetBlurRadius(r) => {
             let cr = if r < 16u32 { 16u32 } else if r > 32u32 { 32u32 } else { r }
             if cr == app.ui_state.settings.blur_radius { return }
-            app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { blur_radius: cr, ..app.ui_state.settings.clone() }
             apply_settings_change(false, mut app)
         }
         .SetPixelateBlock(b) => {
             let cb = if b < 16u32 { 16u32 } else if b > 40u32 { 40u32 } else { b }
             if cb == app.ui_state.settings.pixelate_block { return }
-            app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { pixelate_block: cb, ..app.ui_state.settings.clone() }
             apply_settings_change(false, mut app)
         }
         .ToggleAutoRedactOnCapture => {
-            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: !app.ui_state.settings.auto_redact_on_capture, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { auto_redact_on_capture: !app.ui_state.settings.auto_redact_on_capture, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleOcrAccurate => {
-            app.ui_state.settings = spattershot.core.AppSettings { ocr_accurate: !app.ui_state.settings.ocr_accurate, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { ocr_accurate: !app.ui_state.settings.ocr_accurate, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleHighQualityPreview => on_toggle_high_quality_preview(mut app)
         .ToggleHideAfterCopy => {
-            app.ui_state.settings = spattershot.core.AppSettings { hide_after_copy: !app.ui_state.settings.hide_after_copy, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { hide_after_copy: !app.ui_state.settings.hide_after_copy, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleAutoCopyOnSave => {
-            app.ui_state.settings = spattershot.core.AppSettings { auto_copy_on_save: !app.ui_state.settings.auto_copy_on_save, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { auto_copy_on_save: !app.ui_state.settings.auto_copy_on_save, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .TogglePrivacyShieldDefault => {
             let nv = !app.ui_state.settings.privacy_shield_default
-            app.ui_state.settings = spattershot.core.AppSettings { privacy_shield_default: nv, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { privacy_shield_default: nv, ..app.ui_state.settings.clone() }
             app.ui_state.privacy_shield = nv
             let _ = app.sh.set_screen_share_private(nv)
             app.ui_state.quick_menu.set_shield(nv)
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleExport1x => {
-            app.ui_state.settings = spattershot.core.AppSettings { export_1x: !app.ui_state.settings.export_1x, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { export_1x: !app.ui_state.settings.export_1x, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .SetExportFormat(fmt) => {
-            app.ui_state.settings = spattershot.core.AppSettings { export_format: fmt, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { export_format: fmt, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleTransientClipboard => {
-            app.ui_state.settings = spattershot.core.AppSettings { transient_clipboard: !app.ui_state.settings.transient_clipboard, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { transient_clipboard: !app.ui_state.settings.transient_clipboard, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleQuickAccessEnabled => {
-            app.ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !app.ui_state.settings.quick_access_enabled, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_enabled: !app.ui_state.settings.quick_access_enabled, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .SetQuickAccessStyle(next_st) => {
-            app.ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_style: next_st, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .ToggleOcrMaskSecrets => {
-            app.ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !app.ui_state.settings.ocr_mask_secrets, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { ocr_mask_secrets: !app.ui_state.settings.ocr_mask_secrets, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .SetQuickAccessTimeout(next_t) => {
-            app.ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { quick_access_timeout_s: next_t, ..app.ui_state.settings.clone() }
             persist_settings_or_toast(mut app.ui_state)
         }
         .BeginCustomHotkey(slot_id) => on_begin_custom_hotkey(slot_id, mut app)
@@ -311,90 +313,83 @@ pub fn handle_editor_action(move msg: Msg, mut app: AppState) needs { ui.WindowH
         .ToggleLaunchAtLogin => on_toggle_launch_at_login(mut app)
         .ToggleFilterApiKey => {
             let f = spattershot.core.SecretFilter { api_keys: !app.ui_state.settings.filter.api_keys, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterJwt => {
             let f = spattershot.core.SecretFilter { jwts: !app.ui_state.settings.filter.jwts, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterAuthToken => {
             let f = spattershot.core.SecretFilter { auth_tokens: !app.ui_state.settings.filter.auth_tokens, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterEmail => {
             let f = spattershot.core.SecretFilter { emails: !app.ui_state.settings.filter.emails, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterIp => {
             let f = spattershot.core.SecretFilter { ip_addresses: !app.ui_state.settings.filter.ip_addresses, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterCard => {
             let f = spattershot.core.SecretFilter { credit_cards: !app.ui_state.settings.filter.credit_cards, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterUrlSecret => {
             let f = spattershot.core.SecretFilter { url_secrets: !app.ui_state.settings.filter.url_secrets, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterPhone => {
             let f = spattershot.core.SecretFilter { phones: !app.ui_state.settings.filter.phones, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterIban => {
             let f = spattershot.core.SecretFilter { ibans: !app.ui_state.settings.filter.ibans, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .ToggleFilterLocalPath => {
             let f = spattershot.core.SecretFilter { local_paths: !app.ui_state.settings.filter.local_paths, ..app.ui_state.settings.filter }
-            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { filter: f, ..app.ui_state.settings.clone() }
             apply_settings_change(true, mut app)
         }
         .SetBeautifyPadding(p) => {
             let cp = if p < 16u32 { 16u32 } else if p > 96u32 { 96u32 } else { p }
             if cp == app.ui_state.settings.beautify_padding { return }
-            app.ui_state.settings = spattershot.core.AppSettings { beautify_padding: cp, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_padding: cp, ..app.ui_state.settings.clone() }
             apply_settings_change(false, mut app)
         }
         .SetBeautifyRadius(r) => {
             let cr = if r > 48u32 { 48u32 } else { r }
             if cr == app.ui_state.settings.beautify_radius && (!app.ui_state.has_image || app.doc.beautify.radius == cr) { return }
-            app.ui_state.settings = spattershot.core.AppSettings { beautify_radius: cr, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_radius: cr, ..app.ui_state.settings.clone() }
             app.ui_state.beautify_radius = cr
             apply_settings_change(false, mut app)
         }
         .ToggleBeautifyShadow => {
-            app.ui_state.settings = spattershot.core.AppSettings { beautify_shadow: !app.ui_state.settings.beautify_shadow, ..app.ui_state.settings }
+            app.ui_state.settings = spattershot.core.AppSettings { beautify_shadow: !app.ui_state.settings.beautify_shadow, ..app.ui_state.settings.clone() }
             apply_settings_change(false, mut app)
         }
         .CycleSaveDir => {
-            app.ui_state.settings = spattershot.core.AppSettings { save_dir: app.ui_state.settings.save_dir.next(), ..app.ui_state.settings }
-            persist_settings_or_toast(mut app.ui_state)
-            let dir_lbl = if std.os.target() is .Windows { app.ui_state.settings.save_dir.subpath() } else { "~/${app.ui_state.settings.save_dir.subpath()}" }
-            app.ui_state.status_msg = "Save folder: ${dir_lbl}"
+            let next = app.ui_state.settings.save_dir.next()
+            set_save_dir(next, "", mut app.ui_state)
         }
-        .SetSaveDir(dir) => {
-            app.ui_state.settings = spattershot.core.AppSettings { save_dir: dir, ..app.ui_state.settings }
-            persist_settings_or_toast(mut app.ui_state)
-            let dir_lbl = if std.os.target() is .Windows { dir.subpath() } else { "~/${dir.subpath()}" }
-            app.ui_state.status_msg = "Save folder: ${dir_lbl}"
-            app.ui_state.show_toast("Save folder: ${dir_lbl}", std.perf.now_ns())
-        }
+        .SetSaveDir(dir) => set_save_dir(dir, "", mut app.ui_state)
         .SetCustomSaveDir(path) => {
             app.ui_state.custom_save_dir = move path
         }
+        .UseCustomSaveDir => { let _ = use_custom_save_dir(mut app.ui_state) }
         .ClearCustomSaveDir => {
-            app.ui_state.custom_save_dir = ""
-            app.ui_state.show_toast("Using default save folder", std.perf.now_ns())
+            let preset = app.ui_state.settings.save_dir
+            set_save_dir(preset, "", mut app.ui_state)
         }
         .ResetSettings => on_reset_settings(mut app)
         .HandleEscape => on_handle_escape(mut app)
